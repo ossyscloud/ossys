@@ -21,12 +21,12 @@
    process_vm_writev of a stopped tracee; and OSSys's own, below. PTRACE_ATTACH and PTRACE_SEIZE of a program that
    runs (with PTRACE_INTERRUPT, of one seized), for a tracer whose program has been granted ossys:kernel/attach
    (`*grant /bin/mydebugger ossys:kernel/attach`, and the tracer started by that whole path): EPERM without the grant,
-   of a program that said prctl(PR_SET_DUMPABLE, 0), is traced already, has threads, holds a grant itself or is not
-   one of OSSys's own POSIX programs. A program attached to has system-call and signal stops, its memory and its
+   of a program that said prctl(PR_SET_DUMPABLE, 0), is traced already, holds a grant itself or is not one of OSSys's
+   own POSIX programs. A program attached to has system-call and signal stops, its memory and its
    call stack, and stop points only if it was started with OSSYS_DEBUGGABLE=1 (they are put in as a program is loaded).
    PTRACE_LISTEN is EPERM; anything else is EIO. A program with threads is one tracee: at any stop but a system call's
-   every thread of it is stopped, and PTRACE_CONT, PTRACE_SYSCALL and PTRACE_OSSYS_STEP let them all go on. It cannot be
-   attached to, and cannot itself trace. */
+   every thread of it is stopped, and PTRACE_CONT, PTRACE_SYSCALL and PTRACE_OSSYS_STEP let them all go on. It cannot
+   itself trace. */
 #ifndef OSSYS_PTRACE_H
 #define OSSYS_PTRACE_H
 #include <errno.h>
@@ -58,6 +58,11 @@ struct user_regs_struct {
    tracee execs is loaded with stop points, a check before each statement its line table names (a program built with
    `ossys-cc -ossys-debug`, or by `clang -g` in OSSys). Without it a traced program is the program as it is. */
 #define PTRACE_O_OSSYS_STOPS 0x01000000
+
+/* Another (30 Dec 2026): in a program with threads each writes down its call stack as it makes a system call, so that
+   one that waits in it can be shown (NT_OSSYS_FRAMES of PTRACE_OSSYS_THREAD's). PTRACE_O_OSSYS_STOPS has it do so too.
+   At the stop an attach makes, every thread's stack is there without it. */
+#define PTRACE_O_OSSYS_STACKS 0x02000000
 
 /* Goes on (data: a signal, as PTRACE_CONT) to the next statement: addr says which. PTRACE_SINGLESTEP is
    PTRACE_OSSYS_STEP_INTO. Only for a program loaded with stop points (EIO otherwise). The stop is SIGTRAP's, its

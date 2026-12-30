@@ -1975,16 +1975,18 @@ export class Kernel {
    * ptrace's attach (ADR 0150), asked by `queue-signal` with signal 32, which is no signal: `sender` asks to trace `pid`
    * and gives it its handle `handle` (the region they are to meet in). Who may: a POSIX program whose own program has
    * been granted ATTACH, of a program of the POSIX personality that runs now, was started (or its forking parent was)
-   * when some program held that grant, so that its worker has ptrace's part (`ProcessInit.attach`), has no threads, is
-   * no personality's and holds no grant itself (a service), neither of them confined. The process is given the handle
+   * when some program held that grant, so that its worker has ptrace's part (`ProcessInit.attach`), is no personality's
+   * and holds no grant itself (a service), neither of them confined; the asker has no threads. The process is given the handle
    * and told through bit 31 of its signal word (`take-high-signal` answers signal 32); its personality says the rest
    * (whether its program has said no, whether it is traced already) to its tracer itself.
    */
   #attach(sender: Proc | undefined, pid: number, handle: number): Result<void, KernelError> {
     const p = this.#procs.get(pid), obj = sender?.principal.handles.get(handle);
     if (!sender || !p || p.status) return err("not-found");
-    const plain = (q: Proc) => q.program.personality === "posix" && !q.program.memory && !q.threads && !q.principal.confined && !q.principal.personality;
-    if (!obj || p === sender || p.attach || !p.program.attach || p.stopped || p.freezing || !plain(p) || !plain(sender) || p.principal.program || !this.#holds(sender.principal, ATTACH)) return err("denied");
+    // (Asked again before it was taken: a thread that was about to wait when the others were woken is woken now.)
+    if (p.attach && p.attach.pid === sender.pid) { p.principal.interrupt(); return ok(undefined); }
+    const plain = (q: Proc) => q.program.personality === "posix" && !q.principal.confined && !q.principal.personality;
+    if (!obj || p === sender || p.attach || !p.program.attach || p.stopped || p.freezing || !plain(p) || !plain(sender) || sender.program.memory || p.principal.program || !this.#holds(sender.principal, ATTACH)) return err("denied");
     p.attach = { pid: sender.pid, handle: p.principal.add(obj) };
     Atomics.or(p.signals, SIGNAL_WORD, RT_WAITING);
     Atomics.notify(p.signals, SIGNAL_WORD);

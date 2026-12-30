@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.21\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.22\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.11\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -906,9 +906,10 @@ describe("lookup grants", () => {
     expect(await dbg.procs.queueSignalAsync(prog.pid, 32, 9999)).toEqual(denied);
     expect(await dbg.procs.queueSignalAsync(9999, 32, dbg.stdin)).toEqual({ ok: false, error: "not-found" });
     expect(await prog.procs.takeHighSignalAsync(0xffffffff)).toBeUndefined();
-    // Granted, of a plain program: it is told once, who asks and the handle it now holds; a second asker meanwhile is refused.
-    expect(await dbg.procs.queueSignalAsync(prog.pid, 32, dbg.stdin)).toEqual({ ok: true, value: undefined });
-    expect(await dbg.procs.queueSignalAsync(prog.pid, 32, dbg.stdin)).toEqual(denied);
+    // Granted, of a plain program: it is told once, who asks and the handle it now holds, however often it is asked meanwhile; a second asker is refused.
+    const second = await started("/bin/dbg");
+    for (let i = 0; i < 2; i++) expect(await dbg.procs.queueSignalAsync(prog.pid, 32, dbg.stdin)).toEqual({ ok: true, value: undefined });
+    expect(await second.procs.queueSignalAsync(prog.pid, 32, second.stdin)).toEqual(denied);
     const asked = await prog.procs.takeHighSignalAsync(0);
     expect(asked).toMatchObject({ signal: 32, pid: dbg.pid, queued: true });
     expect(asked!.value).toBeGreaterThan(0);

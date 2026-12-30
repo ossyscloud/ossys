@@ -430,7 +430,7 @@ const TCSBRK = 0x5409, TCXONC = 0x540a, TCFLSH = 0x540b, TIOCSCTTY = 0x540e, TIO
 const TIOCGPTN = 0x80045430, TIOCSPTLCK = 0x40045431, TIOCGPTLCK = 0x80045439, TIOCSIG = 0x40045436, TIOCGPTPEER = 0x5441, TIOCPKT = 0x5420, TIOCGPKT = 0x80045438;
 
 const SIG_DFL = 0, SIG_IGN = 1;
-const SIGKILL = 9, SIGALRM = 14, SIGCHLD = 17, SIGSTOP = 19, SIGVTALRM = 26, SIGPROF = 27;
+const SIGKILL = 9, SIGALRM = 14, SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGVTALRM = 26, SIGPROF = 27;
 const SA_NOCLDSTOP = 1, SA_NOCLDWAIT = 2, SA_SIGINFO = 4, SA_ONSTACK = 0x08000000, SA_RESTART = 0x10000000, SA_NODEFER = 0x40000000, SA_RESETHAND = 0x80000000;
 /** si_code values: who or what sent a signal. */
 const SI = { USER: 0, KERNEL: 0x80, QUEUE: -1, TIMER: -2, TKILL: -6 };
@@ -1228,11 +1228,11 @@ export class Posix {
     if (options.thread) {
       // Another thread of a process: everything per process comes from the thread group.
       this.#joinGroup(options.thread.image);
-      if (options.trace && options.thread.image.trace) this.#trace = new options.trace(this.#traceHost(), options.thread.image.trace.saved, options.stops);
+      if (options.trace && options.thread.image.trace) this.#trace = new options.trace(this.#traceHost(), undefined, options.thread.image.trace.threads);
       return;
     }
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
-    if (options.trace && (options.tracer || saved?.ptrace)) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace, options.stops);
+    if (options.trace && (options.tracer || saved?.ptrace)) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace);
     if (saved?.undumpable) this.#dumpable = false;
     if (saved?.frozen && saved.parentSignal) Atomics.store(options.signals, PARENT_SIGNAL_WORD, saved.parentSignal);
     if (!saved) {
@@ -1480,6 +1480,7 @@ export class Posix {
     // Shared regions too (as mappings go with exec).
     if (forExec) close.push(...this.#regions.table.keys());
     // Across exec, handlers go back to the default but ignored signals stay ignored.
+    const told = forExec ? this.#trace?.save() : undefined;
     const actions = [...this.#actions].filter(([, a]) => !forExec || a.handler === SIG_IGN)
       .map(([sig, a]): SavedState["actions"][number] => (a.maskHigh ? [sig, a.handler, a.flags, a.mask, a.maskHigh] : [sig, a.handler, a.flags, a.mask]));
     // Exec keeps alarm and the interval timers (POSIX), as the time left; fork does not (the child's are cleared).
@@ -1493,7 +1494,7 @@ export class Posix {
       timing = { ...(this.#alarmAt !== 0 ? { alarm: [Math.max(this.#alarmAt - now, 0.001), this.#alarmEvery] as [number, number] } : {}), ...(itimers.length ? { itimers } : {}) };
     }
     return {
-      ...(forExec && this.#traced ? { ptrace: this.#trace!.save() } : {}),
+      ...(told ? { ptrace: told } : {}),
       ...(this.#dumpable ? {} : { undumpable: 1 as const }),
       cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
       ...(this.#blockedHigh ? { blockedHigh: this.#blockedHigh } : {}), ...(this.#nice ? { nice: this.#nice } : {}), ...timing,
@@ -1922,7 +1923,7 @@ export class Posix {
   }
 
   /** The program failed with `e`: a tracer sees a trap before the process ends for it (ptrace.ts). */
-  trapped(e: unknown): void { if (this.#traced) this.#trace!.trapped(e); }
+  trapped(e: unknown): void { this.#trace?.trapped(e); }
 
   /** Writes to the program's standard error as it is now (descriptor 2), for a failure its worker reports. False if it has none. */
   complain(line: Uint8Array): boolean {
@@ -2062,7 +2063,8 @@ export class Posix {
     if (this.#dlWatch) this.#dlCheck();
     this.#running = true;
     this.#reportSignals();
-    if (this.#traced) this.#trace!.threadStarted(instance);
+    // (In a process that is traced, or may be: the part is there in no other.)
+    this.#trace?.threadStarted(instance);
     return this.#drive(instance, x.__ossys_thread_entry, st.fn, st.arg, st.tp, st.tls);
   }
 
@@ -2727,8 +2729,28 @@ export class Posix {
 
   /** A tracer attaches: the handle the kernel gave this process for it (`value`) is the part's to take or give up. */
   #attached(q: { pid: number; value: number }): void {
-    if (this.#group || !this.#o.trace) { try { this.#o.wrapRegion?.(q.value).drop(); } catch { /* (no handle) */ } return; }
-    (this.#trace ??= new this.#o.trace(this.#traceHost())).attached(q.pid, q.value, this.#dumpable);
+    if (!this.#o.trace) { try { this.#o.wrapRegion?.(q.value).drop(); } catch { /* (no handle) */ } return; }
+    const trace = (this.#trace ??= new this.#o.trace(this.#traceHost()));
+    this.#unheld(() => trace.attached(q.pid, q.value, this.#dumpable));
+  }
+  /** Runs `f` without the thread group's lock, if this call holds it: it waits for other threads, which may want the lock. */
+  #unheld<T>(f: () => T): T { return this.#holding ? this.#outside(f) : f(); }
+
+  /**
+   * A tracer has come (ptrace.ts): every other thread is called to look, by a SIGSTOP of its own, which nothing else
+   * sends one (SIGSTOP is the kernel's to act on) and none blocks. Asleep, or in a call to the kernel, it is woken; on
+   * a futex it looks 20 times a second (#catches). `first`: all of them, else those only that have not yet looked.
+   */
+  #summon(first: boolean): void {
+    const g = this.#group;
+    if (!g) return;
+    let any = false;
+    for (const slot of g.taken()) {
+      if (slot === this.#slot) continue;
+      if (first) g.post(slot, SIGSTOP);
+      if (g.pending(slot)[0] & bit(SIGSTOP)) any = true;
+    }
+    if (any) { Atomics.notify(this.#o.signals, SIGNAL_WORD); this.#o.process.wake(); }
   }
 
   /** What ptrace.ts is given of this personality. */
@@ -2736,6 +2758,7 @@ export class Posix {
     const o = this.#o;
     return {
       pid: o.pid, ppid: o.ppid, tid: this.#tid, many: () => this.#group !== null, group: () => this.#group?.live() ?? [[this.#slot, this.#tid]], slot: () => this.#slot,
+      summon: (first) => this.#summon(first), unheld: (f) => this.#unheld(f),
       stops: o.stops, instance: () => ({ exports: this.#exports }) as WebAssembly.Instance, forked: !!o.fork, threads: !!o.memory, tracer: !!o.tracer, process: o.process, regions: () => o.regions?.(), wrapRegion: o.wrapRegion, shared: o.sharedBuffer,
       signals: o.signals, meter: o.meter ?? o.signals, root: o.root, exe: () => this.#exe ?? "", memory: () => this.#memory.buffer,
       sp: () => (this.#exports.__stack_pointer as WebAssembly.Global).value as number,
@@ -2837,6 +2860,8 @@ export class Posix {
         this.#fresh();
         sig = this.#claim();
         if (sig === 0) return outcome;
+        // (A tracer has come, or gone: #summon.)
+        if (sig === SIGSTOP) { this.#trace?.summoned(); continue; }
       } else {
         const due = (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~(this.#blocked & ~RT_WAITING)) >>> 0;
         if (due === 0) return outcome;
@@ -2860,7 +2885,7 @@ export class Posix {
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
         // own frames on the stack, and left for the next such call otherwise. The call is made again after it.
         // A tracer attaches (ptrace.ts; the kernel decided that it may ask, and gave this process the handle that is the
-        // value): the part's object is made now, in a program that had none. With threads it is not taken (the kernel refuses those).
+        // value): the part's object is made now, in a program that had none.
         if (q.signal === 32) { this.#attached(q); continue; }
         if (q.signal === 0) {
           // (Taking bit 31 cleared it until the kernel set it again in answer, with no wake: another thread that looked
@@ -2884,9 +2909,10 @@ export class Posix {
       } else origin = this.#takenOrigin(sig);
       // A traced process stops here, before the handler runs or the default is taken, and goes on with the signal its
       // tracer gives it: this one, another, or none.
-      if (this.#traced) {
+      // (Asked of the part, where it is, and not of #traced: another thread may have been attached to since this one looked.)
+      if (this.#trace?.tracing()) {
         const was = sig;
-        sig = this.#trace!.signal(sig, origin?.pid);
+        sig = this.#unheld(() => this.#trace!.signal(was, origin?.pid));
         if (sig === 0) continue;
         if (sig !== was) origin = undefined;
       }
@@ -3314,6 +3340,8 @@ export class Posix {
     this.#deferring = true;
     const after = this.#deliver(call[0]!, r);
     this.#deferring = false;
+    // (A thread that came to rest meanwhile, for a tracer, is so no longer.)
+    if (this.#traced) this.#trace!.back();
     const ran = before === "interrupt" || after === "none" ? before : after;
     if (this.#queued) return this.#park(call, r, ran);
     const [n, a, b, c, d, e, f] = call as [number, number, number, number, number, number, number];
@@ -3365,7 +3393,7 @@ export class Posix {
       v.setUint32(old + 16, was?.maskHigh ?? 0, true);
     }
     if (act) {
-      const next = { handler: v.getUint32(act, true), flags: v.getUint32(act + 4, true), mask: v.getUint32(act + 12, true), maskHigh: v.getUint32(act + 16, true) };
+      const next = { handler: v.getUint32(act, true), flags: v.getUint32(act + 4, true), mask: (v.getUint32(act + 12, true) & ~(bit(SIGKILL) | bit(SIGSTOP))) >>> 0, maskHigh: v.getUint32(act + 16, true) };
       if (next.handler === SIG_DFL) this.#actions.delete(sig);
       else this.#actions.set(sig, next);
       this.#reportSignals();
@@ -7825,7 +7853,8 @@ export class Posix {
     const slot = g.reserve(this.#blocked, this.#blockedHigh);
     g.unlock();
     if (slot < 0) return -E.AGAIN;
-    const trace = this.#traced ? this.#trace!.threadMade(slot) : undefined;
+    // (Traced, or in a session in which it may yet be: the part is loaded in no other.)
+    const trace = this.#o.trace ? (this.#trace ??= new this.#o.trace(this.#traceHost())).threadMade(slot) : undefined;
     this.#o.sendThread({ ...(trace ? { trace } : {}), memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}), ...(this.#o.webgpu !== undefined ? { webgpu: typeof this.#o.webgpu === "object" ? this.#o.webgpu.ctl : this.#o.webgpu } : {}) });
     const r = this.#o.process.startThread();
     if (!r.ok) { g.release(slot); return -E.AGAIN; }
@@ -8259,7 +8288,8 @@ export class Posix {
     let due = (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~(this.#blocked & ~RT_WAITING)) >>> 0;
     if (due !== 0 && this.#tid !== this.#o.pid) {
       const first = this.#group!.find(this.#o.pid);
-      if (first >= 0) due = (due & (this.#group!.mask(first)[0] | RT_WAITING)) >>> 0;
+      // (Traced, any may take SIGCONT, which carries its tracer's interrupt: the first may be where it takes nothing.)
+      if (first >= 0) due = (due & (this.#group!.mask(first)[0] | RT_WAITING | (this.#traced ? bit(SIGCONT) : 0))) >>> 0;
     }
     return due;
   }
@@ -8293,7 +8323,7 @@ export class Posix {
 
   /** Whether the process handles a signal this thread does not block: a futex wait then looks for one now and then. */
   #catches(): boolean {
-    if (this.#traced) return true; // (its tracer sees every signal, handled or not)
+    if (this.#o.trace) return true; // (traced, its tracer sees every signal, handled or not; or a tracer may come)
     for (const [sig, a] of this.#actions) if (sig <= 31 && a.handler !== SIG_DFL && a.handler !== SIG_IGN && !(this.#blocked & bit(sig))) return true;
     return false;
   }

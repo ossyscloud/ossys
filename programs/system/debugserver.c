@@ -767,10 +767,12 @@ int main(int argc, char **argv) {
     // (Its first stop: SIGSTOP's, wherever it was.)
     pid_t it = child;
     child = 0;
-    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM && threaded ? " (a program with threads is not attached to: it is debugged when a debugger starts it)" : errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)"
+    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)"
       : errno == EAGAIN ? " (it did not answer in five seconds: a program hears at its next system call, or in a loop; one built for debugging has no checks in its loops unless a debugger started it)" : ""); leave(1); }
     child = it;
     if (waitpid(child, &status, __WALL) != child || !WIFSTOPPED(status)) { fputs("debugserver: the program could not be traced\n", stderr); leave(1); }
+    // (Its threads' stacks are wanted at the stops after this one too.)
+    if (threaded) ptrace(PTRACE_SETOPTIONS, child, 0, PTRACE_O_OSSYS_STACKS);
     look(); at(NULL);
     while (get() >= 0) serve();
     leave(0);

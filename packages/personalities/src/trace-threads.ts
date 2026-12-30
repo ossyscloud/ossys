@@ -6,17 +6,23 @@
 // has nothing to stop: it stays there, and stops if it comes back meanwhile. So that its stack can be shown though it
 // sleeps, each thread writes down where it is as it enters a system call, and as it stops.
 //
-// The block, shared by the process's threads and made only for a traced program that has them, in 32-bit words:
-//   [0] the thread whose stop is on (its id; 0: none)     [1] 1 when the program is traced no longer
+// A tracer may come while the program runs (ptrace.ts, `attached`). Nothing can be handed to a worker that is inside a
+// program, so the block is there from the start in a program with threads that may be attached to, made with its second
+// thread and given to each: the thread that takes the tracer's request writes there what the others need, and changes
+// [1]; they are called to look (posix.ts, `summon`), and look too wherever they would stop.
+//
+// The block, shared by the process's threads, in 32-bit words:
+//   [0] the thread whose stop is on (its id; 0: none)     [1] odd while the program is traced: changed as a tracer comes and goes
 //   [2] the thread that steps (0: none)                   [3] the thread that has yet to begin its step
 //   [4] which step (stops.ts: into, over, out)            [5] bumped as each thread comes to rest
+//   [6] the slot the tracer is met in, [7] the process's handle on its region, [8] the tracer
 //   [64..] for each slot of the thread group, 1 while its thread is at rest (stopped, or in a system call)
 //   then, for each slot, where its thread was when it last came to rest: the stop point (-1: none), the stack pointer,
 //   whether the engine cut the stack, how many frames, and for each its place, its base and the local that holds it.
 import { meteredWaitOn } from "@ossys/abi/process";
 import { MAX_THREADS } from "./threads.ts";
 
-const W = { STOP: 0, GONE: 1, STEPPER: 2, ORDER: 3, KIND: 4, RESTED: 5 } as const;
+const W = { STOP: 0, EPOCH: 1, STEPPER: 2, ORDER: 3, KIND: 4, RESTED: 5, SLOT: 6, HANDLE: 7, TRACER: 8 } as const;
 const REST = 64, PLACES = REST + MAX_THREADS, PLACE = 2048, WORDS = PLACES + MAX_THREADS * PLACE;
 /** How long the stopping thread waits for the others: one that calls nothing and has no checks in its loops is shown as running. */
 const PATIENCE = 2000;
@@ -30,6 +36,8 @@ export class ThreadStops {
   readonly #meter: Int32Array;
   readonly #tid: number;
   readonly #slot: () => number;
+  /** The [1] this thread last knew: what it is told by the block is of that time, until it asks again (`told`). */
+  #epoch = 0;
 
   constructor(meter: Int32Array, tid: number, slot: () => number, sab = new SharedArrayBuffer(WORDS * 4)) {
     this.sab = sab;
@@ -38,6 +46,31 @@ export class ThreadStops {
     this.#tid = tid;
     this.#slot = slot;
   }
+
+  // ---- The tracer -----------------------------------------------------------------------------------
+
+  /** A tracer has come, and is met at `slot` (this thread holds the stop, or is alone): whatever is said of the threads is of one before it. */
+  begin(slot: number, handle: number, tracer: number): void {
+    const w = this.#w;
+    for (let i = 0; i < MAX_THREADS; i++) Atomics.store(w, REST + i, 0);
+    for (const [at, value] of [[W.STEPPER, 0], [W.ORDER, 0], [W.SLOT, slot], [W.HANDLE, handle], [W.TRACER, tracer]] as const) Atomics.store(w, at, value);
+    this.#epoch = (Atomics.add(w, W.EPOCH, 1) + 1) | 0;
+  }
+  /** The program is traced no longer: each thread finds out as it next looks. */
+  end(): void { if (!this.gone()) this.#epoch = (Atomics.add(this.#w, W.EPOCH, 1) + 1) | 0; }
+  /** Whether that has changed since this thread last asked. */
+  gone(): boolean { return Atomics.load(this.#w, W.EPOCH) !== this.#epoch; }
+  /** The tracer there is now: its slot, the handle and who it is; undefined if there is none. */
+  told(): { slot: number; handle: number; tracer: number } | undefined {
+    const w = this.#w;
+    for (;;) {
+      this.#epoch = Atomics.load(w, W.EPOCH);
+      const now = { slot: Atomics.load(w, W.SLOT), handle: Atomics.load(w, W.HANDLE), tracer: Atomics.load(w, W.TRACER) };
+      if (!this.gone()) return this.#epoch & 1 ? now : undefined;
+    }
+  }
+  /** Takes the stop, if it is nobody's, whether or not the program is traced. */
+  hold(): boolean { return Atomics.compareExchange(this.#w, W.STOP, 0, this.#tid) === 0; }
 
   // ---- A thread at rest -----------------------------------------------------------------------------
 
@@ -83,12 +116,12 @@ export class ThreadStops {
       this.wait();
     }
   }
-  /** Having told the others to stop, waits until they are at rest. */
-  settle(others: () => [number, number][]): void {
+  /** Having told the others to stop, waits until they are at rest; `again` calls once more to those that have not heard. */
+  settle(others: () => [number, number][], again: () => void): void {
     for (const until = performance.now() + PATIENCE; performance.now() < until;) {
       const seen = Atomics.load(this.#w, W.RESTED);
       if (others().every(([slot, tid]) => tid === this.#tid || this.rests(slot))) return;
-      meteredWaitOn(this.#meter, this.#w, W.RESTED, seen, 50);
+      if (meteredWaitOn(this.#meter, this.#w, W.RESTED, seen, 50) === "timed-out") again();
     }
   }
   rests(slot: number): boolean { return Atomics.load(this.#w, REST + slot) !== 0; }
@@ -112,8 +145,4 @@ export class ThreadStops {
   steps(): boolean { return Atomics.load(this.#w, W.STEPPER) === this.#tid; }
   /** The kind of step this thread has been told to make and has not begun (which it then has): -1 if none. */
   ordered(): number { return Atomics.compareExchange(this.#w, W.ORDER, this.#tid, 0) === this.#tid ? Atomics.load(this.#w, W.KIND) : -1; }
-
-  /** The program is traced no longer: each thread finds out as it next looks. */
-  end(): void { Atomics.store(this.#w, W.GONE, 1); }
-  gone(): boolean { return Atomics.load(this.#w, W.GONE) !== 0; }
 }

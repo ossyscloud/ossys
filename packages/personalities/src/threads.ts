@@ -172,6 +172,13 @@ export class ThreadGroup {
     return out;
   }
 
+  /** Every slot taken, by a live thread or one about to start. */
+  taken(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < MAX_THREADS; i++) if (Atomics.load(this.#w, this.#slot(i, S.TID)) !== 0) out.push(i);
+    return out;
+  }
+
   /** Every live thread's id. */
   tids(): number[] {
     const out: number[] = [];
@@ -382,7 +389,7 @@ export interface ThreadImage {
   dl?: SavedLinker;
   /** The time the process has spent frozen that the monotonic clock did not count (ms), which CLOCK_BOOTTIME adds. */
   asleep?: number;
-  /** A traced process: what makes the thread traced with it (ptrace.ts). */
+  /** In a process that is traced, or may yet be: what makes the thread traced with it (ptrace.ts). */
   trace?: ThreadTrace;
   /** The control block of the helper that owns the process's video decoders (vdec.ts), where it has one. */
   vdec?: SharedArrayBuffer;
