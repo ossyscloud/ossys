@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "d87e07b10ce2370e1229857fceaf4d311619b8de",
+    "commit": "94ba1cc4e396456d8454052c982c175637bbadd0",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "7cc7dd0570bfbcb6938a84f4133f34642476757d",
+    "commit": "52bfe79ae4828a3218788f40cd4f96eca14dde58",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
