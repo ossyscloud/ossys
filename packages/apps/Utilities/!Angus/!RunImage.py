@@ -203,8 +203,8 @@ class Main(Window):
         if app.settings["provider"] == "inside":
             may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
         else:
-            may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. It reads or changes a file, or "
-                   "changes a setting, only if you say yes when OSSys asks (or show it the file), and sees nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
+            may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. It reads or changes a file, "
+                   "changes a setting or runs a command, only if you say yes when OSSys asks (or show it the file), and sees nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
         return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
@@ -216,6 +216,10 @@ class Main(Window):
             see = [("The model asked for", d["asked"]), (f"It was told{to and ' (' + to[2:] + ')'}", d["sent"])]
             if isinstance(d.get("change"), str):
                 see.append(("What went (-) and what came (+)", d["change"]))
+            if isinstance(d.get("command"), str):
+                see.insert(0, ("The command", d["command"]))
+            if isinstance(d.get("files"), str):
+                see.append(("Made (+), deleted (-) and changed (*)", d["files"]))
             # (Only what was read or found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
             out.append(f"<li><small>{self.href(esc(d['line'] + (to if d.get('sends') is True else '')), lambda see=see: self.app.see('What Angus did', see))}{self.back(d.get('kept'))}</small></li>")
         put_back = f"<p><small>{self.href('Undo arrangement', lambda: self.app.undo(undo))}</small></p>" if undo and undo.before else ""
@@ -289,10 +293,10 @@ class Changes(Window):
         app, rows = self.app, []
         self.links = {}
         for key, what in reversed(list(app.kept.all().items())):
-            did = f"Setting: {what['setting']}" if "setting" in what else f"{'Made' if what.get('made') else 'Changed'} {what.get('path')}"
+            did = f"Setting: {what['setting']}" if "setting" in what else f"By a command in {what.get('folder')}: {what['command']}" if "command" in what else f"{'Made' if what.get('made') else 'Changed'} {what.get('path')}"
             may = "Put back already" if app.kept.may(key) == "back" else self.href("Put back", lambda key=key: app.put_back(key))
             rows.append(f"<tr><td>{esc(a.one_line(actions.clean(did), 300))}</td><td><small>{esc(f'{key[:10]}, {key[11:13]}:{key[13:15]}')}</small></td><td><small>{may}</small></td></tr>")
-        self.window.set_document(f"<table>{''.join(rows)}</table>" if rows else "<p>Angus has changed nothing that is still kept.</p>", BASE, "")
+        self.window.set_document(f"<table>{''.join(rows)}</table><p>{self.href('Delete what is kept...', app.delete_kept)}</p>" if rows else "<p>Angus has changed nothing that is still kept.</p>", BASE, "")
         self.window.set_status(f"Old contents are kept for {changes.KEEP_DAYS} days, and {changes.KEEP_MOST // 1_000_000} MB of them")
 
 
@@ -519,6 +523,16 @@ class Angus:
             self.box(f"It was put back, but the record of actions could not be written: {e.strerror or e}.")
         self.refresh()
 
+    def delete_kept(self):
+        """(The user's own press, so asked in a box of Angus's own.)"""
+        n, size = self.kept.size()
+
+        def yes():
+            self.kept.drop_all()
+            self.refresh()
+        self.box(f"Delete what Angus keeps of {'the one change' if n == 1 else f'all {n} changes'} listed, the old contents of your files among it ({actions.size_words(size)})?\n\n"
+                 "Your files stay as they are now. None of these changes can be put back afterwards.", "Delete", yes)
+
     def undo(self, done):
         if self.work is None and self.main:
             try:
@@ -548,7 +562,8 @@ class Angus:
                 work.actions.withdraw()
             work.note = "Stopping..."
             # (A provider that has not begun to answer cannot be hurried: its thread is left to end by itself.)
-            if isinstance(work.model, a.Provider):
+            # (Nor one whose command is ended now: what that changed is looked at first, and then said.)
+            if isinstance(work.model, a.Provider) and not work.actions.running:
                 self.finish(work, {"text": work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None})
             elif self.main:
                 self.main.status()

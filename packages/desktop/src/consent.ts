@@ -25,8 +25,10 @@ interface Words {
   ask: string; details: [name: string, label: string][]; note(d: Record<string, string>): string; yes: string;
   /** What the box's tick says, for a kind that has one. */
   also?(d: Record<string, string>): string | null;
-  /** Said above the change, where a long one does not hide it. */
+  /** Said above the change or the command, where a long one does not hide it. */
   warn?: (details: Record<string, string>) => string;
+  /** A word shown in others. (Never what a real value could be.) */
+  shows?: Record<string, Record<string, string>>;
   /** What some details may be, and no other. */
   only?: Record<string, readonly string[]>;
 }
@@ -52,6 +54,7 @@ export function folderOf(path: string): string | null {
   const folder = path.slice(0, path.lastIndexOf("/"));
   return /^\/[^/]+\/[^/]/.test(folder) ? folder : null;
 }
+const NO_FOLDER = { none: "none of yours" };
 const KINDS: Record<string, Words> = {
   "look-at-windows": { ask: "Let Angus look at the list of your windows?", details: [["to", ""]], note: SENT("Their titles, unless you turned titles off, and the names of the programs running"), yes: "Let it look" },
   "arrange-windows": { ask: "Let Angus arrange your windows?", details: [["steps", ""]], note: () => "", yes: "Arrange" },
@@ -68,13 +71,21 @@ const KINDS: Record<string, Words> = {
   "open-address": { ask: "Open this address in your browser?", details: [["address", "Address"]], note: () => "Whatever is in the address is sent to that site.", yes: "Open" },
   "change-file": { ask: "Change this file?", ...CHANGES, yes: "Change it" },
   "make-file": { ask: "Make this file?", ...CHANGES, yes: "Make it" },
+  "run-command": { ask: "Run this command?", details: [["command", "Command"], ["folder", "Folder it can read"], ["to", ""]], shows: { folder: NO_FOLDER }, yes: "Run it",
+    note: (d) => `It is confined: it reaches nothing else of yours and no network, and changes nothing. What it prints will be sent to ${d.to}.` },
+  "run-command-writing": { ask: "Run this command, and let it change files?", details: [["command", "Command"], ["folder", "Folder it can read and change"], ["kept", ""], ["to", ""]], only: { kept: ["days", "session", "none"] }, yes: "Run it",
+    warn: () => "Be careful: it can change or delete anything in this folder, and leave something there that runs later.",
+    note: (d) => `It is confined: it reaches nothing else of yours and no network. What it prints will be sent to ${d.to}.\n${KEPT[d.kept!] ?? "What it changes cannot be put back: the folder is too large for a copy."}` },
+  "run-command-free": { ask: "Run this command, not confined?", details: [["command", "Command"], ["folder", "Started in"], ["to", ""]], yes: "Run it",
+    warn: () => "Be careful: it can read, change and delete everything you can, keys and passwords among them, and use the network. Nothing it does can be put back.",
+    note: (d) => `You turned confinement off in Configure. What it prints will be sent to ${d.to}.` },
   "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this.", yes: "Change it" },
 };
 
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** A detail as it is shown: its text and, apart, the codes in it. Only `steps` and `change` have lines of their own. */
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
   const out: { text: string; code: boolean }[] = [];
   const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
@@ -165,7 +176,7 @@ export class Consent {
     const { words, details } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -182,9 +193,9 @@ export class Consent {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
       // (Each line of a change is a box of its own, coloured by its first character, so that a long one, or one that begins with another's sign, is not taken for two.)
+      const warning = name === "change" || name === "command" ? words.warn?.(details) : "";
+      if (warning) body.append(element("p", "note warn", {}, warning));
       if (name === "change") {
-        const warning = words.warn?.(details);
-        if (warning) body.append(element("p", "note warn", {}, warning));
         for (const line of details.change!.split("\n")) {
           const row = element("div", `line ${{ "-": "goes", "+": "comes", "@": "where" }[line[0] ?? ""] ?? ""}`.trim());
           for (const piece of shown(line)) row.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
@@ -193,7 +204,7 @@ export class Consent {
         body.append(element("div", "label", {}, label), value);
         continue;
       }
-      for (const piece of shown(details[name]!, name === "steps")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
       if (label) body.append(element("div", "label", {}, label));
       body.append(value);
     }
@@ -201,9 +212,9 @@ export class Consent {
     if (note) body.append(element("p", "note", {}, note));
     const more = q.also ? words.also?.(details) : null, tick = more ? element("input", "", { type: "checkbox" }) : null;
     if (tick) body.append(element("label", "also", {}, tick, element("span", "", {}, shown(more!).map((p) => p.text).join(""))));
-    // A change is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
+    // A change or a command is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !details.change;
+    let live = Infinity, seen = !details.change && !details.command;
     const look = () => {
       if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
       rest.hidden = seen;

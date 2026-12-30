@@ -54,7 +54,7 @@ program for it. Angus is not given what is in it.</li>
 </ul>
 <p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
 application</b>, a program in your own files, any other kind of file or a web address, showing a folder, and <a href="#change"><b>changing</b> a
-file or a setting</a>. Anything else it may try is refused, and the
+file or a setting</a>, and <a href="#command"><b>running a command</b></a>. Anything else it may try is refused, and the
 conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
 keyboard from you. It does at most 20 things in one answer, and <b>Stop</b>, or Escape with nothing written in the field, ends them all.</p>
@@ -67,7 +67,22 @@ Configure, and says so in red. Say yes to those only if you understand each line
 <p><b>Put back</b>, beside the line in the conversation, undoes a change. <b>Put back...</b> in the menu of Angus's icon lists them all. What was there before is kept for 30
 days, up to 100 MB, in <code>.local/share/angus/kept</code>, even if you delete the file or the conversation. If the file has been changed since, by you or a program, it is not put back, so that nothing
 of yours is undone; Angus says where the old contents are. If your home folder is only in memory, all this goes when you close OSSys's page.</p>
-<p>Angus cannot delete, move or rename a file.</p>
+<p>Angus cannot delete, move or rename a file, except by a command.</p>
+<h2 id="command">Running a command</h2>
+<p>Angus can run a command as you would in the Terminal, with OSSys's own programs: the usual tools, Python, Git, Node. The question shows all of the command, and the one folder it is
+given. If you do not understand the command, say no.</p>
+<ul>
+<li><b>It is confined.</b> It reaches that folder, a scratch folder of its own that is deleted afterwards, and OSSys's programs. It cannot reach your other files, your keys, the network or your windows.</li>
+<li><b>It only reads the folder</b>, unless the question says <b>let it change files</b>. Then it can change or delete anything in it, and could leave a script there that does something when <i>you</i> run it.
+When it ends, the conversation lists what it changed; press the line to see. <b>Put back</b> undoes all of it, if nothing has been changed since. A folder over 50 MB or 2,000 files is not copied first, and
+the question then says that it cannot be put back.</li>
+<li>A folder that has keys or passwords in it, by their files' names, is not given to a command at all, nor is the whole of your home folder.</li>
+<li>What the command prints is sent to the company whose model answers: at most 12,000 characters.</li>
+<li>Scripts in the folder can be run. A program compiled there cannot.</li>
+<li>It may take five minutes. <b>Stop</b> ends it and everything it started.</li>
+</ul>
+<p>In Configure &#9656; Angus &#9656; What it may do you can turn off <b>Confine commands</b>. A command can then do all that you can: read your keys, delete any file, use the network. Each is asked about, whatever
+else you chose, and none can be put back. Leave it on.</p>
 <h2 id="ask">When OSSys asks</h2>
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
 not Angus's description of it. <b>Read it before you say yes.</b> Return, Escape and Don't all mean no. If you say no twice, Angus stops and waits for you.

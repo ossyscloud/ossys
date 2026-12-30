@@ -26,7 +26,7 @@ describe("the personalities' manifests and recognition table", () => {
     const dir = new URL("../../image/root/usr/lib/personalities/", import.meta.url);
     const read = (url: URL, name: string) => parseManifest(readFileSync(url, "utf8"), name) as Manifest;
     const all = readdirSync(dir).map((n) => read(new URL(n, dir), n));
-    expect(all.map((m) => [m.name, m.kind, !!m.fixed])).toEqual([["node", "in-worker", false], ["posix", "in-worker", true], ["wasi", "in-worker", false]]);
+    expect(all.map((m) => [m.name, m.kind, !!m.fixed, !!m.always])).toEqual([["angus-command", "confined", false, true], ["node", "in-worker", false, false], ["posix", "in-worker", true, false], ["wasi", "in-worker", false, false]]);
     // A confined personality's, as a component brings one (each component's tests read its own manifest so).
     const emu = parseManifest(JSON.stringify({ name: "emu", title: "Emulated programs", version: "0.1.0", kind: "confined", program: "/usr/bin/emu",
       launch: ["/usr/bin/emu", "-run"], recognise: [{ suffix: [",ab1", ",ab2"] }, { extensions: ["emu"] }] }), "emu.json") as Manifest;

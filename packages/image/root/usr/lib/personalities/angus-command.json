@@ -1,0 +1,19 @@
+{
+  "name": "angus-command",
+  "title": "Angus's commands",
+  "version": "system",
+  "kind": "confined",
+  "always": true,
+  "program": "/usr/libexec/angus-command",
+  "launch": ["/usr/libexec/angus-command"],
+  "recognise": [],
+  "reach": {
+    "interfaces": ["ossys:kernel/process", "ossys:fs/locks", "ossys:sync/regions"],
+    "files": {
+      "/bin": "ro", "/usr": "ro", "/proc": "ro",
+      "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/services": "ro", "/etc/protocols": "ro", "/etc/gitconfig": "ro"
+    },
+    "starts": ["/bin", "/usr/bin", "/usr/libexec/ossys-ld"]
+  },
+  "note": "The shell commands Angus runs, once you have said yes to each: with the folder you allowed, no network, no window, and nothing else of yours."
+}

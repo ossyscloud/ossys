@@ -1,0 +1,14 @@
+/* The system's file chooser: the picture selected, shown small in a strip under the items. It is a sprite among the
+   toolbar's controls, sent only while there is one (the Filer's chooser.c), so a window without it has no strip. The
+   strip is a margin of the contents' (and of their scroll bar's): the window grows by it, moving nothing; on a phone, where the window fills the
+   room, the contents give it up. The picture stands above the horizontal scroll bar and the status line (19 pixels). */
+.window[data-kind="icons"]:has(> .toolbar > img.sprite[alt^="Preview of "]) { --preview: 112px; }
+.window[data-kind="icons"]:has(> .toolbar > img.sprite[alt^="Preview of "]) > .content,
+#desktop .window[data-kind="icons"].has-toolbar.barred:has(> .toolbar > img.sprite[alt^="Preview of "]) > .vbar { margin-bottom: calc(var(--preview) + 8px); }
+.window[data-kind="icons"] > .toolbar > img.sprite[alt^="Preview of "] { position: absolute; left: 8px; bottom: calc(var(--scroll-width) + 24px); width: var(--preview); height: var(--preview); }
+#desktop[data-auto-bars] .window[data-kind="icons"].no-hbar > .toolbar > img.sprite[alt^="Preview of "],
+#desktop[data-small] .window[data-kind="icons"] > .toolbar > img.sprite[alt^="Preview of "] { bottom: 24px; }
+#desktop[data-small] .window[data-kind="icons"]:has(> .toolbar > img.sprite[alt^="Preview of "]) { --preview: 88px; }
+/* (A window as tall as the screen gives up some of its contents too, so that the strip is not under the icon bar: 290
+   pixels are the bar, the window's furniture and the strip.) */
+#desktop:not([data-small]) .window[data-kind="icons"]:has(> .toolbar > img.sprite[alt^="Preview of "]) > .content { max-height: max(120px, calc(100vh - 290px)); }

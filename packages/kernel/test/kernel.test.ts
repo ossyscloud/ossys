@@ -651,8 +651,8 @@ describe("processes", () => {
     });
     const off = new Set<string>(), asked: string[] = [];
     expect((await kernel.install({
-      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.4.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.4.0": {
         list: () => [],
         recognise: (name: string, head: Uint8Array) => (name.endsWith(",ab1") && head.length === 8 ? ok(["/bin/emu", "-run"]) : err("not-found")),
         refused: (name: string) => { asked.push(name); return off.has(name) ? `${name} programs are turned off` : undefined; },
@@ -691,8 +691,8 @@ describe("processes", () => {
       } }) } as never } }),
     });
     await kernel.install({
-      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.4.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.4.0": {
         refused: () => undefined,
         confinement: (n: string) => (n === "tst" ? ok({ interfaces: [["ossys:kernel/process", ["list", "kill", "start", "get-group"]]], files: [["/home", true]], starts: [[2n, ino("bin/allowed")]], commands: [] }) : err("not-found")),
       } as never } }),
@@ -750,8 +750,8 @@ describe("processes", () => {
     const marked = Uint8Array.from([...WASI_BINARY, 0, 1 + name.length + tst.length, name.length, ...name, ...tst]);
     // (The user has not chosen to confine it. `refused` answers with the caller's personality, so a process can be asked.)
     await kernel.install({
-      manifest: { title: "Personalities", version: "0.3.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
+      manifest: { title: "Personalities", version: "0.3.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.4.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.4.0": {
         refused: (_n: string, caller: Caller) => caller.personality, confinement: (n: string) => err(n === "tst" ? "unconfined" : "not-found"),
       } as never } }),
     });
@@ -888,8 +888,8 @@ describe("lookup grants", () => {
     const name = new TextEncoder().encode("ossys.confine"), tst = new TextEncoder().encode("tst");
     const s = await withTree({}, { "bin/dbg": POSIX, "bin/prog": POSIX, "bin/svc": POSIX, "bin/held": Uint8Array.from([...POSIX, 0, 1 + name.length + tst.length, name.length, ...name, ...tst]) });
     expect((await s.kernel.install({
-      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.3.0": { refused: () => undefined, confinement: () => ok({ interfaces: [["ossys:kernel/process", ["queue-signal", "take-high-signal"]]], files: [], starts: [], commands: [] }) } as never } }),
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.4.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.4.0": { refused: () => undefined, confinement: () => ok({ interfaces: [["ossys:kernel/process", ["queue-signal", "take-high-signal"]]], files: [], starts: [], commands: [] }) } as never } }),
     })).ok).toBe(true);
     const started = async (path: string) => { const { init, proc } = await s.start(path, [path]); return { pid: init.pid, stdin: init.stdio[0]!, attach: init.attach, procs: await proc.lookupAsync<KernelProcess>("ossys:kernel/process@0.2") }; };
     // (A program started while nothing holds the grant: its worker is told so, loads no part of ptrace, and it is never attached to.)

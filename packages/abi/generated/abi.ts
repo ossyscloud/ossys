@@ -199,11 +199,11 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.2.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.3.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
-export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting";
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"], name: "kind" };
+export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free";
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"], name: "kind" };
 
 export interface DesktopDetail {
   name: string;
@@ -251,8 +251,8 @@ export interface DesktopConsentImpl {
 export type DesktopError = "no-display" | "invalid" | "closed" | "interrupted";
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
 
-export type DesktopEventKind = "none" | "icon-click" | "window-closed" | "close-request" | "box-choice" | "quit-request" | "pointer-down" | "pointer-up" | "pointer-move" | "key-press" | "window-resized" | "hotkey" | "help" | "form-button" | "form-changed" | "save-typed" | "file-offered" | "window-focus" | "item-click" | "item-open" | "window-menu" | "menu-choice" | "item-drop" | "item-sent" | "window-changed" | "document-link" | "frame-state" | "option-changed" | "windows-changed" | "workspace-changed" | "bar-edit" | "bar-menu" | "close-menu" | "key-down" | "key-up" | "text-input" | "wheel" | "pointer-enter" | "pointer-leave" | "focus-out" | "pointer-lock" | "window-moved" | "window-iconised" | "grab-ended" | "clipboard-changed" | "host-chosen" | "controls-edited" | "window-scrolled" | "applet-wheel" | "file-chosen" | "file-choice-asked";
-const T_desktop_wimp_event_kind: TypeDesc = { k: "enum", cases: ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel", "file-chosen", "file-choice-asked"], name: "event-kind" };
+export type DesktopEventKind = "none" | "icon-click" | "window-closed" | "close-request" | "box-choice" | "quit-request" | "pointer-down" | "pointer-up" | "pointer-move" | "key-press" | "window-resized" | "hotkey" | "help" | "form-button" | "form-changed" | "save-typed" | "file-offered" | "window-focus" | "item-click" | "item-open" | "window-menu" | "menu-choice" | "item-drop" | "item-sent" | "window-changed" | "document-link" | "frame-state" | "option-changed" | "windows-changed" | "workspace-changed" | "bar-edit" | "bar-menu" | "close-menu" | "key-down" | "key-up" | "text-input" | "wheel" | "pointer-enter" | "pointer-leave" | "focus-out" | "pointer-lock" | "window-moved" | "window-iconised" | "grab-ended" | "clipboard-changed" | "host-chosen" | "controls-edited" | "window-scrolled" | "applet-wheel" | "file-chosen" | "file-choice-asked" | "full-screen-ended";
+const T_desktop_wimp_event_kind: TypeDesc = { k: "enum", cases: ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel", "file-chosen", "file-choice-asked", "full-screen-ended"], name: "event-kind" };
 
 export interface DesktopEvent {
   kind: DesktopEventKind;
@@ -544,6 +544,9 @@ export interface DesktopWindow extends Handle {
   /** For a canvas window with raw input (desktop 0.38.0): whether the desktop's keys are the owner's too while the window has the keyboard (true), as a whole emulated machine wants them (ADR 0125). F12, Ctrl-F2, Ctrl-Alt-Left and -Right and Ctrl-PageUp and -PageDown then come as key-down and key-up like any other; the desktop keeps only the window switcher's keys (Ctrl-` and Alt-`, with or without Shift) and Shift-Ctrl-F12, so the keyboard can always be taken back. False (as every window is at first) gives them back to the desktop. Nothing changes for the window while another has the keyboard. False, changing nothing, for a window that is not a canvas. */
   setCaptureKeys(capture: boolean): boolean;
   setCaptureKeysAsync(capture: boolean): Promise<boolean>;
+  /** For a canvas window that is not a popup (desktop 0.43.0, ADR 0172): on, its contents fill the whole screen while it has the keyboard, over its own furniture, the other windows and the icon bar; off, it is again as it was, where it was. A canvas that follows its window's size hears window-resized both times; one shown scaled to fit (set-fit) keeps its size and is scaled to the screen, and set-size changes the canvas alone meanwhile. What set-size, set-fit, set-fit-shape and set-density change meanwhile is undone at the end. The user always has a way out that the owner cannot take away or hide: Escape held for a second, or the mark in the screen's top left corner, which the desktop draws and which says whose window it is. The owner then hears full-screen-ended, and until the user next presses a button or a key in the window each further call is answered with that event again. So is a call by a program held to a confinement that is not an answer to a press or a key of the user's in the window. While another window has the keyboard, the screen is the desktop's as ever, and is filled again when this one has it. True if the desktop was asked; false, changing nothing, for any other window. */
+  setFullScreen(on: boolean): boolean;
+  setFullScreenAsync(on: boolean): Promise<boolean>;
   /** For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text", "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it. */
   setPointer(shape: string): void;
   setPointerAsync(shape: string): Promise<void>;
@@ -686,6 +689,8 @@ export interface DesktopWindowImpl {
   setInput(raw: boolean, text: boolean, caller: Caller): MaybePromise<void>;
   /** For a canvas window with raw input (desktop 0.38.0): whether the desktop's keys are the owner's too while the window has the keyboard (true), as a whole emulated machine wants them (ADR 0125). F12, Ctrl-F2, Ctrl-Alt-Left and -Right and Ctrl-PageUp and -PageDown then come as key-down and key-up like any other; the desktop keeps only the window switcher's keys (Ctrl-` and Alt-`, with or without Shift) and Shift-Ctrl-F12, so the keyboard can always be taken back. False (as every window is at first) gives them back to the desktop. Nothing changes for the window while another has the keyboard. False, changing nothing, for a window that is not a canvas. */
   setCaptureKeys(capture: boolean, caller: Caller): MaybePromise<boolean>;
+  /** For a canvas window that is not a popup (desktop 0.43.0, ADR 0172): on, its contents fill the whole screen while it has the keyboard, over its own furniture, the other windows and the icon bar; off, it is again as it was, where it was. A canvas that follows its window's size hears window-resized both times; one shown scaled to fit (set-fit) keeps its size and is scaled to the screen, and set-size changes the canvas alone meanwhile. What set-size, set-fit, set-fit-shape and set-density change meanwhile is undone at the end. The user always has a way out that the owner cannot take away or hide: Escape held for a second, or the mark in the screen's top left corner, which the desktop draws and which says whose window it is. The owner then hears full-screen-ended, and until the user next presses a button or a key in the window each further call is answered with that event again. So is a call by a program held to a confinement that is not an answer to a press or a key of the user's in the window. While another window has the keyboard, the screen is the desktop's as ever, and is filled again when this one has it. True if the desktop was asked; false, changing nothing, for any other window. */
+  setFullScreen(on: boolean, caller: Caller): MaybePromise<boolean>;
   /** For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text", "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it. */
   setPointer(shape: string, caller: Caller): MaybePromise<void>;
   /** For a canvas window: the pointer over it is this picture (red, green, blue, alpha; at most 128 by 128), with its hot spot at (`hot-x`, `hot-y`). `invalid` if it is too large. */
@@ -2218,7 +2223,7 @@ export interface ModelSettings {
 }
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 
-/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`, `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`. */
+/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`, `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`, `ask-commands` (a confined command that only reads; any other is asked about whatever this says); and `confine-commands`, that commands are confined. */
 export interface ModelChoice {
   name: string;
   on: boolean;
@@ -2633,7 +2638,7 @@ export interface NetLocalImpl {
   sendDatagram(key: string, data: Uint8Array, name: Uint8Array, wait: boolean, caller: Caller): MaybePromise<Result<number, NetError>>;
 }
 
-// ---- ossys:system/personalities@0.3.0 ------------------------------------------------
+// ---- ossys:system/personalities@0.4.0 ------------------------------------------------
 
 export type SystemPersonalityError = "not-found" | "unconfined";
 const T_system_personalities_personality_error: TypeDesc = { k: "enum", cases: ["not-found", "unconfined"], name: "personality-error" };
@@ -2676,12 +2681,15 @@ export interface SystemPersonalities extends Handle {
   /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
   refused(name: string): string | undefined;
   refusedAsync(name: string): Promise<string | undefined>;
-  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
+  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. A manifest that says `always` (0.4.0) is never `unconfined`, and `list` leaves it out. */
   confinement(name: string): Result<SystemConfinement, SystemPersonalityError>;
   confinementAsync(name: string): Promise<Result<SystemConfinement, SystemPersonalityError>>;
   /** A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
   lend(path: string, writable: boolean): Result<FsDescriptor, SystemPersonalityError>;
   lendAsync(path: string, writable: boolean): Promise<Result<FsDescriptor, SystemPersonalityError>>;
+  /** Ends every process of the confined tree in which something was lent to the process `pid`, whatever sessions they made for themselves, and first takes back what the tree was lent (0.4.0, ADR 0171). `not-found` if there is no such tree, or none left; never answered to a confined caller. */
+  endTree(pid: number): Result<void, SystemPersonalityError>;
+  endTreeAsync(pid: number): Promise<Result<void, SystemPersonalityError>>;
   /** What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
   loans(pid: number): SystemLoan[];
   loansAsync(pid: number): Promise<SystemLoan[]>;
@@ -2693,10 +2701,12 @@ export interface SystemPersonalitiesImpl {
   recognise(name: string, head: Uint8Array, caller: Caller): MaybePromise<Result<string[], SystemPersonalityError>>;
   /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
   refused(name: string, caller: Caller): MaybePromise<string | undefined>;
-  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
+  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. A manifest that says `always` (0.4.0) is never `unconfined`, and `list` leaves it out. */
   confinement(name: string, caller: Caller): MaybePromise<Result<SystemConfinement, SystemPersonalityError>>;
   /** A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
   lend(path: string, writable: boolean, caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, SystemPersonalityError>>;
+  /** Ends every process of the confined tree in which something was lent to the process `pid`, whatever sessions they made for themselves, and first takes back what the tree was lent (0.4.0, ADR 0171). `not-found` if there is no such tree, or none left; never answered to a confined caller. */
+  endTree(pid: number, caller: Caller): MaybePromise<Result<void, SystemPersonalityError>>;
   /** What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
   loans(pid: number, caller: Caller): MaybePromise<SystemLoan[]>;
 }
@@ -3547,13 +3557,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.2.0": {
-    id: "ossys:desktop/consent@0.2.0",
+  "ossys:desktop/consent@0.3.0": {
+    id: "ossys:desktop/consent@0.3.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.2.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.3.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.2.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.3.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
@@ -3673,6 +3683,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "set-fit-shape", js: "setFitShape", params: ["u32", "u32", "bool"], result: "bool", names: ["width", "height", "smooth"] },
         { name: "set-input", js: "setInput", params: ["bool", "bool"], result: null, names: ["raw", "text"] },
         { name: "set-capture-keys", js: "setCaptureKeys", params: ["bool"], result: "bool", names: ["capture"] },
+        { name: "set-full-screen", js: "setFullScreen", params: ["bool"], result: "bool", names: ["on"] },
         { name: "set-pointer", js: "setPointer", params: ["string"], result: null, names: ["shape"] },
         { name: "set-pointer-image", js: "setPointerImage", params: [T_desktop_wimp_pixels, "u32", "u32"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["image", "hot-x", "hot-y"] },
         { name: "lock-pointer", js: "lockPointer", params: ["bool"], result: null, names: ["lock"] },
@@ -4000,14 +4011,15 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:system/personalities@0.3.0": {
-    id: "ossys:system/personalities@0.3.0",
+  "ossys:system/personalities@0.4.0": {
+    id: "ossys:system/personalities@0.4.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_personalities_personality }, names: [] },
       { name: "recognise", js: "recognise", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_personalities_personality_error }, names: ["name", "head"] },
       { name: "refused", js: "refused", params: ["string"], result: { k: "option", t: "string" }, names: ["name"] },
       { name: "confinement", js: "confinement", params: ["string"], result: { k: "result", ok: T_system_personalities_confinement, err: T_system_personalities_personality_error }, names: ["name"] },
       { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
+      { name: "end-tree", js: "endTree", params: ["u32"], result: { k: "result", ok: null, err: T_system_personalities_personality_error }, names: ["pid"] },
       { name: "loans", js: "loans", params: ["u32"], result: { k: "list", t: T_system_personalities_loan }, names: ["pid"] },
     ],
     resources: {
@@ -4209,10 +4221,11 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.2.0": DesktopConsent;
+  "ossys:desktop/consent@0.3.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
+  "ossys:desktop/consent@0.3": DesktopConsent;
   "ossys:desktop/wimp@0.44.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4384,11 +4397,12 @@ export interface InterfaceMap {
   "ossys:net/local@0.3": NetLocal;
   "ossys:net/local@0.4": NetLocal;
   "ossys:net/local@0.5": NetLocal;
-  "ossys:system/personalities@0.3.0": SystemPersonalities;
+  "ossys:system/personalities@0.4.0": SystemPersonalities;
   "ossys:system/personalities@0.0": SystemPersonalities;
   "ossys:system/personalities@0.1": SystemPersonalities;
   "ossys:system/personalities@0.2": SystemPersonalities;
   "ossys:system/personalities@0.3": SystemPersonalities;
+  "ossys:system/personalities@0.4": SystemPersonalities;
   "ossys:system/services@0.4.0": SystemServices;
   "ossys:system/services@0.0": SystemServices;
   "ossys:system/services@0.1": SystemServices;
@@ -4467,7 +4481,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.2.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.3.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.44.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
@@ -4485,7 +4499,7 @@ export interface ImplMap {
   "ossys:model/asker@0.2.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
-  "ossys:system/personalities@0.3.0": SystemPersonalitiesImpl;
+  "ossys:system/personalities@0.4.0": SystemPersonalitiesImpl;
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;

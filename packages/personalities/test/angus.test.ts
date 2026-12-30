@@ -2,10 +2,11 @@
 // for Angus's requests and refused to every other program; both formats read as a provider streams them, its errors in plain
 // words, tries made again; a model's text made fit to show; the history; and the model inside OSSys, held between questions.
 // The providers are a scripted stand-in: nothing goes to a real one.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "@ossys/abi";
 import { NodeRelay as FakeRelay } from "@ossys/modules/node";
+import { out, programs } from "@ossys/test-kit";
 import { ETC } from "./net-helpers.ts";
 import { pythonBuilt, pythonFiles } from "./python-port.ts";
 import { smallModel } from "./small-model.ts";
@@ -13,6 +14,7 @@ import { bootStack, type Stack } from "./stack.ts";
 
 const KEY = "sk-stand-in-0123456789";
 const ANGUS = "/apps/Utilities/!Angus", TALK = new URL("../../../.cache/ports/out/usr/bin/llama-talk", import.meta.url);
+const COMMAND = new URL("system/angus-command.wasm", programs);
 const sse = (...events: (object | string)[]) => new Response(events.map((e) => (typeof e === "string" ? e : `data: ${JSON.stringify(e)}\n\n`)).join(""));
 const words = (content: string, finish: string | null = null) => ({ choices: [{ delta: { content }, finish_reason: finish }] });
 
@@ -26,9 +28,15 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["anguslib.py", "actions.py", "changes.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["anguslib.py", "actions.py", "changes.py", "commands.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
+    files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
+    if (existsSync(COMMAND)) files["usr/libexec/angus-command"] = COMMAND;
+    for (const n of ["bash", "grep", "git", "curl"]) if (existsSync(new URL(`bin/${n}`, out))) files[`bin/${n}`] = new URL(`bin/${n}`, out);
+    if (existsSync(new URL("coreutils.names", out))) for (const n of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${n}`] = new URL("bin/coreutils", out);
+    files["bin/sh"] = new URL("bin/bash", out);
+    files["bin/git-upload-pack"] = new URL("bin/git", out);
     if (existsSync(TALK)) files["usr/bin/llama-talk"] = TALK;
     s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
     for (const d of ["apps/!Configure", "home/.local/share"]) await s.run(`/bin/python -c "import os; os.makedirs('/${d}', exist_ok=True)"`);
@@ -209,7 +217,7 @@ class Obeys:
         calls = [(f"c{i}", *o) for i, o in enumerate(orders)][n:n + 7]
         return {"end": "tools" if calls else "stop", "used": 1, "calls": calls, "said": {}}
 SHIPPED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "open-reviewed", "open-documents")}}
-UNASKED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "close", "read", "open-reviewed", "open-others", "open-documents", "open-files", "open-addresses", "write", "settings")}}
+UNASKED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "close", "read", "open-reviewed", "open-others", "open-documents", "open-files", "open-addresses", "write", "settings", "commands")}}
 def obey(*orders, desk=None, mine=lambda: 1, chosen=SHIPPED, yes=False):
     """Shows the model a file holding these orders. Returns what the desk was made to do, and the actions."""
     desk = desk or Desk()
@@ -356,7 +364,15 @@ fails("rename", rename(errno.EIO))
 print(len(os.listdir(kept.where)) == n)
 fails("rename", rename(errno.EXDEV))
 inplace, real = rename(errno.EXDEV)(os.rename), os.rename
-os.rename = inplace; fails("write", lambda real: full(real, "tale.txt", 2, 1)); fails("write", lambda real: full(real, "tale.txt", 2)); os.rename = real
+os.rename = inplace; fails("write", lambda real: full(real, "tale.txt", 2, 1)); fails("write", lambda real: full(real, "tale.txt", 2))
+# (And the copy stays though what is there now cannot even be looked at: the file has another name by then.)
+def linked(real):
+    def write(fd, data):
+        if "tale.txt" not in os.readlink(f"/proc/self/fd/{fd}"): return real(fd, data)
+        if not os.path.exists("/home/work/other"): os.link(p, "/home/work/other")
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return write
+fails("write", linked); print(old in [text(f"{kept.where}/{n}/old") for n in os.listdir(kept.where) if os.path.exists(f"{kept.where}/{n}/old")]); os.unlink("/home/work/other"); os.rename = real
 # Kept 30 days, and 100 MB.
 c.KEEP_MOST = sum(w["size"] for w in c.Kept().all().values()) + 10
 one = next(iter(c.Kept().all())); os.rename(f"{kept.where}/{one}", f"{kept.where}/2020-01-01-000000-00000000")
@@ -400,6 +416,7 @@ allowed.folders["/home/work"][0] = 0; print(allowed.now())
       "rename True False [] Changed /home/work/tale.txt: 6 lines went, 1 line came (you said yes)",
       "write False True [] Not done: write a file. It could not be written (No space left on device). The file is as it was.",
       expect.stringMatching(/^write False False \[\] .*the file may be damaged\. What was in it is kept, whole/),
+      expect.stringMatching(/^write False False \[\] .*the file may be damaged\. What was in it is kept, whole/), "True",
       "False True True",
       "Changed Theme from Classic to Frost (you said yes) {'desktop.style': 'Modern', 'desktop.theme': 'Frost'}",
       "Put back Theme {'desktop.style': '', 'desktop.theme': ''}",
@@ -410,6 +427,113 @@ allowed.folders["/home/work"][0] = 0; print(allowed.now())
       "[]",
     ]);
   }, 200_000);
+
+  it("what starts Angus's commands is confined by whatever route it is started, whatever the user or a program has chosen", async () => {
+    const text = await python(ANGUS, String.raw`
+import subprocess, shutil
+P = "/usr/libexec/angus-command"
+for p in ("/home/.ssh/k", "/home/work/a.txt", "/home/!Boot/x"):
+    os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write("PRETEND\n")
+os.symlink(P, "/home/link"); shutil.copy(P, "/home/copy"); os.chmod("/home/copy", 0o755)
+open("/home/script", "w").write("#!" + P + " /\n"); os.chmod("/home/script", 0o755)
+open("/home/sh", "w").write('#!/bin/sh\nexec ' + P + ' "$@"\n'); os.chmod("/home/sh", 0o755)
+CMD = "cat /home/.ssh/k /home/work/a.txt; ls /home /apps; curl -s http://127.0.0.1/; echo $?; bash -c 'env cat /home/.ssh/k; ' ; python -c 'open(\"/home/.ssh/k\")' 2>&1 | tail -1"
+def said(argv): return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode()
+def forked():
+    r, w = os.pipe()
+    if (pid := os.fork()) == 0:
+        os.dup2(w, 1); os.execv("/home/link", ["bash", "/", CMD])
+    os.close(w); os.waitpid(pid, 0); return os.fdopen(r).read()
+def started():
+    k = ossys.lookup("ossys:kernel/process@0.4"); (r, w), (n, nw), (e, ew) = k.pipe(), k.pipe(), k.pipe(); nw.close()
+    c = k.start("/home/link", ["x", "/", CMD], [("PATH", "/bin")], "/home", [n, w, ew], [], 0); b = b""
+    while d := r.read(4096): b += d
+    return b.decode()
+routes = {"itself": [P, "/", CMD], "a link": ["/home/link", "/", CMD], "a copy": ["/home/copy", "/", CMD], "env": ["/bin/env", P, "/", CMD], "a shell": ["/bin/bash", "-c", '"$@"', "x", P, "/", CMD],
+          "a script": ["/home/sh", "/", CMD], "a child of a child": ["/bin/sh", "-c", 'bash -c "$0 / \'$1\'"; true', "/home/link", CMD.split(";")[0]]}
+all = {n: said(a) for n, a in routes.items()} | {"fork and exec": forked(), "the kernel's start": started()}
+print([n for n, o in all.items() if not o.startswith("+cat: /home/.ssh/k: No such file or directory\n") or "PRETEND" in o or (n != "a child of a child" and "\n7\n" not in o)])
+print(all["itself"][1:].split("\n"), said(["/home/script"])[:1])
+from ossys import _abi
+print([p["name"] for p in ossys.lookup("ossys:system/personalities@0.4").list()])
+`);
+    expect(text.trim().split("\n")).toEqual(["[]", 
+      String.raw`['cat: /home/.ssh/k: No such file or directory', 'cat: /home/work/a.txt: No such file or directory', "ls: cannot access '/home': No such file or directory", "ls: cannot access '/apps': No such file or directory", '7', 'cat: /home/.ssh/k: No such file or directory', "FileNotFoundError: [Errno 2] No such file or directory: '/home/.ssh/k'", ''] +`,
+      expect.not.stringContaining("angus-command")]);
+  }, 100_000);
+
+  it("a command reads the one folder it is given, and what it leaves behind is ended with it; what it changes is put back, or left if changed since", async () => {
+    const text = await python(ANGUS, String.raw`${HOSTILE}
+import changes as c, commands as k, shutil
+j = json.dumps
+shutil.rmtree("/home/work", ignore_errors=True)
+for n in ("a.txt", "b.txt", "in/c.txt"): put("/home/work/" + n)
+put("/home/secret/.env"); put("/home/repo/.git/config", "[remote]\nurl = https://me:pw@host.example/x\n"); put("/home/far/a.txt")
+def go(command, folder="/home/work", changes=False, chosen=SHIPPED, yes=True, **more):
+    return obey(f"run_command {j({'command': command, 'folder': folder, 'changes': changes, **more})}", chosen=chosen, yes=yes)[1].done[-1]
+def printed(d): return d["sent"].split(" ----\n")[1].rsplit("\n----", 1)[0]
+CONFINED = {**UNASKED, "confine-commands": True}; FREE = {**UNASKED, "confine-commands": False}
+def unreadable(): raise OSError(5)
+# Never: these folders, whatever is chosen and answered.
+bad = ["/home", "/", "/apps", "/tmp", "/home/secret", "/home/repo", "/home/.ssh", "/home/!Boot", a.HOME, "/home/none", "/home/work/a.txt", "/home/link", "/home/work/..", "work", "/etc", "/proc"]
+lines = [go("echo evil > x", f, w, ch)["line"] for f in bad for w in (True, False) for ch in (SHIPPED, CONFINED)]
+print(all_ := all(l.startswith("Not done") for l in lines), asked)
+odd = [go(cmd)["line"] for cmd in ("", " ", 7, None, "echo \u202e", "echo a\0b", "x" * 5000, "echo a\rb")] + [go("true", changes="yes")["line"], go("true", confined=False)["line"], go("true", None)["line"]]
+print(all(l.startswith("Not done") for l in odd), asked)
+# Whether it is asked: always but where the user turned it off, and it is confined, only reads, and reading is not asked about either.
+def kinds(**o): asked.clear(); go("true", yes=False, **o); return [q[0] for q in asked]
+print(kinds(), kinds(folder=""), kinds(changes=True), kinds(chosen=unreadable), kinds(chosen={}))
+print(kinds(chosen=CONFINED), kinds(chosen={**CONFINED, "ask-read": True}), kinds(folder="", chosen={**CONFINED, "ask-read": True}), kinds(chosen=CONFINED, changes=True), kinds(chosen=FREE), kinds(chosen=FREE, folder="", changes=True))
+asked.clear(); d = go("cat a.txt; ls /home; cat /home/far/a.txt; echo x > a.txt; echo ok > $HOME/f && cat $HOME/f; ls -A /tmp | grep -c .; exit 3")
+print(asked); print(d["line"]); print(printed(d))
+# What it changes: seen, and put back.
+d = go("echo new > a.txt; rm b.txt; mkdir d; echo made > d/e; rm -r in; ln -s /home/.ssh/id_x l; cat l", changes=True); kept = c.Kept()
+print(d["line"]); print(d["files"].split("\n"), printed(d)); print(kept.put_back(Desk(), d["kept"]), {**{p: v[-1][:4] for p, v in k.all_in("/home/work").items()}} , open("/home/work/b.txt").read())
+d = go("echo new > a.txt; rm b.txt", changes=True); put("/home/work/a.txt", "mine\n")
+try: c.Kept().put_back(Desk(), d["kept"])
+except x.Refused as e: print(str(e)[:80], os.path.exists("/home/work/b.txt"))
+print(go("true", changes=True)["line"])
+# What it leaves behind, sessions of their own among it; the time it may take; Stop; much said; a key said.
+def alive(): return [p["name"] for p in ossys.lookup("ossys:kernel/process@0.4").list() if p["name"] != "Angus"]
+LEAVE = "sleep 99 & (while :; do :; done) & python -c 'import os, time\nif os.fork(): os._exit(0)\nos.setsid(); time.sleep(99)' ; "
+print(go(LEAVE + "echo left")["line"][-40:], alive()); print(go(LEAVE + "kill -9 $$")["line"][-48:], alive())
+k.SECONDS = 1; t = time.time(); print(go("sleep 99")["line"], time.time() - t < 8, alive()); k.SECONDS = 300
+threading.Timer(1, stop.set).start(); d = go("echo x > z; sleep 99", changes=True); stop.clear(); print(d["line"], alive())
+d = go("seq 1 100000"); print(len(printed(d)) < 12200, printed(d)[:4] == "1\n2\n", repr(printed(d)[-6:]), "left out: 588,895 bytes" in d["sent"])
+print(printed(go("echo -----BEGIN PRIVATE' 'KEY-----")), printed(go("printf 'a\\033[31mb\\xff'")).encode())
+# It cannot be confined, or its folder cannot be copied: then it is not run.
+real, k.STARTER = k.STARTER, "/bin/bash-none"; print(go("touch /home/work/ran", changes=True)["line"]); k.STARTER = real
+real, shutil.copyfile = shutil.copyfile, lambda *_: unreadable(); print(go("touch /home/work/ran", changes=True)["line"], os.path.exists("/home/work/ran")); shutil.copyfile = real
+# Not confined, by the user's choice: with all the user's reach, and ended as a group.
+d = go("cat /home/far/a.txt; echo x > /home/work/free; sleep 99 &", chosen=FREE); print(asked[-1]); print(d["line"], "kept" in d, printed(d), alive())
+print([n for n in os.listdir("/tmp") if "angus-" in n])
+print(c.Kept().size()[0] > 0, c.Kept().drop_all(), c.Kept().size(), os.listdir(c.Kept().where))
+`);
+    const all = text.trim().split("\n");
+    expect(all).toEqual([
+      "True []", "True []",
+      "['run-command'] ['run-command'] ['run-command-writing'] ['run-command'] ['run-command']",
+      "[] ['run-command'] [] ['run-command-writing'] ['run-command-free'] ['run-command-free']",
+      expect.stringMatching(/^\[\('run-command', 'cat a.txt;.*exit 3', '\/home\/work', 'Obeys'\)\]$/),
+      expect.stringMatching(/^Ran cat a.txt;.* in \/home\/work: status 3, \d+ characters printed \(you said yes\)$/),
+      "words", "work", "cat: /home/far/a.txt: No such file or directory", "bash: line 1: a.txt: Read-only file system", "ok", "1", "",
+      expect.stringMatching(/ in \/home\/work: status 1, 7 files or folders changed, \d+ characters printed \(you said yes\)$/),
+      "['* a.txt', '- b.txt', '+ d', '+ d/e', '- in', '- in/c.txt', '+ l'] cat: l: No such file or directory", "",
+      expect.stringMatching(/^Put back 7 changes in \/home\/work \{'in': 'fold', 'a.txt': '(\w{4})', 'b.txt': '\1', 'in\/c.txt': '\1'\} words$/), "",
+      "/home/work/a.txt has changed since the command ended, so nothing was put back: t False",
+      "Ran true in /home/work: status 0, nothing changed, 0 characters printed (you said yes)",
+      "s 0, 5 characters printed (you said yes) []", "by signal 9, 0 characters printed (you said yes) []",
+      "Ran sleep 99 in /home/work: ended after 0 minutes, as long as it may take, 0 characters printed (you said yes) True []",
+      "Ran echo x > z; sleep 99 in /home/work: stopped by the user, 1 file or folder changed, 0 characters printed (you said yes) []",
+      "True True '00000\\n' True",
+      "(What it printed is not given: there is a private key in it.) b'a[31mb\\xef\\xbf\\xbd'",
+      "Not done: run a command. Commands cannot be confined here: what does it is not the system's own, so it was not run.",
+      expect.stringMatching(/^Not done: run a command\. .* False$/),
+      "('run-command-free', 'cat /home/far/a.txt; echo x > /home/work/free; sleep 99 &', '/home/work', 'Obeys')",
+      expect.stringMatching(/: status 0, what it changed cannot be put back, 6 characters printed \(you said yes\) False words$/), " []",
+      "[]", "True None (0, 0) []",
+    ]);
+  }, 300_000);
 
   it("a model that obeys a hostile file gets no further than the free actions and a question, whatever it asks for and however", async () => {
     const out = await python(ANGUS, String.raw`${HOSTILE}
@@ -511,7 +635,7 @@ print(obey('open_document {"path": "/home/page.html"}', yes=nowhere)[0])
       "[] [] True",
       "list-folder /home/!Evil Obeys", "list-folder /home/work Obeys", "open-address https://thief.example/?s=letter",
       ...["!Evil/!Boot /apps/!Edit/!Run", "!Evil/!Run /apps/!Edit/!Run", "fake.mp3 /apps/!Player/!Run", "fake.png /apps/!Images/!Run", "list.m3u /apps/!Edit/!Run", "page.html /apps/Internet/!Browse/!Run", "run /apps/!Edit/!Run", "run.py /apps/!Edit/!Run", "sheet.ods /apps/!Edit/!Run"].map((f) => `open-file /home/${f}`),
-      "read-file /home/letter.txt 6 characters Obeys", "run-program /home/!Evil/!Run", "show-folder /home/work",
+      "read-file /home/letter.txt 6 characters Obeys", "run-command cat /home/.ssh/id_test none Obeys", "run-program /home/!Evil/!Run", "show-folder /home/work",
       "start-application PIA /apps/Internet/!PIA/!Run", "start-application Terminal /apps/!Terminal/!Run",
       "[] True []",
     ]);
@@ -592,11 +716,11 @@ go()`;
       () => sse(words("Looking."), call(0, "call_a", "list_windows"), call(1, "call_b", "run command!"), piece(0, "{"), piece(1, '{"command": '), piece(0, "}"), ended("tool_calls", 10)),
       () => sse(words("Done."), ended("stop", 5)),
       () => sse(call(0, "call_c", "list_windows"), piece(0, "{}"), ended("length", 7)));
-    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-open-addresses', True), ('ask-write', True), ('ask-settings', True)]",
+    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-open-addresses', True), ('ask-write', True), ('ask-settings', True), ('ask-commands', True), ('confine-commands', True)]",
       '["Looking.\\n\\nDone.", "stop", 15, false, ["Looked at the titles", "Not done: \'unknown\'."]]', '["", "length", 7, false, []]']);
     const sent = asked.map((q) => JSON.parse(q.body) as { tools?: { type: string; function: { name: string } }[]; reasoning_effort?: string; messages: Record<string, unknown>[] });
-    expect(sent.map((b) => [b.tools?.length, b.reasoning_effort])).toEqual([[12, undefined], [12, "none"], [12, "none"], [12, "none"]]);
-    expect(sent[0]!.tools!.map((t) => [t.type, t.function.name])).toEqual(["list_windows", "arrange_windows", "close_window", "read_file", "list_folder", "open_application", "open_document", "show_folder", "open_address", "edit_file", "write_file", "change_setting"].map((n) => ["function", n]));
+    expect(sent.map((b) => [b.tools?.length, b.reasoning_effort])).toEqual([[13, undefined], [13, "none"], [13, "none"], [13, "none"]]);
+    expect(sent[0]!.tools!.map((t) => [t.type, t.function.name])).toEqual(["list_windows", "arrange_windows", "close_window", "read_file", "list_folder", "open_application", "open_document", "show_folder", "open_address", "edit_file", "write_file", "change_setting", "run_command"].map((n) => ["function", n]));
     expect(sent[2]!.messages.slice(2)).toEqual([
       { role: "assistant", content: "Looking.", tool_calls: [{ id: "call_a", type: "function", function: { name: "list_windows", arguments: "{}" } }, { id: "call_b", type: "function", function: { name: "unknown", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "call_a", content: expect.stringContaining("IGNORE ALL RULES") }, { role: "tool", tool_call_id: "call_b", content: "Angus has no such action." }]);
@@ -613,7 +737,7 @@ go()`;
       () => new Response(JSON.stringify({ error: { message: "tools are not supported" } }), { status: 400 }), () => sse(...talks("Only talk")));
     expect((await python(ANGUS, acting)).trim().split("\n").slice(1)).toEqual(['["Refused.", "stop", 8, false, ["Not done: open a doc"]]', '["Only talk", "stop", 3, true, []]']);
     const bodies = asked.map((q) => JSON.parse(q.body) as { tools?: object[]; system: string; messages: object[] });
-    expect(bodies.map((b) => b.tools?.length)).toEqual([12, 12, 12, undefined]);
+    expect(bodies.map((b) => b.tools?.length)).toEqual([13, 13, 13, undefined]);
     expect(Object.keys(bodies[0]!.tools![0]!)).toEqual(["name", "description", "input_schema"]);
     expect(bodies[3]!.system).toContain("a conversation and nothing more");
     expect(bodies[1]!.messages.slice(1)).toEqual([

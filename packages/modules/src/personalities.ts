@@ -35,12 +35,16 @@
 //              (programs it may start; a directory, every program in it), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
 //              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), and
 //              `network`, `clipboard`, `print`.
+//   always     (confined) true: its programs are held to the reach whatever the user has chosen, and it is no choice in
+//              Configure (`list` leaves it out). For a program whose confinement something else relies on (Angus's commands,
+//              ADR 0171): no stored option, which any program may set, takes it away. It may recognise nothing
 //   program-for-all  (confined, with a group) its program runs for anyone, held to the reach; the rest stays the group's
 //   fixed      true for POSIX: it cannot be turned off
 //   note       a line for Configure
-import { err, FsOpenFlags, ok, parseGroups, type Caller, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
+import { err, FsOpenFlags, ok, parseGroups, type Caller, type FsDescriptor, type FsFileswitch, type KernelProcess, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
 import { OSSYS_BASE_VERSION, type ModuleDefinition } from "@ossys/kernel";
-import { lend, loansOf, splitAbsolute } from "./fileswitch.ts";
+import { lend, loansOf, splitAbsolute, treeOf, unlend } from "./fileswitch.ts";
+import { treesOf } from "./trees.ts";
 
 /** The stored option that names the personalities turned off. */
 export const OFF_OPTION = "personalities.off";
@@ -58,6 +62,8 @@ export interface Manifest {
   group?: string;
   /** Its program runs for anyone, held to the reach (Blink's static programs): recognising files, listing and describing stay the group's. */
   "program-for-all"?: boolean;
+  /** Held to the reach whatever `personalities.confined` says. */
+  always?: boolean;
   reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
 }
 
@@ -112,6 +118,7 @@ export function parseManifest(text: string, file: string): Manifest | string {
   if (m.group !== undefined && (typeof m.group !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(m.group) || m.fixed)) return `${file}: its group is a group's name, and not for one fixed on`;
   if (m.kind === "in-worker") return typeof m.imports === "string" ? m : `${file}: an in-worker personality names its programs' import module`;
   if (m.kind !== "confined") return `${file}: kind is "in-worker" or "confined"`;
+  if (m.always !== undefined && typeof m.always !== "boolean") return `${file}: always is true or false`;
   if (m.fixed) return `${file}: only an in-worker personality may be fixed on`;
   if (!strings(m.launch) || !m.launch!.length || !m.launch![0]!.startsWith("/") || !Array.isArray(m.recognise)) return `${file}: a confined personality has launch words and recognise rules`;
   const reach = m.reach ?? {};
@@ -165,8 +172,8 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.3.2", kind: "js", entry: "modules/personalities", isolation: "kernel",
-    exports: ["ossys:system/personalities@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "Personalities", version: "0.4.0", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    exports: ["ossys:system/personalities@0.4.0"], imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
   init(ctx, args = "") {
@@ -239,7 +246,7 @@ export default {
     })().catch((e: unknown) => { ctx.log(`personalities: ${m.name}'s reach: ${String(e)}`, 3); reaches.delete(m.name); return null; })).get(m.name)!;
 
     const api: SystemPersonalitiesImpl = {
-      async list() { const now = off(); return (await manifests()).filter(mine).map((m) => shown(m, now)); },
+      async list() { const now = off(); return (await manifests()).filter((m) => mine(m) && !m.always).map((m) => shown(m, now)); },
       async recognise(name, head) {
         const now = off();
         for (const m of await manifests()) {
@@ -259,7 +266,7 @@ export default {
         // (Being held to it takes away and gives nothing: for one with program-for-all, anyone's.)
         const m = (await manifests()).find((p) => p.name === name && p.kind === "confined" && (mine(p) || p["program-for-all"]));
         // (Not chosen to be confined: its program runs as any other of the user's, ADR 0138. Whose it is was asked first.)
-        if (m && !confined().has(m.name)) return err("unconfined");
+        if (m && !m.always && !confined().has(m.name)) return err("unconfined");
         const c = m ? await confinement(m) : null;
         return c ? ok(c) : err("not-found");
       },
@@ -277,10 +284,26 @@ export default {
           drop() {},
         } as never);
       },
+      async endTree(pid, caller: Caller) {
+        const tree = treeOf(pid);
+        if (caller.confined || !tree) return err("not-found");
+        // (First what it was lent: whatever is missed below, or is quicker, reaches nothing of the user's from now on.)
+        unlend(tree);
+        const procs = await ctx.lookup("ossys:kernel/process@0.2") as KernelProcess, trees = treesOf(ctx.host);
+        for (let round = 0; round < 50; round++) {
+          const list = await procs.listAsync(), { pids } = trees.of({ kind: "module", confined: tree } as Caller, list);
+          // (And its session's: one forked and left behind by its parent, which has walked no path yet.)
+          const left = list.filter((p) => pids.has(p.pid) || p.pid === pid || p.session === pid);
+          if (!left.length) break;
+          for (const p of left) await procs.killAsync(p.pid, 9).catch(() => {});
+          await new Promise((done) => setTimeout(done, 10));
+        }
+        return ok(undefined);
+      },
       loans: (pid) => loansOf(pid).map(([path, writable]) => ({ path, writable })),
     };
     return {
-      exports: { "ossys:system/personalities@0.3.0": api },
+      exports: { "ossys:system/personalities@0.4.0": api },
       async command(_name, tail, out) {
         const which = tail.trim();
         const now = off();
@@ -300,7 +323,7 @@ export default {
         if (m.kind === "confined") lines.push(`Started as: ${m.launch!.join(" ")} <file> [<arguments>]`);
         if (m.reach) {
           const r = m.reach;
-          lines.push(confined().has(m.name) ? "Confined (Configure ▸ System): its programs started from now on are held to its reach:"
+          lines.push(m.always ? "Always confined, whatever is chosen: its programs are held to its reach:" : confined().has(m.name) ? "Confined (Configure ▸ System): its programs started from now on are held to its reach:"
             : "Not confined: its programs reach what yours do. Confined (Configure ▸ System), they would be held to its reach:",
             `  interfaces: ${(r.interfaces ?? []).join(", ") || "none"}`,
             `  files: ${Object.entries(r.files ?? {}).map(([path, how]) => `${path} (${how})`).join(", ") || "none"}; and ${DEVICES.join(", ")}`,

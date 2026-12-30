@@ -17,8 +17,8 @@
 
   Sizes. The desktop does at once what SDL asks, so SDL is told so at once
   (SDL_EVENT_WINDOW_RESIZED from SetWindowSize): SDL_SyncWindow has nothing to wait for. A window's
-  place is the desktop's and the user's: SDL_SetWindowPosition is not supported. Full screen is a
-  window of the mode's size, as with SDL 2.
+  place is the desktop's and the user's: SDL_SetWindowPosition is not supported. Full screen is as
+  with SDL 2: the screen's own size, or a mode's scaled to it.
 
   High density. A window made with SDL_WINDOW_HIGH_PIXEL_DENSITY on a screen with more than one pixel
   to each of the desktop's (the Wimp's display.density, read as the window is made) has its size, the
@@ -69,9 +69,10 @@ static bool OSSYS_VideoInit(SDL_VideoDevice *_this)
     if (SDL_AddBasicVideoDisplay(&mode) == 0) {
         return false;
     }
-    /* Smaller modes, for programs that ask for one to go full screen in: a window of that size. */
+    /* Smaller modes, for programs that ask for one to go full screen in: the desktop scales it to the
+       screen (640 by 480 on one smaller than that too, a phone's). */
     for (i = 0; i < SDL_arraysize(sizes); i++) {
-        if (sizes[i][0] < w && sizes[i][1] < h) {
+        if (i == 0 || (sizes[i][0] < w && sizes[i][1] < h)) {
             SDL_DisplayMode smaller = mode;
             smaller.w = sizes[i][0];
             smaller.h = sizes[i][1];
@@ -91,7 +92,7 @@ static void OSSYS_VideoQuit(SDL_VideoDevice *_this)
 
 static bool OSSYS_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_DisplayMode *mode)
 {
-    /* (The desktop's size is not the program's to change: a full-screen window is sized to the mode instead.) */
+    /* (The desktop's size is not the program's to change: a full-screen window's picture is the mode's size, scaled to the screen.) */
     (void)_this;
     (void)display;
     (void)mode;
@@ -126,6 +127,16 @@ static void present_all(SDL_VideoDevice *_this, SDL_Window *window)
     }
 }
 
+/* A shown window that SDL has in full screen is so on the screen: at the screen's own size, or at a display mode's, scaled. */
+static void fill_screen(SDL_VideoDevice *_this, SDL_Window *window)
+{
+    const OSSYS_Hop *hop = _this->internal->hop;
+    bool mode = window->fullscreen_exclusive;
+    if (window->internal->surface && hop->surface_fullscreen) {
+        hop->surface_fullscreen(window->internal->surface, true, mode ? window->current_fullscreen_mode.w : 0, mode ? window->current_fullscreen_mode.h : 0);
+    }
+}
+
 static void OSSYS_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
 {
     SDL_VideoData *video = _this->internal;
@@ -133,11 +144,15 @@ static void OSSYS_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
     if (data->surface) {
         return;
     }
-    data->surface = video->hop->surface_create(window->title, window->w, window->h, (window->flags & SDL_WINDOW_RESIZABLE) != 0, data->density);
+    /* (One shown in full screen has the window it is to go back to.) */
+    data->surface = video->hop->surface_create(window->title, (window->flags & SDL_WINDOW_FULLSCREEN) ? window->windowed.w : window->w, (window->flags & SDL_WINDOW_FULLSCREEN) ? window->windowed.h : window->h, (window->flags & SDL_WINDOW_RESIZABLE) != 0, data->density);
     if (!data->surface) {
         return;
     }
     data->surface_id = video->hop->surface_id(data->surface);
+    if (window->flags & SDL_WINDOW_FULLSCREEN) {
+        fill_screen(_this, window);
+    }
     /* (A window shown again after it was hidden has its last frame at once; a new one waits for its first.) */
     present_all(_this, window);
     /* (A window the desktop opens takes the typing.) */
@@ -217,29 +232,19 @@ static void OSSYS_SetWindowResizable(SDL_VideoDevice *_this, SDL_Window *window,
     }
 }
 
-/* Full screen is a window of the mode's size. SDL sends the sizes itself going in; coming out, only if it is told here. */
+/* SDL sends the sizes itself going in (and the desktop the screen's own); coming out, only if it is told here. */
 static SDL_FullscreenResult OSSYS_SetWindowFullscreen(SDL_VideoDevice *_this, SDL_Window *window, SDL_VideoDisplay *display, SDL_FullscreenOp op)
 {
     SDL_WindowData *data = window->internal;
-    int w, h;
-    if (op == SDL_FULLSCREEN_OP_LEAVE) {
-        if (!(window->flags & SDL_WINDOW_FULLSCREEN)) {
-            return SDL_FULLSCREEN_SUCCEEDED;
+    const OSSYS_Hop *hop = _this->internal->hop;
+    (void)display;
+    if (op != SDL_FULLSCREEN_OP_LEAVE) {
+        fill_screen(_this, window);
+    } else if (window->flags & SDL_WINDOW_FULLSCREEN) {
+        if (data->surface && hop->surface_fullscreen) {
+            hop->surface_fullscreen(data->surface, false, window->windowed.w, window->windowed.h);
         }
-        w = window->windowed.w;
-        h = window->windowed.h;
-    } else if (window->fullscreen_exclusive) {
-        w = window->current_fullscreen_mode.w;
-        h = window->current_fullscreen_mode.h;
-    } else {
-        w = display->desktop_mode.w;
-        h = display->desktop_mode.h;
-    }
-    if (data->surface) {
-        _this->internal->hop->surface_resize(data->surface, w, h);
-    }
-    if (op == SDL_FULLSCREEN_OP_LEAVE) {
-        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
+        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, window->windowed.w, window->windowed.h);
     }
     return SDL_FULLSCREEN_SUCCEEDED;
 }

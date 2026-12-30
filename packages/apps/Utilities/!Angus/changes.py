@@ -23,6 +23,7 @@ import time
 
 import actions as x     # (which takes this in too: nothing of it is used before both are there)
 import anguslib as a
+import commands
 
 FILE_MOST = 256 * 1024      # bytes of a file that may be changed
 SHOWN_MOST = 12_000         # characters of a difference that one person can be asked to judge
@@ -183,7 +184,7 @@ def fill(fd, data):
 
 def put(path, data, mode, was):
     """Makes `data` the file's contents, which are `was` now (None: there is no file). By a new file beside it and a rename,
-    so that a write that fails leaves the old one whole. Raises Refused or OSError, and then the file is as it was.
+    so that a write that fails leaves the old one whole. Raises Refused (nothing was begun), or OSError: then the caller looks whether the file is as it was.
 
     The rename is made while the new file is still open where that can be done: in cloud storage a file still open has not
     been sent, so what is sent is one file in place of the old; one sent already would be moved there after the old was
@@ -234,9 +235,13 @@ def put(path, data, mode, was):
             os.close(fd)
         if read(path) != data:
             raise OSError(errno.EIO, "what was written could not be read back")
-    except OSError:
-        restore(path, was, mode)
-        raise
+    except (OSError, x.Refused) as e:
+        # (Always an OSError from here: a write in place has begun, and what was kept is let go only if the file is seen to be whole.)
+        try:
+            restore(path, was, mode)
+        except (OSError, x.Refused):
+            pass
+        raise OSError(getattr(e, "errno", None) or errno.EIO, getattr(e, "strerror", None) or str(e)) from None
 
 
 def restore(path, was, mode):
@@ -348,16 +353,23 @@ class Kept:
         os.rename(where + ".new", where)
 
     def drop(self, key):
-        for name in ("what.json", "old", "new", "what.json.new", "old.new", "new.new"):
-            try:
-                os.unlink(os.path.join(self.where, key, name))
-            except OSError:
-                pass
+        where = os.path.join(self.where, key)
         try:
-            os.rmdir(os.path.join(self.where, key))
+            for name in os.listdir(where):
+                os.unlink(os.path.join(where, name))
+            os.rmdir(where)
         except OSError:
             pass
         self.all().pop(key, None)
+
+    def size(self):
+        """(How many changes are kept, the bytes of their old contents.)"""
+        sizes = [w.get("size", 0) for w in self.all().values()]
+        return len(sizes), sum(n for n in sizes if type(n) is int)
+
+    def drop_all(self):
+        for key in list(self.all()):
+            self.drop(key)
 
     def room(self, more):
         """The oldest go: those past their days, and those there is no room for."""
@@ -368,15 +380,19 @@ class Kept:
                 self.drop(key)
                 del size[key]
 
-    def keep(self, what, old=None):
-        """Keeps what is about to be changed. Its id. Raises Refused: then nothing is to be changed."""
+    def keep(self, what, old=None, more=(), size=0):
+        """Keeps what is about to be changed. Its id. Raises Refused: then nothing is to be changed. `more`: other files of the
+        entry, (name, contents) each, `size` bytes in all."""
         key = f"{time.strftime('%Y-%m-%d-%H%M%S')}-{secrets.token_hex(4)}"
         try:
             a.folder(a.HOME)
             a.folder(self.where)
-            self.room(len(old or b""))
+            size += len(old or b"")
+            self.room(size)
             os.mkdir(os.path.join(self.where, key), 0o700)
-            what = {**what, "size": len(old or b"")}
+            what = {**what, "size": size}
+            for name, data in more:
+                self.write(key, name, data)
             if old is not None:
                 self.write(key, "old", old)
             self.write(key, "what.json", json.dumps(what).encode())
@@ -410,6 +426,12 @@ class Kept:
             desk.set_option(option, value)
         return key
 
+    def command(self, line, before, changed):
+        """Keeps what a command changed (commands.Before): the old contents of those files, and what is there now. The entry's id. Raises Refused."""
+        olds = {p: f"old-{n}" for n, (p, was, _) in enumerate(changed) if was and was[0] == "file"}
+        size = sum(os.path.getsize(before.copies[p]) for p in olds)
+        return self.keep({"command": line, "folder": before.folder, "changed": changed, "olds": olds}, more=((name, before.old(p)) for p, name in olds.items()), size=size)
+
     def may(self, key):
         """Whether there is something to put back: "yes", "back" (it was), or "" (kept no longer)."""
         what = self.get(key)
@@ -423,7 +445,7 @@ class Kept:
         if what.get("back"):
             raise x.Refused("It has been put back already.")
         try:
-            said = self.setting_back(desk, what) if "setting" in what else self.file_back(key, what)
+            said = self.setting_back(desk, what) if "setting" in what else self.command_back(key, what) if "command" in what else self.file_back(key, what)
             what = {**what, "back": True}
             self.all()[key] = what
             self.write(key, "what.json", json.dumps(what).encode())
@@ -451,6 +473,76 @@ class Kept:
             raise x.Refused("What was kept of it is damaged, so nothing was put back.")
         put(path, old, what["mode"] & 0o777 if type(what.get("mode")) is int else 0o644, now)
         return f"Put back {path}"
+
+    def command_back(self, key, what):
+        """What a command changed, all of it or nothing: only if each file is as the command left it (or is back already, after a try that failed half way)."""
+        folder, changed, olds = what.get("folder"), what.get("changed"), what.get("olds")
+        damaged = x.Refused("What was kept of it is damaged, so nothing was put back.")
+        if not isinstance(changed, list) or not isinstance(olds, dict) or not all(isinstance(c, list) and len(c) == 3 and isinstance(c[0], str) for c in changed):
+            raise damaged
+        x.plain(folder)
+        if not folder.startswith(HOME):
+            raise damaged
+        todo = []
+        for p, was, now in changed:
+            path = os.path.join(folder, p)
+            if os.path.isabs(p) or os.path.normpath(p) != p or p.split("/")[0] in ("..", "."):
+                raise damaged
+            here = commands.is_now(path) if os.path.realpath(os.path.dirname(path)) == os.path.dirname(path) else ["other"]
+            if here == was:
+                continue
+            # (Its folder may have gone with it, or come back since.)
+            if here != now:
+                raise x.Refused(f"{a.one_line(x.clean(path), 300)} has changed since the command ended, so nothing was put back: that would undo what was done after. The old contents are kept in {self.where}/{key}.")
+            old = None
+            if was and was[0] == "file":
+                with open(os.path.join(self.where, key, os.path.basename(str(olds.get(p)))), "rb") as f:
+                    old = f.read()
+                if digest(old) != was[2]:
+                    raise damaged
+            elif was and was[0] not in ("link", "folder"):
+                raise x.Refused(f"{a.one_line(x.clean(path), 300)} was no ordinary file, and cannot be put back.")
+            todo.append((path, was, here, old))
+        # What came goes, the deepest first; then what went comes back, the folders before what is in them.
+        for path, was, here, _ in sorted(todo, key=lambda t: t[0], reverse=True):
+            if here == ["folder"]:
+                try:
+                    os.rmdir(path)
+                except OSError as e:
+                    if was is not None or e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                        raise     # (a folder made, with something of somebody else's in it now, stays)
+            elif here is not None and (was is None or was[0] != "file" or here[0] != "file"):
+                os.unlink(path)
+        for path, was, here, old in sorted(todo, key=lambda t: t[0]):
+            if was is None:
+                continue
+            if was[0] == "folder":
+                os.mkdir(path)
+            elif was[0] == "link":
+                os.symlink(was[1], path)
+            else:
+                part = os.path.join(os.path.dirname(path), f".angus-{secrets.token_hex(6)}.part")
+                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                try:
+                    try:
+                        fill(fd, old)
+                        try:
+                            os.fchmod(fd, was[1] & 0o777)
+                        except OSError:
+                            pass
+                    finally:
+                        os.close(fd)
+                    try:
+                        os.rename(part, path)
+                    except OSError as e:
+                        if e.errno != errno.EXDEV:
+                            raise
+                        with open(path, "wb") as f:     # (a folder of the computer: `put` says why)
+                            f.write(old)
+                finally:
+                    if os.path.lexists(part):
+                        os.unlink(part)
+        return f"Put back {len(todo)} change{'' if len(todo) == 1 else 's'} in {folder}"
 
     def setting_back(self, desk, what):
         # (Kept in a file, so looked at as if it were anybody's: only the options of SETTINGS are ever stored.)

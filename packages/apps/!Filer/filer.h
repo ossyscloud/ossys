@@ -342,6 +342,17 @@ void view_option_changed(const char *name);
 /* Thumbnails still to be made: view_work makes a few. */
 bool view_has_work(void);
 void view_work(void);
+/* A picture that has a thumbnail: the sprite it is, the file, and whether it is one for Images to make small. */
+struct picture { char *sprite, *path; char ext[16]; bool big; };
+/* The picture a file is (false: it gets no thumbnail); its strings are the caller's to free. */
+bool picture_of(const char *path, const struct entry *e, struct picture *p);
+enum thumbnail { THUMB_NONE, THUMB_DRAWN, THUMB_FAILED };
+enum thumbnail thumbnail_state(const char *sprite);
+/* A small picture made a sprite now: false if it cannot be read or drawn. */
+bool thumbnail_small(const struct picture *p);
+/* A big one begun, if Images is not at work on others (thumbnails_busy): thumbnail_state says when it is done. */
+bool thumbnails_busy(void);
+void thumbnail_make(const struct picture *p);
 /* The start's set-up is done: viewers shown while it went on are shown again, their applications now set up. */
 void view_set_up(void);
 
@@ -349,6 +360,12 @@ void view_set_up(void);
 
 /* The system's file chooser (ADR 0139): a request from the Wimp (file-choice-asked), and the events of its windows. True if it was one. */
 bool chooser_handle(const event_t *e);
+/* The preview of the picture selected in a chooser: whether something can be done for one now, and the doing of it (from
+   view_work, no event waiting); when one is next to be looked at (-1: none), and that. */
+bool chooser_has_work(void);
+void chooser_work(void);
+double chooser_due(void);
+void chooser_tick(void);
 
 /* ---- !RunImage.c ------------------------------------------------------------------------------------ */
 

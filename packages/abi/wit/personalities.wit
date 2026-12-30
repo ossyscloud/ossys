@@ -1,4 +1,4 @@
-package ossys:system@0.3.0;
+package ossys:system@0.4.0;
 
 /// The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in
 /// /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names
@@ -59,7 +59,8 @@ interface personalities {
   /// its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds
   /// that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing
   /// of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the
-  /// stored option `personalities.confined`): the program then runs as any other of the user's does.
+  /// stored option `personalities.confined`): the program then runs as any other of the user's does. A manifest that says
+  /// `always` (0.4.0) is never `unconfined`, and `list` leaves it out.
   confinement: func(name: string) -> result<confinement, personality-error>;
 
   /// A path the user lent a confined program (0.3.0, ADR 0136): where, and whether it may be changed there.
@@ -75,6 +76,10 @@ interface personalities {
   /// read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file
   /// or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root.
   lend: func(path: string, writable: bool) -> result<descriptor, personality-error>;
+  /// Ends every process of the confined tree in which something was lent to the process `pid`, whatever sessions they made
+  /// for themselves, and first takes back what the tree was lent (0.4.0, ADR 0171). `not-found` if there is no such tree,
+  /// or none left; never answered to a confined caller.
+  end-tree: func(pid: u32) -> result<_, personality-error>;
   /// What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks.
   loans: func(pid: u32) -> list<loan>;
 }
