@@ -477,7 +477,9 @@ WGPUFuture wgpuInstanceRequestAdapter(WGPUInstance instance, WGPURequestAdapterO
   f->call.adapter = info.callback;
   // A program that says nothing of power is here to compute: the faster card of two. A card imitated in software is refused, but for tests.
   const char *software = getenv("OSSYS_WEBGPU_SOFTWARE");
-  uint32_t flags = options && options->powerPreference == WGPUPowerPreference_LowPower ? 1 : 2;
+  // (OSSYS_WEBGPU_POWER=low, from whoever started it: the computer is on battery. The browser may do as it likes.)
+  const char *power = getenv("OSSYS_WEBGPU_POWER");
+  uint32_t flags = (options && options->powerPreference == WGPUPowerPreference_LowPower) || (power && !strcmp(power, "low")) ? 1 : 2;
   if (software && *software == '1') flags |= 4;
   if (options && options->forceFallbackAdapter) flags |= 8;
   WGPUFuture r = {f->id};

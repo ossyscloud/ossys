@@ -1,19 +1,29 @@
 // llama-talk (/usr/bin/llama-talk): a language model held in memory for a conversation, for !Angus (ADR 0170). OSSys's
 // own (BSD-3-Clause), linked with llama.cpp's library.
 //
-//   llama-talk -m model.gguf [-c tokens] [-t threads]
+//   llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]
+//
+// -b: tokens read at a time: few by the processor, so that a long text is soon given up when a line comes; a graphics card
+// wants more. -k: what of the model stays on the processor when there is a card (ossys.localmodel says why).
 //
 // Standard input: a line of JSON for each question, the whole conversation, {"messages": [{"role", "content"}, ...]}.
-// What of it is the same as last time is not read again. Standard output, a line of JSON each:
+// What of it is the same as last time is not read again. With "begun": "..." the answer goes on from there.
+// {"measure": {"text", "question", "tokens", "seconds"}}: how fast it is here. It reads the text, no more than so many tokens or
+// seconds, then the question, and writes sixteen tokens. Standard output, a line of JSON each:
 //   {"ready": true, "context": n}             once the model is in memory
 //   {"text": "..."}                           a piece of the answer
 //   {"done": "stop" | "length" | "stopped", "in": n, "out": n}   the end: its own, no more room, or a line came
 //   {"error": "too-long", "tokens": n, "context": n}             the conversation leaves no room for an answer
+//   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "..."}}   ("first": the first
+//                                             piece, read once before, uncounted: a card's programs are made then)
 //   {"error": "..."}
 // A line that comes during an answer stops it; one with no messages does nothing else. The end of the input ends the program.
+#include "ggml-backend.h"
+#include "ggml-cpu.h"
 #include "llama.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,8 +34,6 @@
 
 using json = nlohmann::ordered_json;
 
-// Tokens read at a time: small, so that a long text is soon given up when a line comes.
-static const int STEP = 128;
 // Room kept for an answer.
 static const int ANSWER = 512;
 
@@ -55,15 +63,17 @@ static size_t whole(const std::string & s) {
 }
 
 int main(int argc, char ** argv) {
-    const char * path = nullptr;
-    int n_ctx = 4096, threads = 4;
+    const char * path = nullptr, * keep = nullptr;
+    int n_ctx = 4096, threads = 4, step = 128;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "-m")) path = argv[i + 1];
         else if (!strcmp(argv[i], "-c")) n_ctx = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-t")) threads = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "-b")) step = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "-k")) keep = argv[i + 1];
     }
-    if (!path || n_ctx < 2 * ANSWER || threads < 1) {
-        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads]   (lines of JSON; !Angus runs it)\n", stderr);
+    if (!path || n_ctx < 2 * ANSWER || threads < 1 || step < 1) {
+        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]   (lines of JSON; !Angus runs it)\n", stderr);
         return 2;
     }
     std::ios::sync_with_stdio(false);
@@ -71,7 +81,10 @@ int main(int argc, char ** argv) {
     llama_backend_init();
 
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    // (All of it on a card, if this program was given one: OSSYS_WEBGPU=0 says that it is not.)
+    mp.n_gpu_layers = -1;
+    llama_model_tensor_buft_override kept[] = { { keep, ggml_backend_cpu_buffer_type() }, { nullptr, nullptr } };
+    if (keep) mp.tensor_buft_overrides = kept;
     // (Read once: OSSys's mmap of a file is a copy, so mapping it would hold it twice.)
     mp.load_mode = LLAMA_LOAD_MODE_NONE;
     llama_model * model = llama_model_load_from_file(path, mp);
@@ -79,10 +92,15 @@ int main(int argc, char ** argv) {
     const llama_vocab * vocab = llama_model_get_vocab(model);
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = (uint32_t) n_ctx;
-    cp.n_batch = cp.n_ubatch = STEP;
+    cp.n_batch = cp.n_ubatch = (uint32_t) step;
     cp.n_threads = cp.n_threads_batch = threads;
     llama_context * ctx = llama_init_from_model(model, cp);
     if (!ctx) { say({{"error", "not enough memory for the model"}}); return 1; }
+    // (Threads kept from one word to the next: without a pool llama.cpp makes them anew each time, and a thread here is a browser's worker:
+    // a word then took twenty times as long.)
+    ggml_threadpool_params pool_params = ggml_threadpool_params_default(threads);
+    ggml_threadpool * pool = ggml_threadpool_new(&pool_params);
+    if (pool) llama_attach_threadpool(ctx, pool, pool);
     llama_batch_ext * batch = llama_batch_ext_init(ctx);
     llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     // (The likeliest word each time, those just used a little less likely, or a small model repeats itself.)
@@ -106,35 +124,102 @@ int main(int argc, char ** argv) {
         return true;
     };
 
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        std::vector<std::pair<std::string, std::string>> said;
-        try {
-            json j = json::parse(line);
-            if (!j.contains("messages")) continue;
-            for (const auto & m : j["messages"]) said.emplace_back(m.at("role").get<std::string>(), m.at("content").get<std::string>());
-        } catch (const std::exception &) {
-            say({{"error", "not a question"}});
-            continue;
-        }
+    using Said = std::vector<std::pair<std::string, std::string>>;
+    // The conversation as the model is to have it, ending where its answer begins; "" if it cannot be put so.
+    auto prompt_of = [&](const Said & said) {
         std::vector<llama_chat_message> chat;
         for (const auto & m : said) chat.push_back({ m.first.c_str(), m.second.c_str() });
         // (A model whose template the library does not know is spoken to in ChatML, the commonest.)
         const char * tmpl = llama_model_chat_template(model, nullptr);
         int n = tmpl ? llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, nullptr, 0) : -1;
         if (n < 0) n = llama_chat_apply_template(tmpl = "chatml", chat.data(), chat.size(), true, nullptr, 0);
-        if (n < 0) { say({{"error", "not a question"}}); continue; }
-        std::string prompt((size_t) n + 1, 0);
-        llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, prompt.data(), n + 1);
-        prompt.resize((size_t) n);
-        std::vector<llama_token> tokens(prompt.size() + 8);
+        std::string prompt((size_t) std::max(n, 0) + 1, 0);
+        if (n > 0) llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, prompt.data(), n + 1);
+        prompt.resize((size_t) std::max(n, 0));
+        return prompt;
+    };
+    auto tokens_of = [&](const std::string & text, bool start) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        int n = 0;
         // (Too little room, and it says how much is wanted.)
         for (int again = 0; again < 2; again++) {
-            n = llama_tokenize(vocab, prompt.data(), (int32_t) prompt.size(), tokens.data(), (int32_t) tokens.size(), true, true);
+            n = llama_tokenize(vocab, text.data(), (int32_t) text.size(), tokens.data(), (int32_t) tokens.size(), start, true);
             if (n < 0) tokens.resize((size_t) -n);
         }
-        if (n <= 0) { say({{"error", "not a question"}}); continue; }
-        tokens.resize((size_t) n);
+        tokens.resize((size_t) std::max(n, 0));
+        return tokens;
+    };
+    auto piece_of = [&](llama_token t) {
+        char buf[256];
+        int got = llama_token_to_piece(vocab, t, buf, sizeof buf, 0, false);
+        return std::string(buf, (size_t) std::max(got, 0));
+    };
+
+    auto measure = [&](const json & j) {
+        auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        auto clear = [&] { llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1); held.clear(); };
+        const std::string question = j.at("question").get<std::string>();
+        const double most = j.at("seconds").get<double>();
+        const std::string whole_prompt = prompt_of({ { "user", j.at("text").get<std::string>() + "\n" + question } });
+        size_t cut = whole_prompt.rfind(question);
+        if (question.empty() || cut == std::string::npos) { say({{"error", "not a question"}}); return; }
+        auto text = tokens_of(whole_prompt.substr(0, cut), true), tail = tokens_of(whole_prompt.substr(cut), false);
+        int n = std::min<int>((int) text.size(), n_ctx - (int) tail.size() - 32), given = j.value("tokens", 0);
+        if (given > 0) n = std::min(n, given);
+        // (Clears what was held, and leaves nothing behind.)
+        clear();
+        auto failed = [&] { clear(); say({{"error", "the model stopped working"}}); };
+        double from = now();
+        if (n < 1 || !feed(text.data(), std::min(step, n))) return failed();
+        llama_synchronize(ctx);
+        const double first = now() - from;
+        clear();
+        int read = 0;
+        for (from = now(); read < n && (read == 0 || now() - from < most); llama_synchronize(ctx)) {
+                int some = std::min(step, n - read);
+            if (!feed(text.data() + read, some)) return failed();
+            read += some;
+        }
+        const double reading = now() - from;
+        for (size_t at = 0; at < tail.size(); at += step) if (!feed(tail.data() + at, std::min<int>(step, (int) (tail.size() - at)))) return failed();
+        llama_synchronize(ctx);
+        llama_sampler_reset(sampler);
+        std::string words;
+        int wrote = 0;
+        for (from = now(); wrote < 16 && (wrote < 2 || now() - from < most / 2); wrote++) {
+                llama_token t = llama_sampler_sample(sampler, ctx, -1);
+            // (An answer already over is gone on with: it is the time that counts, and the words are the same or not.)
+            if (llama_vocab_is_eog(vocab, t)) words += " .";
+            else words += piece_of(t);
+            if (!feed(&t, 1)) return failed();
+            llama_synchronize(ctx);
+        }
+        const double writing = now() - from;
+        clear();
+        say({{"measured", {{"tokens", read}, {"read", read / std::max(reading, 1e-6)}, {"write", wrote / std::max(writing, 1e-6)}, {"first", first}, {"words", words}}}});
+    };
+
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        Said said;
+        std::string begun;
+        try {
+            json j = json::parse(line);
+            if (j.contains("measure")) { measure(j["measure"]); continue; }
+            if (!j.contains("messages")) continue;
+            begun = j.value("begun", "");
+            for (const auto & m : j["messages"]) said.emplace_back(m.at("role").get<std::string>(), m.at("content").get<std::string>());
+        } catch (const std::exception &) {
+            say({{"error", "not a question"}});
+            continue;
+        }
+        const std::string prompt = prompt_of(said);
+        std::vector<llama_token> tokens;
+        if (!prompt.empty()) tokens = tokens_of(prompt, true);
+        if (tokens.empty()) { say({{"error", "not a question"}}); continue; }
+        const std::vector<llama_token> before = begun.empty() ? std::vector<llama_token>() : tokens_of(begun, false);
+        tokens.insert(tokens.end(), before.begin(), before.end());
+        const int n = (int) tokens.size();
         if (n + ANSWER > n_ctx) { say({{"error", "too-long"}, {"tokens", n}, {"context", n_ctx}}); continue; }
 
         // What is held already is kept as far as it is the same (but the last token, whose answer is wanted).
@@ -149,17 +234,16 @@ int main(int argc, char ** argv) {
         bool failed = false;
         while (held.size() < tokens.size() && !end && !failed) {
             if (line_waits()) end = "stopped";
-            else failed = !feed(tokens.data() + held.size(), std::min<int>(STEP, (int) (tokens.size() - held.size())));
+            else failed = !feed(tokens.data() + held.size(), std::min<int>(step, (int) (tokens.size() - held.size())));
         }
         llama_sampler_reset(sampler);
+        for (llama_token t : before) llama_sampler_accept(sampler, t);
         std::string piece;
         int out = 0;
         while (!end && !failed) {
             llama_token t = llama_sampler_sample(sampler, ctx, -1);
             if (llama_vocab_is_eog(vocab, t)) { end = "stop"; break; }
-            char buf[256];
-            int got = llama_token_to_piece(vocab, t, buf, sizeof buf, 0, false);
-            if (got > 0) piece.append(buf, (size_t) got);
+            piece += piece_of(t);
             out++;
             if (size_t w = whole(piece)) { say({{"text", piece.substr(0, w)}}); piece.erase(0, w); }
             if ((int) held.size() + 1 >= n_ctx) end = "length";
@@ -172,6 +256,7 @@ int main(int argc, char ** argv) {
     llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
+    if (pool) ggml_threadpool_free(pool);
     llama_model_free(model);
     return 0;
 }

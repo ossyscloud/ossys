@@ -34,7 +34,7 @@ from ossys import localmodel, toolbox, wimp  # noqa: E402
 
 esc = a.esc
 BASE = "/angus/doc"
-CLAIM, WAKE = "angus-app", "angus:wake"
+CLAIM, WAKE, TEST = "angus-app", "angus:wake", "angus:test"     # (TEST: Configure asks for the speed to be tested)
 HELP = "/apps/Docs/Angus.html"
 SECTION = "/apps/!Configure/Sections/Angus.json"
 IDLE = 600          # seconds after which the model inside OSSys is let go
@@ -83,14 +83,32 @@ class Work(threading.Thread):
                 except OSError as e:
                     raise a.Stopped if self.halt.is_set() else a.Failure(f"The model could not be downloaded: {e.strerror or e}. What came was deleted.") from None
             local = isinstance(self.model, a.Inside)
-            self.tell("Reading the model into memory..." if local and self.model.process is None else "Thinking...")
-            result = a.converse(self.model, self.talk.messages, self.say, self.halt, self.actions, self.budget)
+            if local:
+                self.model.note, self.model.tell = "", self.tell
+            self.tell("Thinking...")
+            result = self.answer()
+            if local and self.model.note:
+                result["note"] = self.model.note
         except a.Stopped:
             result = {"text": "", "end": "stopped", "left_out": 0, "used": 0, "why": None}
         except Exception as e:  # (a fault of ours is said, not lost with the thread)
             result = {"text": self.text, "end": "failed", "left_out": 0, "used": 0, "why": a.Failure(f"Something went wrong in Angus ({type(e).__name__}).")}
         self.app.done.put((self, result))
         self.tell()
+
+    def answer(self):
+        return a.converse(self.model, self.talk.messages, self.say, self.halt, self.actions, self.budget)
+
+
+class Test(Work):
+    """The speed of the model inside OSSys, tested because the user asked. (Its conversation is an empty one, never kept.)"""
+
+    def answer(self):
+        try:
+            tested = self.model.test(self.halt)
+        except a.Failure as e:
+            return {"end": "failed", "why": e}
+        return {"end": "tested" if tested else "stopped", "tested": tested}
 
 
 class Window:
@@ -249,6 +267,8 @@ class Main(Window):
             out.append(f"<p><small><i>This conversation is long: the oldest {n} message{'s were' if n > 1 else ' was'} not sent with this question, so the model did not know of {'them' if n > 1 else 'it'}.</i></small></p>")
         if m.get("unable"):
             out.append("<p><small><i>This model could only talk: by the way Angus asks it, it does not take actions.</i></small></p>")
+        if isinstance(m.get("note"), str):
+            out.append(f"<p><small><i>{esc(m['note'])}</i></small></p>")
         if m.get("end") in ENDS:
             out.append(f"<p><small><i>{ENDS[m['end']]}</i></small></p>")
         return "".join(out)
@@ -256,7 +276,7 @@ class Main(Window):
     def status(self):
         app = self.app
         if app.work:
-            note = app.work.note if app.work.talk is app.talk else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
+            note = app.work.note if app.work.talk is app.talk or isinstance(app.work, Test) else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
         else:
             note = app.where()
             limit, provider = app.settings["daily_limit"], app.settings["provider"]
@@ -474,7 +494,7 @@ class Angus:
             if not self.ready(self.ask):
                 return
         if self.settings["provider"] == "inside":
-            self.inside = self.inside or a.Inside(localmodel.PATH, localmodel.threads())
+            self.inside = self.inside or a.Inside(localmodel.PATH)
             model = self.inside
         else:
             model = a.Provider(self.asker, self.settings)
@@ -490,6 +510,32 @@ class Angus:
         self.work.start()
         self.main.follow = True
         self.main.render("#end")
+
+    def test(self):
+        """Test the speed: from the icon's menu, or from Configure."""
+        self.show()
+        self.look()
+        if self.settings["provider"] != "inside":
+            return self.box("This tests the model inside OSSys, which is not the one chosen in Configure.", "Configure", self.configure)
+        if self.work:
+            return self.box("Angus is busy. Test the speed when it has finished, or press Stop first.")
+        if not self.ready(self.test):
+            return
+        self.inside = self.inside or a.Inside(localmodel.PATH)
+        self.work, self.fetch = Test(self, self.history.new(), self.inside, not os.path.exists(localmodel.PATH)), False
+        self.work.note = "Testing..."
+        self.work.start()
+        self.main.render()
+
+    def tested(self, result):
+        if result["end"] == "tested":
+            self.box("\n".join(localmodel.described(result["tested"], localmodel.option(localmodel.CHOICE))))
+        elif result["end"] == "failed":
+            self.box(str(result["why"]))
+        try:
+            wimp.offer_file(TEST, "angus-configure")     # (its pane shows what was found)
+        except (ossys.Error, ossys.CallError):
+            pass
 
     def mine(self):
         """The number of Angus's window, or None if there is none or the user is writing in it. (Called by a Work's thread.)"""
@@ -570,6 +616,14 @@ class Angus:
 
     def finish(self, work, result):
         """An answer's end: kept, counted, shown."""
+        if isinstance(work, Test):
+            work.over, self.work, self.last = True, None, time.monotonic()
+            if self.main:
+                self.main.render()
+                self.tested(result)
+            else:
+                self.let_go()
+            return
         if result["used"]:
             self.used.add(result["used"])
         if work.over:
@@ -579,7 +633,7 @@ class Angus:
             self.why[work.talk.name] = result["why"]
         did = work.did()
         if result["text"].strip() or did or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("unable", result.get("unable"))) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("unable", result.get("unable")), ("note", result.get("note"))) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
                 if work.actions and work.actions.before:
@@ -754,13 +808,15 @@ class Angus:
         if e is None:
             return
         if e.name:
-            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "record": self.open_record, "changes": self.show_changes, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
+            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
         win = next((w for w in (self.main, self.talks, self.changed) if w and w.id == target), None)
         if kind == "file-offered":
             # (Any program may offer anything here: what is offered so is never taken for a file the user shows.)
             if event["text"] == WAKE:
                 self.woken = False
+            elif event["text"] == TEST:
+                self.test()
             else:
                 self.show()
         elif kind == "item-drop" and event["index"] != -2 and target not in self.sheets:
@@ -822,10 +878,13 @@ class Angus:
 
 def main():
     # If Angus is already running, it shows its window and this one has nothing to do.
-    if wimp.offer_file("/", CLAIM):
+    test = sys.argv[1:] == ["--test"]
+    if wimp.offer_file(TEST if test else "/", CLAIM):
         return
     app = Angus()
     app.show()
+    if test:
+        app.test()
     app.loop()
 
 

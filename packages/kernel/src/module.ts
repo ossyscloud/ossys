@@ -97,7 +97,7 @@ export type DisplayCommand =
   | { type: "download"; token: number; name: string; gesture: boolean }
   /** A stored option changed (or, at the start, was read back). */
   /** (Also "iconbar.editing", which is not stored: "on" while the icon bar may be edited in place; and
-      "system.graphics" "probe" and "system.update" "check", not stored either: the page answers with a "system" event.) */
+      "system.graphics" and "system.power" "probe" and "system.update" "check", not stored either: the page answers with a "system" event.) */
   | { type: "option"; name: string; value: string }
   /** Drawing commands for a canvas window, one to a line. */
   | { type: "window-draw"; id: number; commands: string }

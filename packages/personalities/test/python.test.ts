@@ -743,7 +743,7 @@ describe("ask, on llama.cpp", () => {
   }, 120_000);
 
   it("uses the graphics card where the answer should come sooner by it, and not where it fails", async () => {
-    // (Stand-ins for the card and for llama-bench, which say what they are told to; the model's program is the real one.)
+    // (Stand-ins for the card, for llama-bench and for the test's llama-talk, which say what they are told to; what answers is the real one.)
     await put("tmp/granite-4.0-1b-Q4_K_M.gguf", smallModel("\nYes."));
     await put("bin/webgpuinfo", new TextEncoder().encode(`#!/bin/python\nprint('graphics card: maker "acme", kind "one"\\n16-bit numbers: yes; subgroups: no')\n`));
     await put("usr/bin/llama-bench", new TextEncoder().encode(`#!/bin/python
@@ -756,25 +756,35 @@ if card:
 for run in (512, 0, 1000 if card else 100), (0, 16, 50):
     print(json.dumps(dict(zip(("n_prompt", "n_gen", "avg_ts"), run), avg_ns=1000, n_threads=8, samples_ts=[run[2]] * 3)))
 `));
+    await put("usr/bin/llama-talk", new TextEncoder().encode(`#!/bin/python
+import json, os, sys, time
+card = os.environ.get("OSSYS_WEBGPU") != "0"
+if card and os.path.exists("/tmp/card"):
+    sys.exit("ggml_webgpu: Device error! Reason: 3, Message: too large")
+print('{"ready": true}', flush=True)
+asked = json.loads(input())["measure"]
+print(json.dumps({"measured": {"tokens": 512, "read": 1000 if card else 100, "write": 50, "first": 2, "words": "the same"}}), flush=True)
+input()
+`));
     await put("tmp/card.py", new TextEncoder().encode(`
 import json, os, subprocess
 os.makedirs("/var/cache/models")
-for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench"):
+for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench", "/usr/bin/llama-talk"):
     os.chmod(name, 0o755)
 def ask(*args):
     print(*(line for line in subprocess.run(["ask", "-m", "/tmp/granite-4.0-1b-Q4_K_M.gguf", *args], capture_output=True, text=True).stdout.splitlines() if line.startswith(("For", "Yes", "   8 threads"))), sep="\\n")
 ask("--speed")
-print(len(json.load(open("/var/cache/models/faster.json"))), "kept")
+print(len(json.load(open("/var/cache/models/faster.json"))["tests"]), "kept")
 open("/tmp/card", "w").close()
 ask("--speed")
 ask("Is it so?")
-for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench", "/var/cache/models/faster.json"):
+for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench", "/usr/bin/llama-talk", "/var/cache/models/faster.json"):
     os.remove(name)
 os.rmdir("/var/cache/models")
 `));
     const said = await s.run("/bin/python /tmp/card.py", 100_000);
     expect(said).toMatch(/ 8 threads, reading 512 +100\.0 .*\n.* writing 16 +50\.0 .*\n.* reading 512 +1000\.0 /);
-    expect(said).toMatch(/For a text of 100 tokens ask uses the processor: about 5 s; the graphics card, acme one, about [56]\n/);
+    expect(said).toMatch(/For a text of 100 tokens ask uses the processor: about [56] s; the graphics card, acme one, about [678]\n/);
     expect(said).toMatch(/For a text of 7000 tokens ask uses the graphics card: acme one, about 1\d s; the processor about 7\d\n/);
     expect(said).toMatch(/\n1 kept\n[^]*\nFor a text of 100 tokens ask uses the processor: not the graphics card, acme one: it failed: too large \(ask --speed tries it again\)\n[^]*\nYes\.\n/);
   }, 120_000);
