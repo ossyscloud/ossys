@@ -135,7 +135,7 @@ const freePort = () => new Promise<number>((done) => { const s = createServer().
 /** The page's question. (Its contents are in a closed shadow root: `ready` has the browser make it an open one.) */
 const box = (page: Page) => page.locator("ossys-consent");
 /** Starts OSSys with some files, sets a key in Configure, and opens Angus. */
-async function ready(page: Page) {
+async function ready(page: Page, model = "small-dog") {
   await page.addInitScript(() => {
     const attach = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function (init) { return attach.call(this, ["ossys-consent", "ossys-pointing"].includes(this.localName) ? { ...init, mode: "open" } : init); };
@@ -154,7 +154,7 @@ async function ready(page: Page) {
   const form = titled(page, "form", /^Angus configuration$/);
   await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
   await form.locator('input[data-name="key"]').fill(KEY);
-  await form.locator('input[data-name="model"]').fill("small-dog");
+  await form.locator('input[data-name="model"]').fill(model);
   await button(form, "save").click();
   await expect(form).toContainText("Saved.");
   await front(viewer(page, "/apps"));
@@ -168,11 +168,13 @@ async function ready(page: Page) {
 
 /** A stand-in that does what the message says: the calls after each "DO", as JSON, one a request. What it was sent. ("@text": the number of the window of that kind, by the last list it was given.) */
 async function obeying(context: BrowserContext) {
-  const asked: { messages: { role: string; content: string }[] }[] = [];
+  // (`pictures`: the data: addresses in the request, taken out of what was said.)
+  const asked: { messages: { role: string; content: string }[]; pictures: string[] }[] = [];
   await context.route("https://api.openai.com/**", async (route) => {
     const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
     if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    asked.push(JSON.parse(q.postData()!) as (typeof asked)[0]);
+    const pictures: string[] = [], given = JSON.parse(q.postData()!) as { messages: { role: string; content: string | { text?: string; image_url?: { url: string } }[] }[] };
+    asked.push({ pictures, messages: given.messages.map(({ content, ...m }) => ({ ...m, content: Array.isArray(content) ? content.map((c) => { if (c.image_url) pictures.push(c.image_url.url); return c.text ?? ""; }).join("") : content })) });
     const last = asked.at(-1)!.messages.at(-1)!;
     if (last.content.startsWith("Slowly")) await new Promise((r) => setTimeout(r, 1500));
     const all = asked.at(-1)!.messages, from = all.findLastIndex((m) => m.role === "user"), order = [...all[from]!.content.matchAll(/DO (\w+) (\{.*?\})/g)][all.slice(from).filter((m) => m.role === "tool").length];
@@ -786,6 +788,73 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   await expect(form.locator('select[data-name="ask-settings"]')).toHaveValue("Ask once");
   await form.locator('select[data-name="ask-settings"]').scrollIntoViewIfNeeded();
   await shot("configure-rights");
+});
+
+test("A picture is sent only once the page has drawn the very bytes and the user said yes, from the window, by Angus's own reading and in the Terminal; an office document's words go as a file's do", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const asked = await obeying(context), { main, field, said } = await ready(page, "gpt-5.5"), ask = box(page), yes = ask.locator(".yes");
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+  await toFront(term);
+  await typeCommand(page, text, `mkdir pics; ffmpeg -v error -nostdin -f lavfi -i testsrc2=size=2400x1600 -frames:v 1 pics/a.jpg; python -c "import zipfile; zipfile.ZipFile('pics/b.docx', 'w').writestr('word/document.xml', '<w:d xmlns:w=\\"w\\"><w:p><w:t>The dog is well.</w:t></w:p></w:d>')"; ls pics`, 60_000);
+  const drawn = () => ask.locator("img").evaluate(async (i) => { const b = new Uint8Array(await (await fetch((i as HTMLImageElement).src)).arrayBuffer()); let s = ""; for (const c of b) s += String.fromCharCode(c); return `data:image/jpeg;base64,${btoa(s)}`; });
+  const agree = async () => { await ask.locator(".body").evaluate((b) => { b.scrollTop = b.scrollHeight; }); await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 }); await yes.click(); await expect(ask).toHaveCount(0); };
+  const send = async (words: string) => { await front(main); await field.click(); await field.pressSequentially(words); await field.press("Enter"); };
+
+  // Dropped on the window: no, and nothing goes; the box is not taken for one without a picture.
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "pics").dblclick();
+  await front(main);
+  await item(viewer(page, "/home/pics"), "a.jpg").dragTo(main.locator(".toolbar").first());
+  await expect(ask).toContainText("Let Angus see this picture?", { timeout: 60_000 });
+  await expect(ask).toContainText(/1,313 by 875 pixels, \d+ KB, made from a file of .*; about 1,412 tokens/);
+  await expect(ask).toContainText("nothing else of the file, will be sent to OpenAI");
+  expect(await ask.locator("img").evaluate((i) => [(i as HTMLImageElement).naturalWidth, i.getBoundingClientRect().width > 500])).toEqual([1313, true]);
+  await shot("question-picture");
+  await page.setViewportSize({ width: 360, height: 600 });
+  await shot("question-picture-phone");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(600);
+  await ask.locator(".no").click();
+  await expect(page.locator('.window[data-kind="box"]')).toContainText("You said no.", { timeout: 30_000 });
+  await page.locator('.window[data-kind="box"]').locator("button", { hasText: "OK" }).click();
+  expect(asked.length).toBe(0);
+
+  // Its path typed: what was drawn is what is sent, and what See it shows; and it goes again with the next question, unasked.
+  await send("What is in ~/pics/a.jpg and ~/pics/b.docx");
+  await expect(ask.locator("img")).toBeVisible({ timeout: 60_000 });
+  const was = await drawn();
+  await agree();
+  await expect(said).toContainText("Answer 1.", { timeout: 60_000 });
+  expect(asked[0]!.pictures).toEqual([was]);
+  expect(asked[0]!.messages.at(-1)!.content).toMatch(/It goes with this as a picture[^]*\n---- [0-9a-f]{16} ----\nThe dog is well\.\n/);
+  await said.locator("a", { hasText: "Read /home/pics/a.jpg, 1,313 by 875 pixels, sent to OpenAI" }).click();
+  await expect(reader(titled(page, "document", /^What was sent$/)).locator("img")).toHaveAttribute("src", was);
+  await shot("picture-sent");
+  await titled(page, "document", /^What was sent$/).locator(".close").first().click();
+
+  // Its own reading asks the same question, and is given it after the tool's answer; the box says what a yes covers.
+  // (Put in the field, not typed, so that the path in it is not the user's own.)
+  await front(main);
+  await field.click();
+  await field.fill('DO read_file {"path": "/home/pics/a.jpg"}');
+  await field.press("Enter");
+  await expect(ask).toContainText("Until Angus quits, yes also lets it read everything in /home/pics", { timeout: 60_000 });
+  await agree();
+  await expect(said).toContainText("Answer 3.", { timeout: 60_000 });
+  expect([asked[2]!.pictures, asked[2]!.messages.slice(-2).map((m) => m.role)]).toEqual([[was, was], ["tool", "user"]]);
+
+  // In the Terminal: the same box.
+  await toFront(term);
+  await page.keyboard.type("angus\n", { delay: 5 });
+  await expect(text).toContainText("Return sends", { timeout: 60_000 });
+  await page.keyboard.type("And ~/pics/a.jpg\n", { delay: 20 });
+  await expect(ask.locator("img")).toBeVisible({ timeout: 60_000 });
+  await agree();
+  await expect(text).toContainText("Answer 4.", { timeout: 60_000 });
+  await expect(text).toContainText("Read /home/pics/a.jpg, 1,313 by 875 pixels to OpenAI");
+  await shot("picture-terminal");
+  expect(asked[3]!.pictures).toEqual([was]);
 });
 
 test("A command Angus runs is shown whole, sees one folder and no network, Node's programs too, and what it changes is put back; Stop ends it", async ({ page, context }) => {

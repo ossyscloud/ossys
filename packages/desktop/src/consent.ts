@@ -12,8 +12,8 @@
 //    count only half a second after the last key, so that what was being typed answers nothing.
 import { element } from "./dom.ts";
 
-/** A question as the Wimp module gives it. `task` "": one of the system's modules asks. `covers`: a yes is to count for this until its asker ends (`lasting`). */
-export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; keyboard: boolean }
+/** A question as the Wimp module gives it. `pictures`: what `show-picture` is about, JPEGs, drawn from the bytes that would be sent. `task` "": one of the system's modules asks. `covers`: a yes is to count for this until its asker ends (`lasting`). */
+export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; pictures?: Uint8Array[]; keyboard: boolean }
 
 /** Presses in the first of these milliseconds count for nothing: they were meant for what was there before. */
 const SETTLE_MS = 500;
@@ -79,6 +79,9 @@ const KINDS: Record<string, Words> = {
   // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
   "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]],
     note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
+  // (The interface's own method, as it alone takes pictures: ADR 0185.)
+  "show-picture": { ask: "Let Angus see this picture?", details: [["path", "File"], ["size", "What is sent"], ["to", ""]],
+    note: (d) => `What you see here, and nothing else of the file, will be sent to ${d.to}: it was made smaller and drawn anew, so that no note of the place, the time or the camera is in it.` },
   // (Whatever is chosen in Configure: the words may be another program's, and so may be who reads the answer. ADR 0183.)
   "ask-model": { ask: "Send this question to a model?", details: [["question", "Question"], ["text", "What goes with it"], ["to", ""]], shows: { text: { none: "Nothing" } },
     note: (d) => `The command angus was started with this question. If you did not start it, say no: another program did, and it can read the answer.\nYes sends all that is shown here to ${d.to}, with your key.` },
@@ -95,11 +98,12 @@ const site = (says: string) => (d: Record<string, string>): Lasts | null => {
   return at && { covers: at.origin, says: `${says} of this site, ${at.host}. A long or unusual address there is asked about again` };
 };
 const kept = (d: Record<string, string>): Lasts | null => (d.later === "no" ? { covers: d.path!, says: "change this one file again. It is shown in the conversation each time" } : null);
+const reading = (d: Record<string, string>): Lasts => {
+  const folder = d.path!.slice(0, d.path!.lastIndexOf("/"));
+  return /^\/[^/]+\/[^/]/.test(folder) && !d.path!.includes("/.") ? beneath(folder) : { covers: d.path!, says: "read this one file again" };
+};
 const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
-  "read-file": (d) => {
-    const folder = d.path!.slice(0, d.path!.lastIndexOf("/"));
-    return /^\/[^/]+\/[^/]/.test(folder) && !d.path!.includes("/.") ? beneath(folder) : { covers: d.path!, says: "read this one file again" };
-  },
+  "read-file": reading, "show-picture": reading,
   "list-folder": (d) => (d.path === "/" ? null : d.path!.includes("/.") ? { covers: d.path!, says: "see the names in this one folder again" } : beneath(d.path!)),
   "read-page": site("read 20 more pages"), "open-address": site("open 20 more pages"),
   "look-at-windows": () => ({ covers: "all", says: "look at the list again" }), "arrange-windows": () => ({ covers: "all", says: "arrange your windows again, in any way" }),
@@ -141,6 +145,7 @@ export function addressOf(value: string): string | null {
 export function wordsOf(q: Question): { words: Words; details: Record<string, string>; lasts?: string } | null {
   const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
   if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name] || (Object.hasOwn(words.only ?? {}, name) && !words.only![name]!.includes(details[name]))) || q.details.some(([, v]) => v.length > MOST)) return null;
+  if ((q.kind === "show-picture") !== !!q.pictures?.length) return null;
   if (q.kind === "open-address") {
     const href = addressOf(details.address!);
     if (!href) return null;
@@ -169,6 +174,7 @@ h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
 .comes { background: #d3f3d3; }
 .where { color: #555; border-top: 1px solid #bbb; }
 .lasts { margin: 0 0 10px; padding: 6px 8px; border-left: 4px solid #b00020; background: #fdeeee; font-weight: 600; overflow-wrap: anywhere; }
+.picture { display: block; max-width: 100%; height: auto; margin: 0 auto 10px; border: 1px solid #999; }
 .code { background: #ffd54a; border-radius: 2px; }
 .note { margin: 0 0 10px; white-space: pre-line; }
 .warn { font-weight: 600; color: #b00020; }
@@ -208,7 +214,7 @@ export class Consent {
     const { words, details, lasts } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command || details.text ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command || details.text || q.pictures ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -240,14 +246,26 @@ export class Consent {
       if (label) body.append(element("div", "label", {}, label));
       body.append(value);
     }
+    // (Drawn by the browser from the bytes themselves, as an address of the page's own that is given back when the box goes. None is a no.)
+    const urls: string[] = [];
+    let drawn = !q.pictures?.length;
+    if (q.pictures?.length) {
+      const imgs = q.pictures.map((p, i) => {
+        const img = element("img", "picture", { alt: `Picture ${i + 1} of ${q.pictures!.length}, as it would be sent` });
+        img.src = urls[urls.push(URL.createObjectURL(new Blob([p.slice()], { type: "image/jpeg" }))) - 1]!;
+        body.append(img);
+        return img;
+      });
+      void Promise.all(imgs.map((i) => i.decode())).then(() => { drawn = true; look(); }, () => { if (this.#host === host) { this.#close(); answer(q.id, false, false); } });
+    }
     const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
     if (note) body.append(element("p", "note", {}, note));
     if (lasts) body.append(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
     // A change, a command, a window's text, an address to be read or what else a yes covers is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !details.change && !details.command && !details.text && !lasts && q.kind !== "read-page";
+    let live = Infinity, seen = !details.change && !details.command && !details.text && !lasts && !q.pictures && q.kind !== "read-page";
     const look = () => {
-      if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
+      if (!seen && drawn && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
       rest.hidden = seen;
       yes.setAttribute("aria-disabled", String(!seen || performance.now() < live));
     };
@@ -302,6 +320,7 @@ export class Consent {
     this.#host = host;
     this.#id = q.id;
     this.#done = () => {
+      for (const url of urls) URL.revokeObjectURL(url);
       document.removeEventListener("visibilitychange", settle);
       document.removeEventListener("fullscreenchange", above);
       const mine = document.activeElement === host;

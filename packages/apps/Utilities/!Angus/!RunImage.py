@@ -15,7 +15,7 @@ the window is open and let go when it closes or after ten minutes without a ques
 
 An answer is read by a thread, which wakes this one by offering it a pseudo-file ("angus:wake"), as !Chat does. What a model
 writes goes into the document only through anguslib.esc and anguslib.render, and a link's target is a number into a table
-kept here, never text of the model's; no picture is fetched.
+kept here, never text of the model's; no picture is fetched (one that the user shows is drawn from what is sent of it).
 """
 
 import os
@@ -97,12 +97,18 @@ class Window:
             pass
 
 
+def pictured(x):
+    """What a file or an action gave as pictures, as a part of what Sent shows."""
+    return [("As the model is given it", x["pictures"])] if x.get("pictures") else []
+
+
 class Sent(Window):
-    """Exactly what was sent, or what an action was asked and answered: a window to read, with nothing to press in it."""
+    """Exactly what was sent, or what an action was asked and answered: a window to read, with nothing to press in it. `parts`: each a heading, and its text or its pictures."""
 
     def __init__(self, app, title, parts):
         super().__init__(app, a.one_line(title, 80))
-        self.window.set_document("".join(f"<p><b>{esc(head)}</b></p><pre>{esc(text)}</pre>" for head, text in parts), BASE, "")
+        self.window.set_document("".join(f"<p><b>{esc(head)}</b></p>" + (f"<pre>{esc(text)}</pre>" if isinstance(text, str) else "".join(
+            f"<p><img src=\"data:image/jpeg;base64,{esc(p['data'])}\" width=\"{int(p['width'])}\" alt=\"The picture that is sent\"></p>" for p in text)) for head, text in parts), BASE, "")
 
 
 class Main(Window):
@@ -116,7 +122,7 @@ class Main(Window):
 
     def bar(self, empty=False):
         """The field and the buttons. What is being written stays as it is, but once it was sent (`empty`)."""
-        self.answering = self.app.work is not None
+        self.answering = bool(self.app.work or self.app.reading)
         wimp.set_bottom_bar(self.window, [
             {"kind": "field", "name": "message", "label": "Write to Angus", "value": "", "options": ["lines", "focus", *([] if empty else ["keep"])]},
             {"kind": "button", "name": "stop" if self.answering else "send", "label": "Stop" if self.answering else "Send"},
@@ -145,7 +151,7 @@ class Main(Window):
             setup = f" &nbsp; {self.href('Configure...', app.configure)}" if why and why.setup else ""
             parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>")
         for n, f in enumerate(app.showing):
-            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(a.named(f), f["text"])]))
+            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(f"{a.named(f)}{', ' + f['part'] if f.get('part') else ''}", f["text"]), *pictured(f)]))
             out = self.href("Take it out", lambda n=n: app.take_out(n))
             parts.append(f"<p><small>Goes with your next message{esc(app.to_whom())}: {esc(actions.file_words(f))} &nbsp; {see} &nbsp; {out}</small></p>")
         if app.unread:
@@ -162,7 +168,7 @@ class Main(Window):
         self.window.set_document("".join(parts) + '<p id="end"></p>', BASE, at or ("#end" if self.follow else str(now)))
         title = talk.title or "New conversation"
         self.window.set_title(f"{a.one_line(title)} - Angus")
-        if self.answering != (app.work is not None):
+        if self.answering != bool(app.work or app.reading):
             self.bar()
         self.status()
 
@@ -187,7 +193,7 @@ class Main(Window):
         else:
             may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. For the rest OSSys asks you: "
                    "a yes to a folder, a website or an application counts until Angus quits, and what may change your files is asked about each time. You choose when it asks in Configure. It is given what is in a window only if you point at it. Each thing it does is a line here: press the line to see exactly what was sent.")
-        return ("<h2>Angus</h2><p>Write in the field below and press Return; Shift and Return begin a new line. To show it a file, drop it on this window, press Show a file, or type its path. Show a window gives it the text of one you point at.</p>"
+        return ("<h2>Angus</h2><p>Write in the field below and press Return; Shift and Return begin a new line. To show it a file, drop it on this window, press Show a file, or type its path: text, a PDF, an office document or a picture. Show a window gives it the text of one you point at.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
     def done(self, did, undo=None, steps=()):
@@ -208,6 +214,7 @@ class Main(Window):
         for d in did:
             to = f", sent to {d['to']}" if isinstance(d.get("to"), str) else ""
             see = [("The model asked for", d["asked"]), (f"It was told{to and ' (' + to[2:] + ')'}", d["sent"])]
+            see += pictured(d)
             if isinstance(d.get("change"), str):
                 see.append(("What went (-) and what came (+)", d["change"]))
             if isinstance(d.get("command"), str):
@@ -228,7 +235,7 @@ class Main(Window):
         if m["role"] == "user":
             shown, to = [], self.app.talk.went_to(m)
             for f in m.get("files") or ():
-                see = [("Sent, with your words", a.content(m))]
+                see = [("Sent, with your words", a.content(m)), *pictured(f)]
                 line = f"Read {actions.file_words(f)}, " + (f"sent to {', '.join(to)}" if to else "not sent yet")
                 shown.append(f"<li><small>{self.href(esc(line), lambda see=see: self.app.see('What was sent', see))}</small></li>")
             shown += [f"<li><small>{esc(n)}</small></li>" for n in m.get("notes") or () if isinstance(n, str)]
@@ -252,6 +259,8 @@ class Main(Window):
         app = self.app
         if app.work:
             note = app.work.note or app.work.working() if app.work.talk is app.talk or isinstance(app.work, Test) else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
+        elif app.reading:
+            note = "Reading what you show it..."
         else:
             note = app.where()
             limit, provider = app.settings["daily_limit"], app.settings["provider"]
@@ -309,20 +318,19 @@ class Angus(talking.Talker):
     def show_files(self, paths):
         """Files the user dropped or chose: read now, sent with the next message. (Never called for what a program or a model says.)"""
         self.look()
-        self.unread, refused = "", []
-        for path in paths:
-            try:
-                if len(self.showing) >= actions.FILES_MOST:
-                    raise actions.Refused(f"At most {actions.FILES_MOST} files go with one message.")
-                if all(f["path"] != path for f in self.showing):
-                    self.showing.append(actions.show_file(path, self.room()))
-            except actions.Refused as e:
-                refused.append(f"{a.one_line(path, 200)}\n{e}")
+        self.unread = ""
+        self.show()
+        if self.reading:
+            return self.box("Angus is still reading what you showed it before. Show it this again in a moment.")
+        self.gather(paths, self.shown_files)
+
+    def shown_files(self, files, others):
+        self.showing += files
         self.show()
         self.main.follow = True
         self.main.render("#end")
-        if refused:
-            self.box("Not read:\n\n" + "\n\n".join(refused[:6]))
+        if others:
+            self.box("Not read:\n\n" + "\n\n".join(f"{a.one_line(path, 200)}\n{why}" for path, why in others[:6]))
 
     def show_window(self):
         """The user is to point at a window, in the page's own way: what they let be given goes with the next message, as a file does."""
@@ -525,6 +533,7 @@ class Angus(talking.Talker):
     def drain(self):
         while not self.done.empty():
             self.finish(*self.done.get())
+        self.gathered()
         while not self.windows.empty():
             self.window_given(*self.windows.get())
         if self.cleared:
@@ -543,13 +552,20 @@ class Angus(talking.Talker):
 
     # -- Conversations --
 
+    def reads(self):
+        if self.main:
+            self.main.bar()
+            self.main.status()
+
     def new(self):
+        self.give_up()
         self.show()
         self.talk, self.showing, self.unread = self.history.new(), [], ""
         self.main.follow = True
         self.main.render("#end")
 
     def open(self, name):
+        self.give_up()
         try:
             # (One being answered is the very object the answer is added to.)
             self.talk = self.work.talk if self.work and self.work.talk.name == name else self.history.open(name)
@@ -670,6 +686,7 @@ class Angus(talking.Talker):
 
     def leave(self):
         # (What has come of an answer is kept.)
+        self.give_up()
         if self.work:
             self.stop()
         if self.work:
@@ -682,7 +699,7 @@ class Angus(talking.Talker):
     def button(self, name):
         if name in ("message", "send"):
             text = self.main.typed()
-            if self.work:
+            if self.work or self.reading:
                 self.main.status()
             else:
                 self.send(text, self.pasted())
@@ -719,7 +736,7 @@ class Angus(talking.Talker):
             self.button(event["text"])
         elif kind == "key-press" and event["text"] == "Escape" and win is self.main and win:
             # (As Stop; not while something is written in the field, and the page keeps Escape for its own question and an open menu.)
-            if self.work and not self.main.typed():
+            if self.reading or self.work and not self.main.typed():
                 self.stop()
         elif kind == "window-menu" and win:
             self.tb.show_menu("icon-menu", win.id)
@@ -751,6 +768,7 @@ class Angus(talking.Talker):
         elif win is self.main:
             # (A task goes on: the icon shows it, and its menu has Stop.)
             self.main = None
+            self.give_up()
             if not self.work:
                 self.let_go()
 

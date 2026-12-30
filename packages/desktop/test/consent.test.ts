@@ -42,6 +42,10 @@ it("says what a yes covers until its asker ends, and asks nothing where that is 
   expect([change("no") !== undefined, change("script")]).toEqual([true, undefined]);
   for (const kind of ["run-command-writing", "run-command-free"]) expect(lasts(kind, "rm x", ["command", "rm x"], ["folder", "/home/work"], ["to", "x"])).toBeUndefined();
   expect(lasts("go-on", "1", ["done", "1"])).toBeUndefined();
+  // A picture: as a file is, and only with what is to be drawn, which no other kind has (ADR 0185).
+  const picture = (kind: string, covers?: string, pictures?: Uint8Array[]) => wordsOf({ id: 1, task: "Angus", kind, details: [["path", "/home/work/a.jpg"], ["size", "1"], ["to", "x"]], also: false, covers, pictures, keyboard: true });
+  const jpeg = [new Uint8Array(4)];
+  expect([picture("show-picture", "/home/work/", jpeg)?.lasts?.includes("everything in /home/work"), picture("show-picture", "/home/", jpeg), picture("show-picture", undefined, jpeg) !== null, picture("show-picture"), picture("show-picture", undefined, []), picture("read-file", undefined, jpeg)]).toEqual([true, null, true, null, null, null]);
 });
 
 it("opens web addresses alone, shown as the browser reads them", () => {

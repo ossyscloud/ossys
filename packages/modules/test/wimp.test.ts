@@ -342,7 +342,7 @@ describe("Wimp", () => {
   });
 
   it("gives a terminal window's input to one that hears it, with where it came from, only in front and only in a window of the Terminal's; asks no second question for a command just told no (ADR 0183)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.7.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.8.0"]!;
     const as = { id: 890, kind: "process", name: "angus", onInterrupt: () => () => {} }, user = host.user as (e: unknown) => void;
     type Typing = { ok: boolean; error?: string; value: { window(): number; next(ms: number, by: unknown): Promise<unknown>; drop(): void } };
     const made = await wimp.createTerminalAsync("T", 80, 24);
@@ -390,7 +390,7 @@ describe("Wimp", () => {
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.7.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.8.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;
@@ -413,6 +413,12 @@ describe("Wimp", () => {
       expect(sent().at(-1)).toMatchObject({ kind: "clear-record", details: [], task });
       q.value.withdraw();
     }
+    // Pictures: given to the screen as they are; one that is no JPEG, too many or none, and nothing is asked (ADR 0185).
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 1), show = async (pictures: Uint8Array[], covers = "") => await api.showPicture!([{ name: "path", value: "/home/a.jpg" }], covers, pictures, as) as Question;
+    expect((await Promise.all([[], [Uint8Array.of(0x89, 0x50, 0x4e)], Array<Uint8Array>(5).fill(jpeg), [Uint8Array.from({ length: 250_001 }, (_, i) => jpeg[i] ?? 0)]].map((p) => show(p)))).map((r) => r.ok)).toEqual([false, false, false, false]);
+    const seen = await show([jpeg], "/home/a.jpg");
+    expect(sent().at(-1)).toMatchObject({ type: "consent-ask", kind: "show-picture", covers: "/home/a.jpg", pictures: [jpeg] });
+    seen.value.withdraw();
     // Pointed at: the asker names no window, its own are left out, and only what the page gives for this asking comes back (ADR 0176).
     type Pointed = { ok: true; value: { answer(): Promise<unknown>; withdraw(): void } };
     const point = async () => await api.point!("the provider", 900, as) as Pointed, window = { title: "Notes", program: "Edit", text: "milk", cut: false };

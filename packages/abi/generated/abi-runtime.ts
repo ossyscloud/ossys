@@ -105,7 +105,7 @@ const T_model_types_asking: TypeDesc = { k: "enum", cases: ["never", "once", "al
 const T_model_types_rule: TypeDesc = { k: "record", fields: [["name", "string"], ["asking", T_model_types_asking]], name: "rule" };
 const T_model_types_choice: TypeDesc = { k: "record", fields: [["name", "string"], ["on", "bool"]], name: "choice" };
 const T_model_types_entry: TypeDesc = { k: "record", fields: [["number", "u32"], ["at", "u32"], ["answer", "string"], ["what", "string"], ["sent", "string"]], name: "entry" };
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.4.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.5.0#answer" }]], name: "reply" };
 const T_net_network_error: TypeDesc = { k: "enum", cases: ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"], name: "error" };
 const T_net_network_socket_kind: TypeDesc = { k: "enum", cases: ["stream", "datagram", "icmp"], name: "socket-kind" };
 const T_net_network_address: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["port", "u16"]], name: "address" };
@@ -198,24 +198,25 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.7.0": {
-    id: "ossys:desktop/consent@0.7.0",
+  "ossys:desktop/consent@0.8.0": {
+    id: "ossys:desktop/consent@0.8.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#pointing" }, err: "string" }, names: ["to", "most"] },
-      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#typing" }, err: "string" }, names: ["terminal"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.7.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.8.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.7.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.8.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "typing": { key: "ossys:desktop/consent@0.7.0#typing", methods: [
+      "typing": { key: "ossys:desktop/consent@0.8.0#typing", methods: [
         { name: "window", js: "window", params: [], result: "u32", names: [] },
         { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },
@@ -574,17 +575,21 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.4.0": {
-    id: "ossys:model/types@0.4.0",
+  "ossys:model/types@0.5.0": {
+    id: "ossys:model/types@0.5.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.4.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.5.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
+      ] },
+      "request": { key: "ossys:model/types@0.5.0#request", methods: [
+        { name: "add", js: "add", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_model_types_failure }, names: ["part"] },
+        { name: "ask", js: "ask", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       ] },
     },
   },
-  "ossys:model/keeper@0.4.0": {
-    id: "ossys:model/keeper@0.4.0",
+  "ossys:model/keeper@0.5.0": {
+    id: "ossys:model/keeper@0.5.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
@@ -601,8 +606,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/asker@0.4.0": {
-    id: "ossys:model/asker@0.4.0",
+  "ossys:model/asker@0.5.0": {
+    id: "ossys:model/asker@0.5.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
@@ -611,6 +616,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
       { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
+      { name: "begin", js: "begin", params: [], result: { k: "own", res: "ossys:model/types@0.5.0#request" }, names: [] },
+      { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
     ],
     resources: {
     },

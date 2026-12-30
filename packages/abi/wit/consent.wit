@@ -1,4 +1,4 @@
-package ossys:desktop@0.7.0;
+package ossys:desktop@0.8.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -97,6 +97,11 @@ interface consent {
   /// - look-at-windows, arrange-windows: "all".
   /// No other kind may be asked so. The asker keeps to what was said, in memory alone.
   ask-lasting: func(kind: kind, details: list<detail>, covers: string) -> result<question, string>;
+
+  /// Asks whether these pictures may be sent, which the page draws in the box (0.8, ADR 0185): one to four JPEGs, the very bytes that would be
+  /// sent, 250,000 at most each. The details are `path`, the file they were made of; `size`, in words; `to`, who is sent them. `covers`: as ask-lasting has
+  /// it for read-file; or empty, for a yes that counts this once. One that cannot be drawn is a no.
+  show-picture: func(details: list<detail>, covers: string, pictures: list<list<u8>>) -> result<question, string>;
 
   /// The text of a window, as the user has seen it in the page's question and let it be given.
   record window-text {

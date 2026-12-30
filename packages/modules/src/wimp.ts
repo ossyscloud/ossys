@@ -92,8 +92,10 @@ const WINDOWS_ID = "ossys:desktop/windows@0.2.0";
 const SESSION_ID = "ossys:desktop/session@0.6.0";
 /** How long after a no the command `angus` may not ask again whether a question may be sent (ADR 0183). */
 const REFUSED_MS = 10_000;
+/** Bytes of a picture that the page is asked to draw in its question (show-picture, ADR 0185). */
+const PICTURE_MOST = 250_000;
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.7.0";
+const CONSENT_ID = "ossys:desktop/consent@0.8.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -167,7 +169,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.59.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.60.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.45.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -186,8 +188,8 @@ export default {
     const askerCalled = async (caller: Caller) => (caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "");
     /** The question being asked, if any: one at a time. */
     let asked: { id: number; end(yes: boolean, also: boolean): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
-    /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. */
-    const askPage = async (kind: DesktopKind, details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller): Promise<Result<DesktopQuestionImpl, string>> => {
+    /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. `pictures`: what show-picture has it draw. */
+    const askPage = async (kind: DesktopKind | "show-picture", details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller, pictures?: Uint8Array[]): Promise<Result<DesktopQuestionImpl, string>> => {
       if (!display) return err("There is no screen to ask on.");
       if (asked) return err("Another question is waiting for an answer.");
       // (Any program can start the command that asks this: one that is told no is not to fill the screen with it. ADR 0183.)
@@ -199,7 +201,7 @@ export default {
       asked = mine;
       const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
       const task = await askerCalled(caller);
-      screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, covers, keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
+      screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, covers, ...(pictures && { pictures }), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
       return ok({ answer: () => answered, withdraw, drop: withdraw });
     };
     /** Who waits for the page to say what room there is (windows.wit, `room`), by the number each asked with. */
@@ -2993,6 +2995,10 @@ export default {
               }),
               drop,
             });
+          },
+          async showPicture(details, covers, pictures, caller) {
+            if (!pictures.length || pictures.length > 4 || pictures.some((p) => p.length > PICTURE_MOST || p[0] !== 0xff || p[1] !== 0xd8 || p[2] !== 0xff)) return err("Those are not pictures that can be shown.");
+            return askPage("show-picture", details, false, covers || undefined, caller, pictures.map((p) => p.slice()));
           },
           async point(to, most, caller) {
             if (!display) return err("There is no screen to ask on.");

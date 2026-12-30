@@ -199,7 +199,7 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.7.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.8.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
 export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page" | "ask-model";
@@ -296,6 +296,9 @@ export interface DesktopConsent extends Handle {
   /** Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
   askLasting(kind: DesktopKind, details: DesktopDetail[], covers: string): Result<DesktopQuestion, string>;
   askLastingAsync(kind: DesktopKind, details: DesktopDetail[], covers: string): Promise<Result<DesktopQuestion, string>>;
+  /** Asks whether these pictures may be sent, which the page draws in the box (0.8, ADR 0185): one to four JPEGs, the very bytes that would be sent, 250,000 at most each. The details are `path`, the file they were made of; `size`, in words; `to`, who is sent them. `covers`: as ask-lasting has it for read-file; or empty, for a yes that counts this once. One that cannot be drawn is a no. */
+  showPicture(details: DesktopDetail[], covers: string, pictures: Uint8Array[]): Result<DesktopQuestion, string>;
+  showPictureAsync(details: DesktopDetail[], covers: string, pictures: Uint8Array[]): Promise<Result<DesktopQuestion, string>>;
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number): Result<DesktopPointing, string>;
   pointAsync(to: string, most: number): Promise<Result<DesktopPointing, string>>;
@@ -308,6 +311,8 @@ export interface DesktopConsentImpl {
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean, caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
   /** Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
   askLasting(kind: DesktopKind, details: DesktopDetail[], covers: string, caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
+  /** Asks whether these pictures may be sent, which the page draws in the box (0.8, ADR 0185): one to four JPEGs, the very bytes that would be sent, 250,000 at most each. The details are `path`, the file they were made of; `size`, in words; `to`, who is sent them. `covers`: as ask-lasting has it for read-file; or empty, for a yes that counts this once. One that cannot be drawn is a no. */
+  showPicture(details: DesktopDetail[], covers: string, pictures: Uint8Array[], caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number, caller: Caller): MaybePromise<Result<DesktopPointingImpl | DesktopPointing, string>>;
   /** Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into any other terminal and have it pass for the user. */
@@ -2276,7 +2281,7 @@ export interface KernelEventsImpl {
   publish(topic: string, payload: Uint8Array, caller: Caller): MaybePromise<boolean>;
 }
 
-// ---- ossys:model/types@0.4.0 ---------------------------------------------------------
+// ---- ossys:model/types@0.5.0 ---------------------------------------------------------
 
 /** Where the model is. */
 export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
@@ -2330,7 +2335,7 @@ export interface ModelReply {
   retryAfter: number;
   body: ModelAnswer;
 }
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.4.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.5.0#answer" }]], name: "reply" };
 
 export interface ModelAnswer extends Handle {
   /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
@@ -2344,6 +2349,24 @@ export interface ModelAnswerImpl {
   drop?(): MaybePromise<void>;
 }
 
+/** A question longer than a call holds (1 MiB), handed over in parts: one with pictures in it (0.5, ADR 0185). */
+export interface ModelRequest extends Handle {
+  /** The next part of the body. `too-large` past 6 MB in all. */
+  add(part: Uint8Array): Result<void, ModelFailure>;
+  addAsync(part: Uint8Array): Promise<Result<void, ModelFailure>>;
+  /** Sends the whole, as `asker.ask` sends a body: once. */
+  ask(): Result<ModelReply, ModelFailure>;
+  askAsync(): Promise<Result<ModelReply, ModelFailure>>;
+}
+export interface ModelRequestImpl {
+  /** The next part of the body. `too-large` past 6 MB in all. */
+  add(part: Uint8Array, caller: Caller): MaybePromise<Result<void, ModelFailure>>;
+  /** Sends the whole, as `asker.ask` sends a body: once. */
+  ask(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
+  /** Called when the last handle to this object is closed. */
+  drop?(): MaybePromise<void>;
+}
+
 /** The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it (/apps/!Configure), `asker` for the one that asks (/apps/Utilities/!Angus). Both are privileged, granted by path as the kernel found the program it loaded (ADR 0115). Neither gives the key back, or says anything of it but that there is one: it is kept sealed in this browser alone (Log out forgets it) and added, by the module, to requests to the address it was set with and to no other. Nothing is asked of any provider, and none of the code is loaded, until one of the two is first called. */
 export interface ModelTypes extends Handle {
 
@@ -2352,7 +2375,7 @@ export interface ModelTypesImpl {
 
 }
 
-// ---- ossys:model/keeper@0.4.0 --------------------------------------------------------
+// ---- ossys:model/keeper@0.5.0 --------------------------------------------------------
 
 /** For the program that sets the model: /apps/!Configure alone. */
 export interface ModelKeeper extends Handle {
@@ -2413,7 +2436,7 @@ export interface ModelKeeperImpl {
   test(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
 
-// ---- ossys:model/asker@0.4.0 ---------------------------------------------------------
+// ---- ossys:model/asker@0.5.0 ---------------------------------------------------------
 
 /** For the program that asks: /apps/Utilities/!Angus alone. */
 export interface ModelAsker extends Handle {
@@ -2437,6 +2460,12 @@ export interface ModelAsker extends Handle {
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array): Result<ModelReply, ModelFailure>;
   askAsync(body: Uint8Array): Promise<Result<ModelReply, ModelFailure>>;
+  /** The same, for a body longer than a call holds (0.5). */
+  begin(): ModelRequest;
+  beginAsync(): Promise<ModelRequest>;
+  /** The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5). */
+  models(): Result<ModelReply, ModelFailure>;
+  modelsAsync(): Promise<Result<ModelReply, ModelFailure>>;
 }
 export interface ModelAskerImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
@@ -2452,6 +2481,10 @@ export interface ModelAskerImpl {
   clearRecord(caller: Caller): MaybePromise<Result<boolean, string>>;
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array, caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
+  /** The same, for a body longer than a call holds (0.5). */
+  begin(caller: Caller): MaybePromise<ModelRequestImpl | ModelRequest>;
+  /** The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5). */
+  models(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
 
 // ---- ossys:net/network@0.5.0 ---------------------------------------------------------
@@ -3710,24 +3743,25 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.7.0": {
-    id: "ossys:desktop/consent@0.7.0",
+  "ossys:desktop/consent@0.8.0": {
+    id: "ossys:desktop/consent@0.8.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#pointing" }, err: "string" }, names: ["to", "most"] },
-      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#typing" }, err: "string" }, names: ["terminal"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.8.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.7.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.8.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.7.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.8.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "typing": { key: "ossys:desktop/consent@0.7.0#typing", methods: [
+      "typing": { key: "ossys:desktop/consent@0.8.0#typing", methods: [
         { name: "window", js: "window", params: [], result: "u32", names: [] },
         { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },
@@ -4086,17 +4120,21 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.4.0": {
-    id: "ossys:model/types@0.4.0",
+  "ossys:model/types@0.5.0": {
+    id: "ossys:model/types@0.5.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.4.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.5.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
+      ] },
+      "request": { key: "ossys:model/types@0.5.0#request", methods: [
+        { name: "add", js: "add", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_model_types_failure }, names: ["part"] },
+        { name: "ask", js: "ask", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       ] },
     },
   },
-  "ossys:model/keeper@0.4.0": {
-    id: "ossys:model/keeper@0.4.0",
+  "ossys:model/keeper@0.5.0": {
+    id: "ossys:model/keeper@0.5.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
@@ -4113,8 +4151,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/asker@0.4.0": {
-    id: "ossys:model/asker@0.4.0",
+  "ossys:model/asker@0.5.0": {
+    id: "ossys:model/asker@0.5.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
@@ -4123,6 +4161,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
       { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
+      { name: "begin", js: "begin", params: [], result: { k: "own", res: "ossys:model/types@0.5.0#request" }, names: [] },
+      { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
     ],
     resources: {
     },
@@ -4396,7 +4436,7 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.7.0": DesktopConsent;
+  "ossys:desktop/consent@0.8.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
@@ -4405,6 +4445,7 @@ export interface InterfaceMap {
   "ossys:desktop/consent@0.5": DesktopConsent;
   "ossys:desktop/consent@0.6": DesktopConsent;
   "ossys:desktop/consent@0.7": DesktopConsent;
+  "ossys:desktop/consent@0.8": DesktopConsent;
   "ossys:desktop/wimp@0.45.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4551,24 +4592,27 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
-  "ossys:model/types@0.4.0": ModelTypes;
+  "ossys:model/types@0.5.0": ModelTypes;
   "ossys:model/types@0.0": ModelTypes;
   "ossys:model/types@0.1": ModelTypes;
   "ossys:model/types@0.2": ModelTypes;
   "ossys:model/types@0.3": ModelTypes;
   "ossys:model/types@0.4": ModelTypes;
-  "ossys:model/keeper@0.4.0": ModelKeeper;
+  "ossys:model/types@0.5": ModelTypes;
+  "ossys:model/keeper@0.5.0": ModelKeeper;
   "ossys:model/keeper@0.0": ModelKeeper;
   "ossys:model/keeper@0.1": ModelKeeper;
   "ossys:model/keeper@0.2": ModelKeeper;
   "ossys:model/keeper@0.3": ModelKeeper;
   "ossys:model/keeper@0.4": ModelKeeper;
-  "ossys:model/asker@0.4.0": ModelAsker;
+  "ossys:model/keeper@0.5": ModelKeeper;
+  "ossys:model/asker@0.5.0": ModelAsker;
   "ossys:model/asker@0.0": ModelAsker;
   "ossys:model/asker@0.1": ModelAsker;
   "ossys:model/asker@0.2": ModelAsker;
   "ossys:model/asker@0.3": ModelAsker;
   "ossys:model/asker@0.4": ModelAsker;
+  "ossys:model/asker@0.5": ModelAsker;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -4668,7 +4712,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.7.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.8.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.45.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
@@ -4681,9 +4725,9 @@ export interface ImplMap {
   "ossys:kernel/process@0.7.0": KernelProcessImpl;
   "ossys:kernel/modules@0.7.0": KernelModulesImpl;
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
-  "ossys:model/types@0.4.0": ModelTypesImpl;
-  "ossys:model/keeper@0.4.0": ModelKeeperImpl;
-  "ossys:model/asker@0.4.0": ModelAskerImpl;
+  "ossys:model/types@0.5.0": ModelTypesImpl;
+  "ossys:model/keeper@0.5.0": ModelKeeperImpl;
+  "ossys:model/asker@0.5.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
   "ossys:system/personalities@0.4.0": SystemPersonalitiesImpl;

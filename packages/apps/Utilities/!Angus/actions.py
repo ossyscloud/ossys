@@ -6,7 +6,7 @@ written here; and an action that is not free is asked about, by the page itself 
 question from the arguments that will be used. Which actions ask, and whether once or every time, is the user's choice in Configure; what is refused here
 is refused whatever was chosen, and whatever the user would answer.
 
-  show_file, typed_paths   a file the user dropped, chose or typed the path of, read as text
+  show_file, typed_paths   a file the user dropped, chose or typed the path of: its words, or a picture (documents.py, ADR 0185)
   window_shown, point_page a window the user pointed at, by the page (ADR 0176)
   secret                   why a path is never read or opened, whoever asks
   Actions                  the model's tools, for one answer: `tools`, `do`, and `done`, the line for each one
@@ -19,6 +19,7 @@ record, a line for each action, done or refused, is record.py's, kept where no p
 Never used here, whatever is asked: type-text, the clipboard, the Filer's double-click, a shell.
 """
 
+import base64
 import codecs
 import fnmatch
 import json
@@ -33,6 +34,7 @@ import time
 import anguslib as a
 import changes
 import commands
+import documents
 import plan
 
 SHOWN_MOST = 40_000         # characters of files sent with one message
@@ -166,29 +168,67 @@ def as_text(data, whole):
     if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
         return data.decode("utf-16", "replace")
     if b"\0" in data or data.startswith(NOT_TEXT):
-        raise Refused("It is not text, and Angus reads text files only. From a PDF, a picture or an office document, copy the words and paste them.")
+        raise Refused("It is not text, nor anything else that Angus can read.")
     try:
         return codecs.getincrementaldecoder("utf-8-sig")().decode(data, whole)
     except UnicodeDecodeError:
         return data.decode("cp1252", "replace")
 
 
-def show_file(path, room=SHOWN_MOST):
-    """A file the user shows Angus: {"path", "size", "chars", "cut", "mark", "text"}, at most `room` characters of it. Raises Refused."""
-    fd, st = real_file(path)
+def weight(f):
+    """What a file shown takes of the characters there is room for."""
+    return f["chars"] + documents.WEIGHT * len(f.get("pictures") or ())
+
+
+def takes_long(path):
+    """Whether a file is one that documents.py reads. (False for what cannot be read at all: show_file says why.)"""
     try:
-        data = head(fd, READ_MOST)
-    except OSError as e:
-        raise Refused(f"It could not be read: {e.strerror or e}.") from None
-    text = clean(as_text(data, len(data) < READ_MOST))
+        fd, _ = real_file(path)
+        return documents.kind_of(head(fd, 1024)) != ""
+    except (Refused, OSError):
+        return False
+
+
+def show_file(path, room=SHOWN_MOST, model=None, left=lambda: None, stopped=lambda: False):
+    """A file the user shows Angus: {"path", "size", "chars", "cut", "mark", "text"}, at most `room` characters of it. Of a PDF or an office document,
+    "part" too (how much of it, in words); of a picture or a scan, "pictures", for `model`, with `left()` tokens left today. Raises Refused."""
+    fd, st = real_file(path)
+    with os.fdopen(fd, "rb") as f:
+        try:
+            data = f.read(READ_MOST)
+        except OSError as e:
+            raise Refused(f"It could not be read: {e.strerror or e}.") from None
+        kind = documents.kind_of(data)
+        if kind and room >= 200:
+            got = documents.read(fd, st.st_size, kind, room, documents.Sight(model or a.Inside, room, left), stopped)
+        else:
+            got = {"text": as_text(data, len(data) < READ_MOST), "cut": len(data) == READ_MOST}
+    text = clean(got["text"])
     if "PRIVATE KEY" in text:
         raise Refused("There is a private key in it, and Angus is never given one.")
-    if not text.strip():
-        raise Refused("There is nothing in it.")
+    if not text.strip() and not got.get("pictures"):
+        raise Refused("There are no words in it." if kind else "There is nothing in it.")
     if room < 200:
         raise Refused("There is no room left for it with this message.")
-    return {"path": path, "size": st.st_size, "chars": min(len(text), room), "cut": len(text) > room or len(data) == READ_MOST,
-            "mark": f"---- {secrets.token_hex(8)} ----", "text": text[:room]}
+    return {"path": path, "size": st.st_size, "chars": min(len(text), room), "cut": len(text) > room or got["cut"],
+            "mark": f"---- {secrets.token_hex(8)} ----", "text": text[:room], **{k: got[k] for k in ("part", "pictures") if got.get(k)}}
+
+
+def many(pictures):
+    return f" and {len(pictures)} picture{'' if len(pictures) == 1 else 's'}" if pictures else ""
+
+
+def seen_as(f, model):
+    """What a picture that is to be sent is, in words: its size, and what it costs."""
+    n, tokens = sum(len(p["data"]) * 3 // 4 for p in f["pictures"]), sum(model.picture_tokens(p["width"], p["height"]) for p in f["pictures"])
+    sizes = f"{f['pictures'][0]['width']:,} by {f['pictures'][0]['height']:,} pixels" if len(f["pictures"]) == 1 else f["part"]
+    return f"{sizes}, {size_words(n)}, made from a file of {size_words(f['size'])}; about {tokens:,} tokens"
+
+
+def picture_page(details, covers, pictures):
+    """The page's question whether these pictures, which it draws, may be sent. Its handle: `answer` waits for the user."""
+    import ossys
+    return ossys.lookup("ossys:desktop/consent@0.8").show_picture([{"name": k, "value": v} for k, v in details.items()], covers, [base64.b64decode(p["data"]) for p in pictures])
 
 
 QUOTED = re.compile(r"[\"'`\u201c\u2018]((?:~?/)[^\"'`\u201c\u201d\u2018\u2019\n]+)[\"'`\u201d\u2019]")
@@ -233,6 +273,10 @@ def file_words(f):
     """What is said of a file or a window shown: what and how much."""
     if f.get("program") or f.get("piped"):
         return f"{a.named(f)}, {'part of its text, ' if f['cut'] else ''}{f['chars']:,} characters"
+    if f.get("pictures"):
+        return f"{f['path']}, {f.get('part') or '{width:,} by {height:,} pixels'.format(**f['pictures'][0])}"
+    if f.get("part"):
+        return f"{f['path']}, {f['part']}, {f['chars']:,} characters"
     return f"{f['path']}, " + (f"the first {f['chars']:,} characters of a file of {size_words(f['size'])}" if f["cut"] else f"{f['chars']:,} characters")
 
 
@@ -418,7 +462,7 @@ def ask_page(kind, details, covers=""):
     """The page's question (ossys:desktop/consent), whose words are the page's own. Its handle: `answer` waits for the user.
     `covers`: what else a yes is to count for until Angus quits, which the page says in the box ("": nothing else)."""
     import ossys
-    page, asked = ossys.lookup("ossys:desktop/consent@0.7"), [{"name": k, "value": v} for k, v in details.items()]
+    page, asked = ossys.lookup("ossys:desktop/consent@0.8"), [{"name": k, "value": v} for k, v in details.items()]
     return page.ask_lasting(kind, asked, covers) if covers else page.ask(kind, asked, False)
 
 
@@ -426,7 +470,7 @@ def point_page(to, most):
     """The page's asking the user to point at a window for `to` to read. Its handle: `answer` waits for the user, and gives the text of
     the one window they let be given, or None. Nothing here can name a window, nor hears of any other."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.7").point(to, most)
+    return ossys.lookup("ossys:desktop/consent@0.8").point(to, most)
 
 
 def away():
@@ -515,11 +559,11 @@ class Step:
     window; "opened": or from what this answer opened). `sends`: what is sent is something of the user's. `row` None: asked
     about whatever the user chose; several: by the strictest of them. `covers`: what a yes counts for until Angus quits, where the user chose to be
     asked once, by the name the page has for it ("": it counts this once); `for_`: what that lets Angus do, in words. `more`: what must be the same beside it.
-    `fits`: whether an earlier yes may stand for this one."""
+    `fits`: whether an earlier yes may stand for this one. `pictures`: what is given beside `sent`, which the page then draws in its question."""
 
-    def __init__(self, line, sent, row, kind, details, perform, keys="", sends=False, covers="", for_="", more="", fits=True):
+    def __init__(self, line, sent, row, kind, details, perform, keys="", sends=False, covers="", for_="", more="", fits=True, pictures=()):
         self.line, self.sent, self.row, self.kind, self.details, self.perform, self.keys, self.sends = line, sent, row, kind, details, perform, keys, sends
-        self.covers, self.for_, self.more, self.fits = covers, for_, more, fits
+        self.covers, self.for_, self.more, self.fits, self.pictures = covers, for_, more, fits, list(pictures)
 
     def named(self):
         """What an earlier yes must have been for."""
@@ -530,16 +574,19 @@ class Actions:
     """The tools for one answer. `mine()` gives the number of Angus's window, or None where the user is writing in it;
     `choices()` what the user chose in Configure, by name (a tick: True or False; when an action asks: "never", "once" or "always"); `stopped()` whether the user has pressed Stop; `to`: who
     answers; `ask`: ask_page; `point`: point_page; `kept`: changes.Kept; `session`: the Session; `private`: whether the conversation so far `holds` something of the user's; `seen`: the files the model has been
-    given in it, each with whether only its beginning was. `done`: a dictionary for each action, {"line", "asked", "sent"}: what the user reads, what
+    given in it, each with whether only its beginning was. `model`, `left`, `picture`: who is to see pictures, the tokens left today, and picture_page; `pictures`: what the last
+    action gave of them. `done`: a dictionary for each action, {"line", "asked", "sent"}: what the user reads, what
     the model asked for, and exactly what it was answered (and "step", that of the plan it was done in). `changed()` is called when there is
     something new to show, `waiting()` when the user has been asked something."""
 
-    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, session=None, private=False, seen=None, changed=lambda: None, waiting=lambda: None, point=point_page):
+    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, session=None, private=False, seen=None, changed=lambda: None, waiting=lambda: None, point=point_page,
+                 model=None, left=lambda: None, picture=picture_page):
         self.desk, self.record, self.mine, self.choices, self.stopped, self.to, self.ask = desk, record, mine, choices, stopped, to or "the model's provider", ask
         self.done, self.count, self.told, self.opened, self.raised, self.before = [], 0, set(), set(), set(), None
         self.kept, self.session, self.private, self.seen = kept or changes.Kept(), session or Session(), private, dict(seen or {})
         self.room, self.question, self.refused, self.noes = SHOWN_MOST, None, set(), 0
         self.changed, self.waiting, self.point = changed, waiting, point
+        self.model, self.left, self.picture, self.pictures = model or a.Inside, left, picture, []
         self.plan, self.planned, self.most, self.enough, self.placed = plan.Plan(), 0, ACTIONS_MOST, False, set()
 
     def applications(self):
@@ -572,7 +619,7 @@ class Actions:
              takes(windows={"type": "array", "items": NUMBER, "description": "The windows' numbers, from list_windows: the first goes on the left, or on top."},
                    layout={"type": "string", "enum": list(LAYOUTS)})),
             ("close_window", "Closes one window. The user may be asked. Call list_windows first.", takes(window={**NUMBER, "description": "The window's number, from list_windows."})),
-            ("read_file", "Reads a text file of the user's. The user may be asked, so only ask for a file that the user's request needs.", takes(path=path)),
+            ("read_file", "Reads a file of the user's: text, a PDF, an office document (docx, odt, xlsx, ods, pptx, odp), or a picture. You are told how much of it you were given. The user may be asked, so only ask for a file that the user's request needs.", takes(path=path)),
             ("list_folder", "Gives the names in a folder of the user's. The user may be asked.", takes(path=path)),
             ("open_application", "Opens an application, with nothing in it. The user is asked first about some. OSSys has: " + ", ".join(sorted(self.applications())) + ".",
              takes(name={"type": "string", "description": "Its name; or, for one in the user's own files, its whole path (/home/.../!Name)."})),
@@ -640,6 +687,7 @@ class Actions:
 
     def do(self, name, given):
         """Does what a model asked for, or does not: (what it is told, whether that is a refusal). Never raises. `given`: its arguments, as JSON text."""
+        self.pictures = []
         name, given = str(name), str(given)
         if name in PLANS and self.planned < PLANNING_MOST and not self.stopped() and not self.over():
             self.planned += 1
@@ -680,12 +728,12 @@ class Actions:
                     raise Refused("Stopped by the user." if self.stopped() else "You said no.")
                 # (The user may have taken their time: all is looked at again, and it must still be what they were asked about.)
                 again = act(args)
-                if (again.kind, again.details) != (step.kind, step.details):
+                if (again.kind, again.details, again.pictures) != (step.kind, step.details, step.pictures):
                     raise Refused("It changed while you were being asked, so it was not done.")
                 step = again
             elif step.keys:
                 self.keyboard(opened=step.keys == "opened")
-            self.write("yes" if said else free, noted + (f"; and until Angus quits: {step.for_}" if said and lasting else ""), f"{len(step.sent):,} characters given to the model" if step.sent else "")
+            self.write("yes" if said else free, noted + (f"; and until Angus quits: {step.for_}" if said and lasting else ""), f"{len(step.sent):,} characters{many(step.pictures)} given to the model" if step.sent else "")
             if self.stopped():
                 raise Refused("Stopped by the user.")
             try:
@@ -698,6 +746,8 @@ class Actions:
                 raise Refused(f"It did not work ({e.strerror if isinstance(e, OSError) and e.strerror else type(e).__name__}).") from None
             more = dict(more or {})
             step.line, step.sent = more.pop("line", step.line), more.pop("sent", step.sent)     # (a command's are known only now)
+            if step.pictures:
+                self.pictures, more = step.pictures, {**more, "pictures": step.pictures}
             self.done.append({"line": step.line + (" (you said yes)" if said else " (by your earlier yes)" if free == "session" else ""), "asked": asked, "sent": step.sent, **({"sends": True} if step.sends else {}), **more})
             self.acted("")
             return step.sent, False
@@ -767,7 +817,7 @@ class Actions:
         key = (step.kind, *step.details.items())
         if key in self.refused:
             raise Refused("You have said no to this already.")
-        if self.say(step.kind, step.details, step.covers if lasting else ""):
+        if self.say(step.kind, step.details, step.covers if lasting else "", step.pictures):
             self.noes = 0
             if lasting:
                 self.session.add(self.goes_by(step), step.named(), self.to, step.for_)
@@ -776,9 +826,9 @@ class Actions:
         self.refused.add(key)
         return False
 
-    def say(self, kind, details, covers=""):
+    def say(self, kind, details, covers="", pictures=()):
         """The page's question, and whether the user's answer was yes. Raises Refused where it could not be asked."""
-        return self.put(lambda: self.ask(kind, details, covers))["yes"] is True and not self.stopped()
+        return self.put(lambda: self.picture(details, covers, pictures) if pictures else self.ask(kind, details, covers))["yes"] is True and not self.stopped()
 
     def put(self, question):
         """Puts a question of the page's, and waits for its answer. Raises Refused where it could not be asked."""
@@ -976,12 +1026,16 @@ class Actions:
 
     def read_file(self, args):
         self.only(args, "path")
-        f = show_file(args.get("path"), self.room)
+        f = show_file(args.get("path"), self.room, self.model, self.left, self.stopped)
+        pictures = f.get("pictures") or ()
 
         def perform(said):
-            self.room -= f["chars"]
-            self.seen[f["path"]] = f["cut"]
-        size = f"the first {f['chars']:,} characters of {size_words(f['size'])}" if f["cut"] else f"{f['chars']:,} characters"
+            self.room -= weight(f)
+            # (What was made of a document or a picture is not the file: it is never written back whole.)
+            self.seen[f["path"]] = f["cut"] or "part" in f or bool(pictures)
+        if pictures:
+            return Step(f"Read {file_words(f)}", a.block(f, "You are given a file."), "ask-read", "show-picture", {"path": f["path"], "size": seen_as(f, self.model), "to": self.to}, perform, sends=True, pictures=pictures, **self.reads(f["path"]))
+        size = f"{f['part']}, {f['chars']:,} characters" if f.get("part") else f"the first {f['chars']:,} characters of {size_words(f['size'])}" if f["cut"] else f"{f['chars']:,} characters"
         return Step(f"Read {file_words(f)}", a.block(f, "You are given a file."), "ask-read", "read-file", {"path": f["path"], "size": size, "to": self.to}, perform, sends=True, **self.reads(f["path"]))
 
     @staticmethod

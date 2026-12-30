@@ -17,7 +17,7 @@ import { bootStack, type Stack } from "./stack.ts";
 
 const KEY = "sk-stand-in-0123456789";
 const ANGUS = "/apps/Utilities/!Angus", TALK = new URL("../../../.cache/ports/out/usr/bin/llama-talk", import.meta.url);
-const COMMAND = new URL("system/angus-command.wasm", programs);
+const COMMAND = new URL("system/angus-command.wasm", programs), READ = new URL("system/angus-read.wasm", programs);
 const sse = (...events: (object | string)[]) => new Response(events.map((e) => (typeof e === "string" ? e : `data: ${JSON.stringify(e)}\n\n`)).join(""));
 const words = (content: string, finish: string | null = null) => ({ choices: [{ delta: { content }, finish_reason: finish }] });
 
@@ -31,11 +31,14 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
     if (existsSync(COMMAND)) files["usr/libexec/angus-command"] = COMMAND;
+    files["usr/lib/personalities/angus-read.json"] = new URL("../../image/root/usr/lib/personalities/angus-read.json", import.meta.url);
+    files["usr/libexec/angus-read.py"] = new URL("../../image/root/usr/libexec/angus-read.py", import.meta.url);
+    if (existsSync(READ)) files["usr/libexec/angus-read"] = READ;
     files["bin/angus"] = new URL("../../image/root/bin/angus", import.meta.url);
     for (const n of ["bash", "grep", "git", "curl"]) if (existsSync(new URL(`bin/${n}`, out))) files[`bin/${n}`] = new URL(`bin/${n}`, out);
     if (existsSync(new URL("coreutils.names", out))) for (const n of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${n}`] = new URL("bin/coreutils", out);
@@ -253,6 +256,13 @@ class Question:
     def __init__(self, yes): self.yes = yes
     def answer(self): return {"yes": self.yes() if callable(self.yes) else self.yes, "also": False}
     def withdraw(self): self.yes = False
+drawn = []
+def picture(yes):
+    def ask(details, covers, pictures):
+        asked.append(("show-picture", *details.values())); drawn.extend(pictures)
+        if covers: lasting.append(covers)
+        return Question(yes)
+    return ask
 def page(yes):
     def ask(kind, details, covers=""):
         asked.append((kind, *details.values()))
@@ -945,7 +955,8 @@ c = h.open(c.name); print([c.went_to(m) for m in c.messages], len(c.messages[0][
       "'Dear all\\ncafé ' /home/my letter.txt, 14 characters True",
       "/home/big.log, the first 40,000 characters of a file of 500 KB",
       "There is a private key in it, and Angus is never given one.",
-      ...Array(2).fill(expect.stringMatching(/^It is not text, and Angus reads text files only/)),
+      // (What reads a PDF is an optional component's.)
+      expect.stringMatching(/^It could not be read: it is damaged|^This OSSys has nothing to read a PDF with/), "It is a picture. The model inside OSSys takes words alone. Another can be chosen in Configure ▸ Angus.",
       "It is a folder, not a file.", "There is no such file.",
       ...Array(2).fill("Angus never reads or opens this: it is among the settings programs keep in your home folder, where keys and passwords are."),
       "['/home/my letter.txt', '/home/a.txt', '/home/b.md', '/etc/passwd']",
@@ -954,6 +965,150 @@ c = h.open(c.name); print([c.went_to(m) for m in c.messages], len(c.messages[0][
       "['Yes\\n\\n(Your plan, and what came of it, as OSSys noted it: 1. Look: done; 2. Read: not done (You said no.))', 'No']",
     ]);
   }, 120_000);
+
+  // (mutool is an optional component's; ffmpeg is the base's.)
+  it.skipIf(!existsSync(READ) || !existsSync(new URL("usr/bin/ffmpeg", out)))("reads a PDF, a picture or an office document in a confined process that has that one file: words by page, and a picture drawn anew with nothing hidden in it (ADR 0185)", async () => {
+    await set("anthropic");
+    const models = () => new Response(JSON.stringify({ data: [{ id: "blind", capabilities: { image_input: { supported: false } } }, { id: "some-model", capabilities: { image_input: { supported: true } } }] }));
+    answers.push(models, models, () => sse({ type: "message_start", message: { usage: { input_tokens: 5 } } }, { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "read_file" } },
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"path": "/home/pics/a.jpg"}' } }, { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } }),
+    () => sse({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "A test card." } }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } }));
+    const before = asked.length;
+    const text = await python(ANGUS, String.raw`${HOSTILE}
+import base64, documents as d, subprocess, zipfile, zlib
+settings = {**asker.status(), "daily_limit": 0}
+model = a.Provider(asker, settings)
+def show(path, room=x.SHOWN_MOST, m=model, left=lambda: None):
+    try:
+        f = x.show_file(path, room, m, left)
+        return x.file_words(f), f["text"], f.get("pictures") or [], f["cut"]
+    except x.Refused as e:
+        return str(e)
+def office(name, **parts):
+    os.makedirs("/home/docs", exist_ok=True)
+    with zipfile.ZipFile(f"/home/docs/{name}", "w", zipfile.ZIP_DEFLATED) as z:
+        for k, v in parts.items(): z.writestr(k, v)
+W, R, RELS = 'xmlns:w="w"', 'xmlns:r="r"', lambda **to: "<r>" + "".join(f'<Relationship Id="{k}" Target="{v}"/>' for k, v in to.items()) + "</r>"
+O = " ".join(f'xmlns:{n}="{n}"' for n in ("office", "text", "table", "number", "draw", "presentation"))
+odf = lambda name, body: office(name, **{"content.xml": f"<office:d {O}><office:styles><number:text>zz</number:text></office:styles><office:body>{body}</office:body></office:d>"})
+print("--- held")
+put("/home/pics/secret.txt", "mine")
+with d.Held(b"words") as h:
+    for words in ("ls -a /home /apps /etc /tmp /proc", "cat file", "echo no > file; echo no > new; ls", "curl -s -m 5 http://1.1.1.1/ || echo no network"):
+        got, _, said = h.run(["/bin/bash", "-c", f"cd {h.where}; {words}"], 2000); print(got.decode().split(), "refused" if said else "")
+print(os.path.exists(h.where))
+print("--- office")
+office("a.docx", **{"word/document.xml": f"<w:d {W}><w:p><w:pPr><w:tabs><w:tab w:pos='3'/></w:tabs></w:pPr><w:r><w:t>Dear </w:t><w:t>Ann &amp; co</w:t></w:r><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:d>"})
+office("bomb.docx", **{"word/document.xml": f"<!DOCTYPE x [<!ENTITY a 'lol'><!ENTITY f SYSTEM 'file:///etc/passwd'>]><w:d {W}><w:p><w:r><w:t>&a;&f;</w:t></w:r></w:p></w:d>"})
+office("large.docx", **{"word/document.xml": f"<w:d {W}>" + " " * 70_000_000 + "</w:d>"})
+office("a.xlsx", **{"xl/workbook.xml": f"<w {R}><sheet name='Costs' sheetId='1' r:id='q'/><sheet name='Old' state='hidden' sheetId='2' r:id='z'/></w>", "xl/_rels/workbook.xml.rels": RELS(q="worksheets/1.xml", z="/xl/worksheets/2.xml"),
+    "xl/sharedStrings.xml": "<s><si><t>Rent</t><rPh><t>x</t></rPh></si></s>", "xl/styles.xml": "<s><cellXfs><xf numFmtId='0'/><xf numFmtId='14'/></cellXfs></s>",
+    "xl/worksheets/1.xml": "<w><row><c r='A1' t='s'><v>0</v></c><c r='C1'><f>1+1</f><v>2</v></c><c r='D1' s='1'><v>46386</v></c></row></w>", "xl/worksheets/2.xml": "<w><row><c t='inlineStr'><is><t>hid</t></is></c></row></w>"})
+office("a.pptx", **{"ppt/presentation.xml": f"<p {R}><sldId id='256' r:id='z'/><sldId id='257' r:id='q'/></p>", "ppt/_rels/presentation.xml.rels": RELS(q="slides/1.xml", z="slides/2.xml"),
+    "ppt/slides/1.xml": "<s xmlns:a='a'><a:p><a:t>Second</a:t></a:p></s>", "ppt/slides/2.xml": "<s xmlns:a='a'><a:p><a:t>First</a:t></a:p></s>"})
+odf("a.odt", "<office:text><text:tracked-changes><text:p>gone</text:p></text:tracked-changes><text:h>Title</text:h><text:p>a<text:s text:c='2'/>b</text:p></office:text>")
+odf("a.ods", "<office:spreadsheet><table:table table:name='S'><table:table-row table:number-rows-repeated='2'><table:table-cell><text:p>x</text:p></table:table-cell><table:table-cell table:number-columns-repeated='16000'/></table:table-row></table:table></office:spreadsheet>")
+odf("a.odp", "<office:presentation><draw:page><text:p>One</text:p><presentation:notes><text:p>say</text:p></presentation:notes></draw:page><draw:page><text:p>Two</text:p></draw:page></office:presentation>")
+office("other.docx", x="y"); put("/home/docs/old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600))
+for n in ("a.docx", "bomb.docx", "large.docx", "a.xlsx", "a.pptx", "a.odt", "a.ods", "a.odp", "other.docx", "old.doc"): print(show(f"/home/docs/{n}"))
+print(show("/home/docs/a.pptx", 200)[0], show("/home/docs/a.docx", 9000, a.Inside)[0])
+print("--- pictures")
+def ffmpeg(*args): return subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-y", *args], capture_output=True)
+ffmpeg("-f", "lavfi", "-i", "testsrc2=size=3000x2000", "-frames:v", "1", "/tmp/t.jpg")
+ffmpeg("-f", "lavfi", "-i", "color=c=red@0.0:size=40x30,format=rgba", "-frames:v", "1", "/home/pics/clear.png")
+put("/home/pics/a.webp", base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
+for n in ("gif", "bmp", "tiff"): ffmpeg("-i", "/tmp/t.jpg", "-vf", "scale=60:40", "-frames:v", "1", f"/home/pics/a.{n}")
+# (Turned on its side, taken somewhere, with a comment, a trailer after its end.)
+exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x01\x0e\0\x02\0\0\0\x0c\0\0\0&\0\0\0\0SECRETPLACE\0"
+jpg = open("/tmp/t.jpg", "rb").read(); part = lambda m, b: b"\xff" + m + (len(b) + 2).to_bytes(2, "big") + b
+put("/home/pics/a.jpg", jpg[:2] + part(b"\xe1", exif) + part(b"\xfe", b"SECRETNOTE") + jpg[2:] + b"SECRETEND")
+f = show("/home/pics/a.jpg"); p = f[2][0]; data = base64.b64decode(p["data"])
+print(f[0], d.jpeg_size(data) == (p["width"], p["height"]), b"SECRET" in data, len(data) <= d.JPEG_MOST, model.picture_tokens(p["width"], p["height"]) <= 1568)
+for bad in (jpg[:2] + part(b"\xfe", b"x") + jpg[2:], data + b"x", data[:-2], data[:2] + part(b"\xe1", exif) + data[2:]):
+    try: print("let by", d.jpeg_size(bad))
+    except ValueError as e: print("refused", e)
+f = show("/home/pics/clear.png")[2][0]; open("/tmp/c.jpg", "wb").write(base64.b64decode(f["data"])); print(ffmpeg("-i", "/tmp/c.jpg", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1").stdout[:3])
+print([show(f"/home/pics/a.{n}")[0] for n in ("gif", "webp", "bmp", "tiff")])
+put("/home/pics/bad.png", b"\x89PNG\r\n\x1a\n#EXTM3U\nfile:///etc/passwd\n"); put("/home/pics/a.heic", b"\0\0\0\x18ftypheic" + bytes(40))
+put("/home/pics/vast.png", b"\x89PNG\r\n\x1a\n" + b"".join(len(b).to_bytes(4, "big") + n + b + zlib.crc32(n + b).to_bytes(4, "big") for n, b in ((b"IHDR", (20000).to_bytes(4, "big") * 2 + b"\x08\0\0\0\0"), (b"IDAT", zlib.compress(bytes(9999))), (b"IEND", b""))))
+print(show("/home/pics/vast.png"), show("/home/pics/bad.png"), show("/home/pics/a.heic"), show("/home/pics/a.jpg", 5000), show("/home/pics/a.jpg", m=a.Inside), show("/home/pics/a.jpg", left=lambda: 100), show("/home/pics/a.jpg", m=a.Provider(asker, {**settings, "model": "blind"})), sep="\n")
+gpt = lambda name: a.Provider(asker, {**settings, "provider": "openai", "model": name})
+print([(gpt(n).pictureless() == "", gpt(n).picture_tokens(1024, 1024)) for n in ("gpt-5.6-sol", "gpt-4o-2024-08-06", "gpt-9")])
+print("--- Angus's own")
+act = x.Actions(Desk(), Record(), lambda: 1, lambda: {"ask-read": "once"}, lambda: False, "Anthropic", ask=page(True), picture=picture(True), model=model)
+r = a.converse(model, [{"role": "user", "text": "What is in it?"}], lambda t: None, stop, act)
+print(r["text"], r["end"], asked, lasting, [base64.b64decode(q["data"]) for q in drawn] == [data], act.done[0]["line"], len(act.done[0]["pictures"]), recorded()[0])
+no = x.Actions(Desk(), Record(), lambda: 1, lambda: {"ask-read": "once"}, lambda: False, "Anthropic", ask=page(False), picture=picture(False), model=model)
+print(no.do("read_file", '{"path": "/home/pics/a.jpg"}'), no.pictures)
+m = {"role": "user", "text": "Hi", "files": [x.show_file("/home/pics/a.jpg", x.SHOWN_MOST, model)]}
+print(a.sound(json.loads(json.dumps(m))) == m, [b["type"] for b in model.body(a.fit([m], 9)[0])["messages"][0]["content"]], [b["type"] for b in gpt("gpt-5.5").body(a.fit([m], 9)[0])["messages"][1]["content"]], a.Provider(asker, {**settings, "model": "blind"}).body(a.fit([m], 9)[0])["messages"][0]["content"][-70:])
+print("--- pdf")
+def pdf(name, *pages):
+    objs, kids = [b"<</Type/Catalog/Pages 2 0 R>>", b""], []
+    for body, image in pages:
+        objs.append(b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents %d 0 R/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>/XObject<</I %d 0 R>>>>>>" % (len(objs) + 2, len(objs) + 3)); kids.append(len(objs))
+        objs.append(b"<</Length %d>>stream\n%s\nendstream" % (len(body), body))
+        objs.append(b"<</Type/XObject/Subtype/Image/Width 2/Height 2/ColorSpace/DeviceGray/BitsPerComponent 8/Length 4>>stream\n\0\xff\xff\0\nendstream")
+    objs[1] = b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(kids), b" ".join(b"%d 0 R" % k for k in kids))
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1): at.append(len(out)); out += b"%d 0 obj%s endobj\n" % (i, o)
+    put(f"/home/docs/{name}", out + b"xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, b"".join(b"%010d 00000 n \n" % n for n in at), len(objs) + 1, len(out)))
+words = lambda s: (b"BT /F 12 Tf 50 700 Td (%s) Tj ET" % s, 0)
+if os.path.exists(d.MUTOOL):
+    pdf("a.pdf", *[words(b"These are the words of the page called %d, and there are enough." % n) for n in (1, 2, 3)]); pdf("scan.pdf", *[(b"500 0 0 700 40 70 cm /I Do", 1)] * 6)
+    print(show("/home/docs/a.pdf")[:2], show("/home/docs/a.pdf", 200)[0]); f = show("/home/docs/scan.pdf"); print(f[0], [(p["width"], p["height"]) for p in f[2]], f[3]); print(show("/home/docs/scan.pdf", m=a.Inside)); put("/home/docs/bad.pdf", b"%PDF-1.4\nrubbish"); print(show("/home/docs/bad.pdf"))
+else: print(show("/home/docs/none.pdf"))
+print([n for n in os.listdir("/tmp") if n.startswith("angus-")])
+`);
+    const [first, pdfs] = text.split("--- pdf\n") as [string, string];
+    expect(first).toBe(`--- held
+['/tmp:', '.', '..', 'WHERE'] refused
+['words'] 
+['file'] refused
+['no', 'network'] 
+False
+--- office
+('/home/docs/a.docx, 26 characters', 'Dear Ann & co\\n| A1 | B1 |\\n', [], False)
+It could not be read: it is damaged, or not what it says it is.
+There is too much in it to be read.
+('/home/docs/a.xlsx, sheets 1 to 2 of 2, 79 characters', '\\n[Sheet 1: Costs]\\n| Rent |  | 2 | 2026-12-30 |\\n\\n[Sheet 2: Old, hidden]\\n| hid |\\n', [], False)
+('/home/docs/a.pptx, slides 1 to 2 of 2, 35 characters', '\\n[Slide 1]\\nFirst\\n\\n[Slide 2]\\nSecond\\n', [], False)
+('/home/docs/a.odt, 11 characters', 'Title\\na  b\\n', [], False)
+('/home/docs/a.ods, sheet 1 of 1, 26 characters', '\\n[Sheet 1: S]\\n| x |\\n| x |\\n', [], False)
+('/home/docs/a.odp, slides 1 to 2 of 2, 30 characters', '\\n[Slide 1]\\nOne\\n\\n[Slide 2]\\nTwo\\n', [], False)
+It is an archive, and not a document that Angus can read: those are docx, odt, xlsx, ods, pptx and odp.
+It is in an old format of Microsoft's (doc, xls, ppt), or has a password. Save it as docx, xlsx or pptx, without a password, and show that.
+/home/docs/a.pptx, slides 1 to 2 of 2, 35 characters /home/docs/a.docx, 26 characters
+--- pictures
+/home/pics/a.jpg, 875 by 1,313 pixels True False True True
+refused part fe
+refused end
+refused end
+refused part e1
+b'\\xff\\xff\\xff'
+['/home/pics/a.gif, 60 by 40 pixels', '/home/pics/a.webp, 1 by 1 pixels', '/home/pics/a.bmp, 60 by 40 pixels', '/home/pics/a.tiff, 60 by 40 pixels']
+It has more than 60 million pixels, which is too many. Save a smaller one, and show that.
+It could not be read: it is damaged, or not what it says it is.
+Angus cannot read this kind of picture (HEIC or AVIF). Save it as a JPEG, and show that.
+There is no room left for it with this message.
+It is a picture. The model inside OSSys takes words alone. Another can be chosen in Configure ▸ Angus.
+By the count for this model it is about 1,504 tokens, and 100 are left of today's limit. The limit is in Configure, Angus.
+It is a picture. Anthropic does not say that the model 'blind' takes pictures, so none is sent to it. Choose another in Configure ▸ Angus.
+[(True, 1229), (True, 765), (False, 1369)]
+--- Angus's own
+A test card. stop [('show-picture', '/home/pics/a.jpg', '875 by 1,313 pixels, 62 KB, made from a file of 184 KB; about 1,504 tokens', 'Anthropic')] ['/home/pics/'] True Read /home/pics/a.jpg, 875 by 1,313 pixels (you said yes) 1 yes read_file {\\"path\\": \\"/home/pics/a.jpg\\"}; and until Angus quits: read everything in /home/pics and the folders in it 178 characters and 1 picture given to the model
+('The user said no.', True) []
+True ['image', 'text'] ['text', 'image_url'] t sent, as this model takes none. Say so if you are asked about them.)
+`.replace("WHERE", /angus-[0-9a-f]{16}/.exec(first)![0]));
+    if (existsSync(new URL("usr/bin/mutool", out))) expect(pdfs).toBe(String.raw`('/home/docs/a.pdf, pages 1 to 3 of 3, 222 characters', '[Page 1]\nThese are the words of the page called 1, and there are enough.\n\n[Page 2]\nThese are the words of the page called 2, and there are enough.\n\n[Page 3]\nThese are the words of the page called 3, and there are enough.\n\n') /home/docs/a.pdf, pages 1 to 3 of 3, the last in part, 200 characters
+/home/docs/scan.pdf, pages 1 to 4 of 6, as pictures: it has no words in it [(901, 1275), (901, 1275), (901, 1275), (901, 1275)] True
+There are no words in it: its pages are pictures, as a scanner makes them. The model inside OSSys takes words alone. Another can be chosen in Configure ▸ Angus.
+It could not be read: it is damaged, or not what it says it is.
+[]
+`);
+    const [, , second, third] = asked.slice(before).map((q) => q.body && JSON.parse(q.body)) as [string, string, { messages: object[] }, { messages: { content: { content: { type: string }[] }[] }[] }];
+    expect([asked[before]!.url.endsWith("/models?limit=1000"), second.messages.length, third.messages[2]!.content[0]!.content.map((c) => c.type)]).toEqual([true, 1, ["text", "image"]]);
+  }, 300_000);
 
   it("offers its tools in both formats, gives back what they gave as each asks, and only talks where a model takes none", async () => {
     const acting = String.raw`${HOSTILE}

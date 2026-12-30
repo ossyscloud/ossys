@@ -65,7 +65,7 @@ export type ScreenCommand =
   /** A row of controls along the bottom of a window (set-bottom-bar, desktop 0.45.0). */
   | { type: "window-bottom-bar"; id: number; controls: FormControl[] }
   /** A question of the page's own (consent.wit, ADR 0171): what it is about, what else its yes is to cover (ask-lasting), and whether its asker's window has the keyboard, else the page takes it from the window that has. */
-  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; keyboard: boolean }
+  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; pictures?: Uint8Array[]; keyboard: boolean }
   | { type: "consent-withdraw"; id: number }
   /** The user is asked to point at a window (consent.wit, `point`): never one of `own`, the asker's. */
   | { type: "consent-point"; id: number; task: string; to: string; most: number; own: number[] }

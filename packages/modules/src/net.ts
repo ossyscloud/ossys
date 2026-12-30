@@ -1008,8 +1008,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.14.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.4.0", "ossys:model/asker@0.4.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.4.0", "ossys:model/asker@0.4.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
+    title: "Net", version: "0.15.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1160,7 +1160,7 @@ export default {
           sessionKey: async () => (await control()).sessionKey(), setSession: async (c, caller) => (await control()).setSession(c, caller), endSession: async (caller) => (await control()).endSession(caller),
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
-        "ossys:model/keeper@0.4.0": {
+        "ossys:model/keeper@0.5.0": {
           status: async () => (await model()).status(),
           set: async (provider, address, name, limit, key) => (await model()).set(provider, address, name, limit, key),
           forget: async () => (await model()).forget(),
@@ -1169,8 +1169,9 @@ export default {
           recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
           models: async (caller) => (await model()).models(caller), test: async (caller) => (await model()).test(caller),
         },
-        "ossys:model/asker@0.4.0": {
+        "ossys:model/asker@0.5.0": {
           status: async () => (await model()).status(), choices: async () => (await model()).choices(), rules: async () => (await model()).rules(), ask: async (body, caller) => (await model()).ask(body, caller),
+          begin: async () => (await model()).begin(), models: async (caller) => (await model()).models(caller),
           note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
         },
         "ossys:net/network@0.5.0": {

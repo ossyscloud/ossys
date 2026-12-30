@@ -26,9 +26,10 @@ import plan  # noqa: E402
 import talking  # noqa: E402
 import ossys  # noqa: E402
 
-CONSENT = "ossys:desktop/consent@0.7"
+CONSENT = "ossys:desktop/consent@0.8"
 QUESTION_MOST = 10_000      # characters of a question given to the command
 LOOK_EVERY = 100            # milliseconds between two looks at an answer that is coming
+READING = "Reading what you show it...  Ctrl-C stops"
 USAGE = """Usage: angus                 a conversation, in a Terminal window
        angus "question"      one question, and its answer
        command | angus "question"      the same, with what the command prints"""
@@ -128,6 +129,10 @@ class Talk(Angus):
     def box(self, message, button=None, done=None, field=None):
         self.say(message + (f"\n({button}: in Angus's own window, which its icon opens.)" if button else ""))
 
+    def reads(self):
+        self.screen.status = READING if self.reading else ""
+        self.screen.draw()
+
     def emptied(self):
         said, _ = self.screen.field.empty()
         self.screen.draw("\n" + "\n".join(f"{field.BOLD}{field.PROMPT if i == 0 else '  '}{line}{field.PLAIN}" for i, line in enumerate(a.show(said.strip()).split("\n"))))
@@ -174,16 +179,16 @@ class Talk(Angus):
             if name == "":
                 f.put(typed)
             elif name == "send":
-                if self.work:
-                    s.status = "Angus is still answering"
+                if self.work or self.reading:
+                    s.status = "Angus is still answering" if self.work else READING
                 elif f.text.strip():
                     self.send(f.text, f.pasted)
-            elif name == "stop" and not self.work and (self.leaving or not f.text) or name == "end" and not f.text and not self.work:
+            elif name == "stop" and not self.work and not self.reading and (self.leaving or not f.text) or name == "end" and not f.text and not self.work:
                 if name == "end" or self.leaving:
                     raise SystemExit(0)
                 s.status = "Ctrl-C again leaves"
             elif stopping:
-                if self.work:
+                if self.work or self.reading:
                     self.stop()
                 elif name == "stop":
                     f.empty()
@@ -201,9 +206,10 @@ class Talk(Angus):
         size = os.get_terminal_size(1)
         try:
             while True:
-                piece = self.keys.next(LOOK_EVERY if self.work else -1)
+                piece = self.keys.next(LOOK_EVERY if self.work or self.reading else -1)
                 if piece:
                     self.heard(piece)
+                self.gathered()
                 while not self.done.empty():
                     self.finish(*self.done.get())
                 if self.work:
@@ -212,8 +218,7 @@ class Talk(Angus):
                     size = now
                     self.screen.draw()
         finally:
-            if self.work:
-                self.stop()
+            self.stop()
             if self.work:
                 self.finish(self.work, {"text": self.work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None})
             self.let_go()

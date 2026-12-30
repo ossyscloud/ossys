@@ -46,12 +46,13 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.7.0": {
+    "ossys:desktop/consent@0.8.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.7.0#question"), "string")),
-            "ask_lasting": ("ask-lasting", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "string"], ("result", ("own", "ossys:desktop/consent@0.7.0#question"), "string")),
-            "point": ("point", ["string", "u32"], ("result", ("own", "ossys:desktop/consent@0.7.0#pointing"), "string")),
-            "hear_keys": ("hear-keys", ["u64"], ("result", ("own", "ossys:desktop/consent@0.7.0#typing"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.8.0#question"), "string")),
+            "ask_lasting": ("ask-lasting", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "string"], ("result", ("own", "ossys:desktop/consent@0.8.0#question"), "string")),
+            "show_picture": ("show-picture", [("list", ("record", [("name", "string"), ("value", "string")])), "string", ("list", ("list", "u8"))], ("result", ("own", "ossys:desktop/consent@0.8.0#question"), "string")),
+            "point": ("point", ["string", "u32"], ("result", ("own", "ossys:desktop/consent@0.8.0#pointing"), "string")),
+            "hear_keys": ("hear-keys", ["u64"], ("result", ("own", "ossys:desktop/consent@0.8.0#typing"), "string")),
         },
         "resources": {
             "question": {
@@ -417,16 +418,20 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:model/types@0.4.0": {
+    "ossys:model/types@0.5.0": {
         "funcs": {
         },
         "resources": {
             "answer": {
                 "read": ("read", ["u32"], ("result", ("list", "u8"), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
             },
+            "request": {
+                "add": ("add", [("list", "u8")], ("result", None, ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+                "ask": ("ask", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            },
         },
     },
-    "ossys:model/keeper@0.4.0": {
+    "ossys:model/keeper@0.5.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
@@ -437,13 +442,13 @@ INTERFACES = {
             "set_rule": ("set-rule", ["string", ("enum", ["never", "once", "always"])], ("result", None, "string")),
             "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
             "clear_record": ("clear-record", [], ("result", "bool", "string")),
-            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.4.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
-            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.4.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
         },
         "resources": {
         },
     },
-    "ossys:model/asker@0.4.0": {
+    "ossys:model/asker@0.5.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
@@ -451,7 +456,9 @@ INTERFACES = {
             "note": ("note", ["string", "string", "string"], ("result", None, "string")),
             "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
             "clear_record": ("clear-record", [], ("result", "bool", "string")),
-            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.4.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "begin": ("begin", [], ("own", "ossys:model/types@0.5.0#request")),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
         },
         "resources": {
         },
