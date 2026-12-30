@@ -81,8 +81,8 @@ def _row(p):
 
 
 def controls(defaults=False):
-    """The pane's part: the personalities enabled and those disabled, two lists side by side, with Disable and Enable
-    between them. A button is greyed until a row it can act on is chosen (never POSIX's: the system is built on it)."""
+    """The pane's part: the personalities enabled and those disabled, two lists, one above the other, with Disable and
+    Enable between them. A button is greyed until a row it can act on is chosen (never POSIX's: the system is built on it)."""
     all_ = known()
     if defaults:
         state["off"] = set()
@@ -97,8 +97,8 @@ def controls(defaults=False):
     out = [{"kind": "heading", "label": "Personalities"},
            {"kind": "label", "label": "The kinds of program OSSys runs. One disabled refuses new programs of its kind; those running carry on."},
            {"kind": "radio", "name": "pers-on", "label": "Enabled", "value": state["on-row"], "options": [_row(p) for p in on]},
-           {"kind": "button", "name": "pers-disable", "label": "Disable \u2192", "value": "" if can_disable else "disabled", "options": ["between"]},
-           {"kind": "button", "name": "pers-enable", "label": "\u2190 Enable", "value": "" if state["off-row"] else "disabled", "options": ["between"]},
+           {"kind": "button", "name": "pers-disable", "label": "Disable \u2193", "value": "" if can_disable else "disabled", "options": ["between"]},
+           {"kind": "button", "name": "pers-enable", "label": "\u2191 Enable", "value": "" if state["off-row"] else "disabled", "options": ["between"]},
            {"kind": "radio", "name": "pers-off", "label": "Disabled", "value": state["off-row"], "options": [_row(p) for p in off]}]
     # Confinement (ADR 0138): one tick for each that can be confined, off unless the user chose it.
     can = [p for p in all_ if confinable(p["name"])]

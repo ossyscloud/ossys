@@ -16,6 +16,9 @@ Not yet released. This section is not shown on the public page.
 - Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
 - In a browser new to your home folder, your pins and a theme or icon set of your own appear as soon as the folder is connected, and what you pinned there before is added to them.
 - A settings file that is damaged is left as it is, and you are told, where before it was written over.
+- No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
+- Configure's System window is narrower, like the others.
+- Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
 
 ## 1.6 (30 December 2026)
 

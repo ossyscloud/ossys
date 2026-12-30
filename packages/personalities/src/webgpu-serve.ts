@@ -408,8 +408,12 @@ class Server {
   }
 }
 
-/** "Chrome 160": what a program that keeps what it measured of a card has to know as well. */
-const browser = (): string => /(Firefox|Edg|Chrome|Safari)\/(\d+)/.exec((navigator as Partial<WorkerNavigator>).userAgent ?? "")?.slice(1).join(" ").replace("Edg", "Edge") ?? "";
+/** "Chrome 160", and " on Windows" there (the browser may give the slower of two cards): what a program that keeps what it measured of a card has to know as well. */
+const browser = (): string => {
+  const agent = (navigator as Partial<WorkerNavigator>).userAgent ?? "";
+  const name = /(Firefox|Edg|Chrome|Safari)\/(\d+)/.exec(agent)?.slice(1).join(" ").replace("Edg", "Edge") ?? "";
+  return name && agent.includes("Windows NT") ? `${name} on Windows` : name;
+};
 const WHOLE = 0xffffffff;
 const utf8 = { encode: (s: string) => new TextEncoder().encode(s), decode: (b: Uint8Array) => new TextDecoder().decode(b) };
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));

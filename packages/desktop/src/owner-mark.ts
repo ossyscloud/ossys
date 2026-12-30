@@ -23,8 +23,8 @@ export interface Owner {
   secret: boolean;
 }
 
-/** Where a mark goes: in the title bar's flow (`bar`), at the top left corner of a window with none (`corner`), the frame of a system window asking a secret (`ring`), or the screen's corner over a window that fills it (`screen`, ADR 0172). */
-type Place = "bar" | "corner" | "ring" | "screen";
+/** Where a mark goes: in the title bar's flow (`bar`), at the top left corner of a window with none (`corner`), or the screen's corner over a window that fills it (`screen`, ADR 0172). */
+type Place = "bar" | "corner" | "screen";
 
 const SHEET = `
 :host { }
@@ -36,15 +36,10 @@ const SHEET = `
 .label { display: none; position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1; padding: 1px 7px 1px 4px; border: 1px solid #000; border-radius: 9px; background: #ffffe0; color: #000; box-shadow: 2px 2px 0 rgba(0, 0, 0, .35); }
 .label .dot { margin-right: 4px; vertical-align: -1px; display: inline-block; }
 :host(:hover) .label, :host([data-open]) .label { display: block; }
-.secret { padding: 0 7px 0 4px; border: 1px solid #000; border-radius: 9px; background: #b00020; color: #fff; }
-.secret svg { flex: none; width: 10px; height: 12px; }
-.secret .who { display: none; }
-:host(:hover) .secret .who, :host([data-open]) .secret .who { display: inline; }
 .screen { min-width: 16px; justify-content: center; }
 .screen.finger { min-width: 36px; height: 36px; }
 .screen .label { top: 0; transform: none; width: max-content; max-width: calc(100vw - 24px); white-space: normal; }
 .screen.finger .label { padding: 8px 12px 8px 6px; }
-.ring { position: absolute; inset: 0; box-sizing: border-box; border: 3px solid #b00020; outline: 1px solid #fff; outline-offset: -4px; pointer-events: none; }
 `;
 
 let sheet: CSSStyleSheet | null = null;
@@ -74,11 +69,6 @@ function lock(host: HTMLElement, place: Place): void {
     s.setProperty("left", at, "important");
     s.setProperty("top", at, "important");
     s.setProperty("pointer-events", "auto", "important");
-  } else {
-    s.setProperty("display", "block", "important");
-    s.setProperty("position", "absolute", "important");
-    s.setProperty("inset", "-3px", "important");
-    s.setProperty("pointer-events", "none", "important");
   }
 }
 
@@ -104,57 +94,24 @@ export function ownerWords(o: Owner | null): string {
   return o.confined ? `${who}, confined` : `${who}, a program of yours`;
 }
 
-const SVG = "http://www.w3.org/2000/svg";
-/** A padlock of our own drawing, 10 by 12. */
-function padlock(): SVGSVGElement {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", "0 0 10 12");
-  svg.setAttribute("aria-hidden", "true");
-  const shackle = document.createElementNS(SVG, "path");
-  shackle.setAttribute("d", "M2.5 5.5V3.5a2.5 2.5 0 0 1 5 0v2");
-  shackle.setAttribute("fill", "none");
-  shackle.setAttribute("stroke", "#fff");
-  shackle.setAttribute("stroke-width", "1.4");
-  const body = document.createElementNS(SVG, "rect");
-  for (const [k, v] of [["x", "0.5"], ["y", "5.5"], ["width", "9"], ["height", "6"], ["rx", "1"], ["fill", "#fff"]]) body.setAttribute(k!, v!);
-  svg.append(shackle, body);
-  return svg;
-}
-
-/** Draws (again) what a mark says: its owner, for a ring the frame alone, and for the screen's how to leave (`finger`: by one). */
+/** Draws (again) what a mark says: its owner, and for the screen's how to leave (`finger`: by one). */
 export function drawOwner(host: HTMLElement, o: Owner | null, finger = false): void {
   const shadow = shadows.get(host);
   if (!shadow) return;
-  if (places.get(host) === "ring") {
-    if (!shadow.firstChild) { const ring = document.createElement("div"); ring.className = "ring"; shadow.append(ring); }
-    return;
-  }
   const screen = places.get(host) === "screen";
   const words = screen ? `${ownerWords(o)}, fills the screen. ${finger ? "Tap here" : "Hold Esc, or press here,"} to leave full screen` : ownerWords(o);
   const mark = document.createElement("span");
-  if (o?.system && o.secret && !screen) {
-    mark.className = "mark secret";
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = `: ${o.task}`;
-    mark.append(padlock(), document.createTextNode("OSSys asks"), who);
-    host.title = `${words}: the system asks you this, and no program can draw this mark`;
-  } else {
-    mark.className = `mark ${!o ? "program" : o.system ? "system" : o.confined ? "confined" : "program"}${screen ? " screen" : ""}${screen && finger ? " finger" : ""}`;
-    const dot = document.createElement("span"), label = document.createElement("span");
-    dot.className = "dot";
-    label.className = "label";
-    label.append(dot.cloneNode(), document.createTextNode(words));
-    mark.append(dot, label);
-    if (!screen) host.title = words;
-  }
+  mark.className = `mark ${!o ? "program" : o.system ? "system" : o.confined ? "confined" : "program"}${screen ? " screen" : ""}${screen && finger ? " finger" : ""}`;
+  const dot = document.createElement("span"), label = document.createElement("span");
+  dot.className = "dot";
+  label.className = "label";
+  label.append(dot.cloneNode(), document.createTextNode(words));
+  mark.append(dot, label);
+  if (!screen) host.title = words;
   host.setAttribute("role", screen ? "button" : "note");
   host.setAttribute("aria-label", screen ? words : `Window of ${words}`);
   shadow.replaceChildren(mark);
 }
-
-/** Whether a host is a ring (the frame a system window asking a secret has). */
-export const isRing = (host: Element): boolean => places.get(host) === "ring";
 
 /** The page's own layers, which may lie over the windows. */
 const LAYERS = ".menu, #notices, #notice-history, #switcher, #busy, #signed-out, #saving, #sessions";
@@ -163,7 +120,7 @@ const LAYERS = ".menu, #notices, #notice-history, #switcher, #busy, #signed-out,
  * Whether marks can be seen under the theme in effect: probe windows of each kind, with a title bar as every window has,
  * and each class a program can give one, are made at the top left of the windows' room above everything, measured and
  * taken away in the same task (never painted). A mark must be there, of its size, seen (not under anything, nor
- * hidden by what holds it), and so must the ring of a window asking a secret. `scale` is the page's own zoom (Configure's
+ * hidden by what holds it). `scale` is the page's own zoom (Configure's
  * Zoom, `display.scale`), by which the mark is drawn smaller or larger with everything else; never a theme's.
  */
 export function marksSurvive(room: HTMLElement, scale = 1): string | null | undefined {
@@ -171,7 +128,7 @@ export function marksSurvive(room: HTMLElement, scale = 1): string | null | unde
   if (room.getBoundingClientRect().width === 0) return undefined;
   const kinds = ["box", "form", "canvas", "text", "icons", "table", "document", "terminal", "save"];
   const classes = ["", "focused", "stays", "fixed", "fit", "barred", "confined", "with-toolbar", "has-status", "ask-open"];
-  const probes: [HTMLElement, HTMLElement, HTMLElement, string][] = [];
+  const probes: [HTMLElement, HTMLElement, string][] = [];
   for (const kind of kinds) for (const cls of kind === "form" || kind === "canvas" ? classes : ["", "focused"]) {
     const win = document.createElement("section");
     win.className = `window ${cls}`.trim();
@@ -183,26 +140,25 @@ export function marksSurvive(room: HTMLElement, scale = 1): string | null | unde
     const title = document.createElement("span");
     title.className = "title";
     title.textContent = "Probe";
-    const host = ownerHost("bar"), ring = ownerHost("ring");
+    const host = ownerHost("bar");
     bar.append(host, title);
     const content = document.createElement("div");
     content.className = "content";
     content.style.setProperty("height", "40px");
-    win.append(bar, content, ring);
-    probes.push([win, host, ring, `${kind}${cls ? `.${cls}` : ""}`]);
+    win.append(bar, content);
+    probes.push([win, host, `${kind}${cls ? `.${cls}` : ""}`]);
   }
   for (const [win] of probes) room.append(win);
   let failed: string | null = null;
   try {
-    for (const [win, host, ring, what] of probes) {
+    for (const [win, host, what] of probes) {
       for (const [other] of probes) other.style.setProperty("display", other === win ? "grid" : "none", "important");
-      const r = host.getBoundingClientRect(), g = ring.getBoundingClientRect(), w = win.getBoundingClientRect();
+      const r = host.getBoundingClientRect();
       const seen = (el: HTMLElement) => (el as HTMLElement & { checkVisibility?(o: object): boolean }).checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true;
       // (Looked for beneath the page's own layers, a menu left open or the card of suspended sessions, which covers the
       // desktop at the start: they say nothing of the theme.)
       const atTop = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((el) => win.contains(el) || !el.closest(LAYERS));
       if (r.width < 8 * scale || r.height < 8 * scale || !seen(host) || atTop !== host) { failed = `a ${what} window's mark`; break; }
-      if (g.width < w.width || g.height < w.height || !seen(ring)) { failed = `a ${what} window's frame`; break; }
     }
   } finally {
     for (const [win] of probes) win.remove();
