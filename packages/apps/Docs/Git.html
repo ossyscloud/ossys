@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Git asks before it runs a repository's own commands</title></head>
+<body>
+<h1>Git asks before it runs a repository's own commands</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>A Git repository can name programs for Git to run: hooks, in its <code>.git/hooks</code>, and settings in its
+<code>.git/config</code>. Any program that can write to the folder can put one there, and a plain <code>git status</code>
+would run it. So in OSSys Git uses them only once you have said yes.</p>
+
+<h2>What you see</h2>
+<p>In the Terminal, Git shows the repository and everything it would use, and asks <b>Use them? [y/N]</b>.</p>
+<ul>
+<li><b>y</b>: they are used from then on, exactly as shown. If one of them changes, Git asks again.</li>
+<li><b>Return</b> or <b>n</b>: Git goes on without them, and does not ask again until something changes.</li>
+</ul>
+<p>Say no to anything you do not recognise. Where Git has no terminal to ask on, in a script for instance, it goes on
+without them and says so in one line. !Git never uses them, whatever you answered.</p>
+
+<h2>Changing your mind</h2>
+<ul>
+<li><code>git ossys-trust</code> shows all that the repository names, the text of its hooks too, and asks again.</li>
+<li><code>git ossys-trust --yes</code> says yes without asking.</li>
+<li><code>git ossys-trust --forget</code> takes back your answers for this repository.</li>
+<li><code>git ossys-trust --list</code> lists the answers kept for all your repositories.</li>
+</ul>
+
+<h2>What you set yourself</h2>
+<p>What you set with <code>git config</code> is used at once, without a question, and so are settings in your own
+<code>~/.gitconfig</code>. Git asks about hooks you write, or that a tool such as husky or pre-commit puts there, the first
+time one would run. It also asks after you edit <code>.git/config</code> by hand, and after you move or copy the
+repository.</p>
+<p>If you say no to a filter that a repository marks as required (Git LFS and git-crypt do), Git stops with an error at the
+files that need it, rather than store them wrongly.</p>
+
+<h2>What it does not cover</h2>
+<p>Your yes is for the hook and the files beside it, not for other files of the project that it runs. Makefiles, scripts and
+npm's packages in a project are not Git's, and nobody asks about those.</p>
+</body>
+</html>

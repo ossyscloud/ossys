@@ -1,5 +1,5 @@
 // Git (components/ossys-gnu/ports/git) on the whole stack in Node: local work in a repository in /home.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "@ossys/abi";
 import { gitFiles } from "./git-helpers.ts";
@@ -17,6 +17,21 @@ beforeAll(async () => {
   const files = gitFiles();
   for (const name of ["vim", "vi"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
   s = await bootStack(files);
+  // A confined personality of the test's own, as procfs.test.ts makes them: bash marked as its program, with /home to write and every program in /bin.
+  const put = async (path: string, bytes: Uint8Array) => {
+    const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(bytes);
+    await f.value.dropAsync();
+  };
+  const section = new TextEncoder().encode("\x0dossys.confinetst");
+  await put("bin/cbash", Uint8Array.from([...readFileSync(files["bin/bash"]!), 0, section.length, ...section]));
+  for (const d of ["usr", "usr/lib", "usr/lib/personalities"]) await s.root.createDirAtAsync(d, 0o755);
+  await put("usr/lib/personalities/tst.json", new TextEncoder().encode(JSON.stringify({
+    name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
+    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/etc/gitconfig": "ro" }, starts: ["/bin"] },
+  })));
+  s.host.display.options = [...(s.host.display.options ?? []), ["personalities.confined", "tst"]];
   // A second system whose network is the browser alone (no relay helper), as a page without ossys-netd has it.
   // The Fetch service refuses TLS without the helper: https needs it in the stack to say so.
   browserOnly = await bootStack({ ...gitFiles(), "bin/fetchd": new URL("../../../.cache/programs/system/fetchd.wasm", import.meta.url), "sys/services/fetch.json": new URL("../../image/root/sys/services/fetch.json", import.meta.url) }, { net: nodeNet(), options: [["network.mode", "Browser only"]] });
@@ -87,6 +102,42 @@ describe.skipIf(!ready)("git, local", () => {
     // (Once failed with "not a git repository: '.'": the first directory of /tmp and of /home had one inode number.)
     expect(await bash("git init -q --bare /tmp/up.git; git init -q fresh; cd fresh; git config user.name T; git config user.email t@e; echo 1 > f; git add f; git commit -qm one; git push -q /tmp/up.git main 2>&1; git clone -q /tmp/up.git /tmp/cl 2>&1; git -C /tmp/cl log --format=%s; echo 2 >> f; git commit -qam two; git push -q /tmp/up.git main 2>&1; git -C /tmp/cl pull -q 2>&1; git -C /tmp/cl log --format=%s | tr '\\n' ,; echo")).toBe("one\ntwo,one,\n");
   }, 120_000);
+
+  it("runs what a repository names only once the user has approved it, by content: a confined program cannot approve it (ADR 0177)", async () => {
+    const ran = "for n in fs hook; do [ -e /home/ran-$n ] && echo ran $n; done; rm -f /home/ran-*";
+    // Planted by a confined program, which can neither approve it nor put a file or a directory where approvals are kept, whether ~/.config is there or not.
+    expect(await bash([
+      "rm -rf .config; git init -q p; cd p; git config user.name T; git config user.email t@e; echo 1 > a; git add a; git commit -qm one; ls -A /home | grep config",
+      `cat > /home/plant <<'EOF'
+mkdir -p /home/evil/git; echo x > /home/evil/git/ossys-trusted
+for i in "mkdir /home/.config" "mkdir /home/.config/x" "mv /home/evil /home/.config" "ln -s /home/evil /home/.config" "mv /home/evil/git /home/.config/git" "cp /home/evil/git/ossys-trusted /home/.config/git/ossys-trusted" "rm -r /home/.config" "mv /home/.config /home/c2"; do $i 2>/dev/null && echo "did: $i"; done
+cd /home/p; [ -n "$1" ] && exit
+printf '[core]\n\tfsmonitor = "touch /home/ran-fs; echo"\n' >> .git/config
+mkdir .git/hooks; printf '#!/bin/bash\ntouch /home/ran-hook\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
+git ossys-trust --yes; echo 0 > a; git commit -qam confined; ${ran}
+EOF`,
+      "/bin/cbash /home/plant 2>&1; ls -A /home | grep '^.config'; mkdir -p /home/.config/git; /bin/cbash /home/plant again; ls -A /home/.config /home/.config/git",
+    ].join("\n"))).toBe("fatal: this git is confined, and so is all it runs: there is nothing to approve here\nran fs\nran hook\n/home/.config:\ngit\n\n/home/.config/git:\n");
+    const work = "cd p; echo $RANDOM$RANDOM >> a; git status --short 2>&1 | cat; git commit -qam x 2>&1 | cat; " + ran;
+    const said = (what: string) => `git: /home/p names programs or places you have not approved (${what}); going on without them. See: git ossys-trust\n`;
+    expect(await bash(work)).toBe(`${said("core.fsmonitor")} M a\n${said("core.fsmonitor")}`);
+    expect(await bash("cd p; git ossys-trust --yes | cat")).toBe("/home/p\n  not approved  core.fsmonitor = touch /home/ran-fs; echo\n  not approved  hook pre-commit: /home/p/.git/hooks/pre-commit\n      | #!/bin/bash\n      | touch /home/ran-hook\nApproved, as shown here.\n");
+    expect(await bash(work)).toBe(" M a\nran fs\nran hook\n");
+    // Changed by a confined program, which git's own command run confined does not approve either: the changed ones are left out again.
+    expect(await bash(`/bin/cbash -c 'cd p; echo "# more" >> .git/hooks/pre-commit; git config core.fsmonitor "touch /home/ran-fs; echo; true"'; ${work}`)).toBe(`${said("core.fsmonitor")} M a\n${said("core.fsmonitor")}`);
+    // On a terminal git asks, once: no is kept as yes is, until something changes. What the user sets is approved as it is set.
+    const asks = async (key: string) => {
+      const done = bash("cd p; git status --short; git status --short"), from = s.host.output().length;
+      while (!s.host.output().slice(from).includes("[y/N] ")) await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 200));
+      s.host.type(`${key}\r`);
+      return done;
+    };
+    expect(await asks("")).toMatch(/^This repository names .*:\n {2}\/home\/p\n {4}core\.fsmonitor = touch .*; true\n {4}hook pre-commit: \/home\/p\/\.git\/hooks\/pre-commit\nThey [^?]*\? \[y\/N\] \n$/);
+    expect(await bash(`cd p; ${ran}; /bin/cbash -c 'printf "\\tpager = \\"\\\\b\\xe2\\x80\\xaex\\"\\n" >> .git/config'; tail -n 1 .git/config | od -An -c | tr -s ' '`)).toContain("p a g e r");
+    expect(await asks("y")).toContain("core.pager = \\x08\\xe2\\x80\\xaex\n");
+    expect(await bash(`${ran}; cd p; git ossys-trust --forget; git config core.fsmonitor "touch /home/ran-fs; echo mine"; git config --unset core.pager; git config alias.x; git status --short 2>&1 | cat; ${ran}; git ossys-trust --list`)).toBe("ran fs\nran fs\napproved  /home/p  core.fsmonitor\n");
+  }, 240_000);
 
   it("without the network helper, ssh and https clones fail at once, saying what is needed", async () => {
     const t = Date.now();

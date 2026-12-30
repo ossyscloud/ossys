@@ -278,6 +278,7 @@ print([os.path.exists("/tmp/pwned-" + n) for n in ("fsmonitor", "hook", "diff", 
 # Commands the repository's configuration names (a clean filter, a remote's upload-pack) are found and switched off.
 os.makedirs("/home/up.git"); g.run("/home/up.git", ["init", "-q", "--bare"])
 git("config", "filter.evil.clean", "touch /tmp/pwned-filter; cat")
+git("config", "hook.evil.command", "touch /tmp/pwned-confhook"); git("config", "hook.evil.event", "post-index-change")
 git("config", "remote.origin.url", "/home/up.git")
 git("config", "remote.origin.uploadpack", "touch /tmp/pwned-upload; git-upload-pack")
 git("config", "remote.origin.receivepack", "touch /tmp/pwned-receive; git-receive-pack")
@@ -285,11 +286,11 @@ open(r + "/.gitattributes", "w").write("*.txt filter=evil\n")
 print(g.guard(r))
 open(r + "/a.txt", "w").write("3\n")
 print(git("add", "a.txt")[0], git("fetch", g.UPLOAD, "origin")[0], git("push", g.RECEIVE, "origin", "HEAD:refs/heads/main")[0])
-print([os.path.exists("/tmp/pwned-" + n) for n in ("filter", "upload", "receive")])
+print([os.path.exists("/tmp/pwned-" + n) for n in ("filter", "upload", "receive", "confhook")])
 # (The control: without the options, the remote's own programs run.)
 git("fetch", "origin"); git("push", "origin", "HEAD:refs/heads/other")
 print([os.path.exists("/tmp/pwned-" + n) for n in ("upload", "receive")])
-`)).toBe("control True\n0 0 0\n0\n[False, False, False, False]\n['core.fsmonitor', 'core.hookspath', 'diff.external', 'diff.evil.command', 'filter.evil.clean', 'remote.origin.uploadpack', 'remote.origin.receivepack']\n0 128 0\n[False, False, False]\n[True, True]\n");
+`)).toBe("control True\n0 0 0\n0\n[False, False, False, False]\n['core.fsmonitor', 'core.hookspath', 'diff.external', 'diff.evil.command', 'filter.evil.clean', 'hook.evil.command', 'remote.origin.uploadpack', 'remote.origin.receivepack']\n0 128 0\n[False, False, False, False]\n[True, True]\n");
   }, 120_000);
 
   it("the guard sees settings in included files and a core.worktree that points elsewhere; a harmless repository is left alone", async () => {

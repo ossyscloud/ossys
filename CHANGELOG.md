@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Git asks before it runs commands that a repository itself names, in its hooks or its settings, and asks again only if they change. `git ossys-trust` shows them (see "Git" in Apps ▸ Docs).
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
 - Node's own test runner: `node --test`, and `node:test` in programs.
 - More npm packages run in Node, the coding agent Pi among them (see "Node.js programs" in Apps ▸ Docs).
