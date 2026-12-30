@@ -8,6 +8,10 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+## 1.6 (30 to 31 December 2026)
+
+### 1.6.1 (31 December 2026)
+
 - What GIMP, PDF and NeoMutt keep in temporary files (pictures, documents being printed, mail) is out of reach of confined programs. If NeoMutt starts a confined Linux editor or viewer for you, put `set tmp_dir=/tmp` in `~/.neomuttrc`.
 - A link that a confined program makes no longer leads your other programs to write where that program could not, such as `~/.bashrc` at your next `git commit`. They are told "Permission denied" (see "Confining other systems' programs" in Apps ▸ Docs).
 - A confined program can no longer leave packages or settings at the top of your home folder or `/tmp` for Node and npm to find from all your projects. Projects it can write are still its to change: "Confining other systems' programs" in Apps ▸ Docs says what that means before you run one.
@@ -27,6 +31,7 @@ Not yet released. This section is not shown on the public page.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
 - WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
+- WebDog: video takes less of the processor where the graphics card decodes it, and high-definition clips have their right colours.
 - Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
 - OSSys's questions about Angus always have the buttons No and Yes.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
@@ -35,8 +40,6 @@ Not yet released. This section is not shown on the public page.
 - Five more models for `ask` and Angus to use inside OSSys: Qwen3.5 2B and 4B, MiniCPM5 2B, Gemma 4 E2B and Ministral 3 3B. Choose one in Configure's Angus, which says who made each, what it takes and what it is good for. The one you have unless you choose is as before.
 - Before a model is downloaded, OSSys says so if this browser will not give it the memory.
 - The test of the graphics card compares more of a model's words before the card is trusted with it.
-
-## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)
 
