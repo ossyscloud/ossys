@@ -8,6 +8,8 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- What GIMP, PDF and NeoMutt keep in temporary files (pictures, documents being printed, mail) is out of reach of confined programs. If NeoMutt starts a confined Linux editor or viewer for you, put `set tmp_dir=/tmp` in `~/.neomuttrc`.
+
 ## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)
