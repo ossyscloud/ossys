@@ -11,6 +11,7 @@ Not yet released. This section is not shown on the public page.
 - No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
+- WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
 
 ## 1.6 (30 December 2026)
 
