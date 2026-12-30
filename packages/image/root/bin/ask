@@ -18,7 +18,7 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
                 the processor unless you say --card: some models give wrong
                 answers by the card.)
   --get         downloads the model, after saying what it is and asking (Configure >
-                Angus has a choice of two, for ask too)
+                Angus has a choice of them, for ask too)
   --remove      deletes what was downloaded
   --speed       measures how fast the model reads and writes here, by the processor
                 and by the graphics card
@@ -31,17 +31,20 @@ import signal
 import subprocess
 import sys
 
-from ossys.localmodel import (NO_SHORT, Broken, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, remove, test,
+from ossys.localmodel import (NO_SHORT, Broken, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
                               threads)
 
 KEPT = """
 It stays until you delete it (ask --remove) or log out of OSSys. The browser may also clear it when the disk is
 nearly full. Once it is here, ask works offline.
 """
-MOST = 8192    # tokens held at once, text and answer together: 80 KB of memory each with either model
+MOST = 8192    # tokens held at once, text and answer together: at most 110 KB of memory each with any of the models
 ANSWER = 1024  # of which at least so many are kept for the answer
 END = b" [end of text]"
 PLAIN = ["--temp", "0", "-lm", "none", "-fit", "off", "-st", "--no-display-prompt", "--simple-io", "--no-perf", "-co", "off", "--log-colors", "off", "-lv", "1"]
+# How another model than the Granites is spoken to: by its own template, told not to think first, and with a system message, without
+# which some templates put in a long one of their maker's. (The Granites are put as they were before there were others.)
+OWN = ["--jinja", "-rea", "off", "-sys", "You are a helpful assistant. Answer in the user's language, briefly and in plain words. Say so if you do not know."]
 
 
 def fail(message, status=1):
@@ -54,6 +57,8 @@ def get(model):
     if not sys.stdin.isatty() and not os.path.exists("/dev/tty"):
         fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
     print("".join(f"  {name + ':':<10}{what}\n" for name, what in model.facts) + KEPT, file=sys.stderr)
+    if refusal(model):
+        fail("nothing was downloaded.")
     try:
         with open("/dev/tty") as tty:
             print("Download it now? [y/N] ", end="", file=sys.stderr, flush=True)
@@ -110,7 +115,7 @@ def answer(model, threads, prompt, card, more):
     room = min(MOST, max(2048, len(prompt.encode()) // 3 + ANSWER))
     while True:
         written = False
-        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", *PLAIN, *(more if card else [])]
+        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", *PLAIN, *([] if (own := of(model)) and own.plain else OWN), *(more if card else [])]
         waiting = sys.stderr.isatty()
         if waiting:
             print("(reading: a long text takes minutes; Ctrl-C stops)" if len(prompt) > 6000 else "(reading...)", end="", file=sys.stderr, flush=True)
@@ -216,7 +221,7 @@ def main():
         gone = remove()
         if not gone:
             fail("there is no downloaded model.")
-        print("The model was deleted." if gone == 1 else "Both models were deleted.")
+        print("The model was deleted." if gone == 1 else f"The {gone} models were deleted.")
         return 0
     if args.get and offered.here():
         print("The model is here already.")
@@ -244,7 +249,7 @@ def main():
         if args.get:
             return 0
     own = of(model)
-    more = ["-ot", f"{own.keep}=CPU"] if own else []
+    more = ["-ot", f"{own.keep}=CPU"] if own and own.keep else []
     if args.speed:
         return speed(model, args.t, more, own)
     if args.card and not args.processor:

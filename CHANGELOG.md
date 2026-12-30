@@ -16,6 +16,9 @@ Not yet released. This section is not shown on the public page.
 - A settings file that is damaged is left as it is, and you are told, where before it was written over.
 - A suspended session comes back whole even if some of its programs were started before your home folder was connected. If a program still cannot carry on, or a file cannot be put back, you are told, and the suspended session is kept.
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
+- Five more models for `ask` and Angus to use inside OSSys: Qwen3.5 2B and 4B, MiniCPM5 2B, Gemma 4 E2B and Ministral 3 3B. Choose one in Configure's Angus, which says who made each, what it takes and what it is good for. The one you have unless you choose is as before.
+- Before a model is downloaded, OSSys says so if this browser will not give it the memory.
+- The test of the graphics card compares more of a model's words before the card is trusted with it.
 
 ## 1.6 (30 December 2026)
 

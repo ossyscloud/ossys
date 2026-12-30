@@ -64,10 +64,6 @@ WHERE = {
 }
 
 
-LOCAL = {"": "The quicker: right for short questions and for rewording or summing up a text. It often gets sums, dates and reasoning wrong.",
-         "larger": "The better of the two at sums, dates and reasoning, and about half as fast. It can still be wrong."}
-
-
 def local(m):
     return f"{m.title} ({m.gb})"
 
@@ -166,8 +162,10 @@ class Form:
             tests = [t for t in tests if t["on"].get("model", [""])[0] == it.path]
             tested = next((t for t in reversed(tests) if t["on"]["power"] == (power if power != "unknown" else "")), tests[-1] if tests else None)
             out += [{"kind": "choice", "name": "local", "label": "Which", "value": local(it), "options": [local(m) for m in localmodel.OFFERED]}]
-            out += lines("local-note", [LOCAL[it.choice], f"It needs {it.memory} of free memory while it answers. Its licence is Apache-2.0: anyone may use it.",
-                                        "It is here." if it.here() else f"Angus asks before it downloads it ({it.gb}, once, kept in this browser)."])
+            why = "" if it.here() else localmodel.refusal(it)
+            out += lines("local-note", [it.line, f"It is {it.by}, under the licence Apache-2.0: anyone may use it.", f"It needs {it.memory} of free memory while it answers.",
+                                        "It is here." if it.here() else f"Angus asks before it downloads it: {it.gb}, once, kept in this browser until you delete it or log out.",
+                                        *textwrap.wrap(why and f"It cannot be downloaded: {why}.", 95)])
             out += [{"kind": "heading", "name": "speed", "label": "Its speed here"},
                     {"kind": "choice", "name": "by", "label": "Answers by", "value": dict(BY).get(by, "Automatic"), "options": [w for _, w in BY]}]
             out += lines("speed-note", [line for t in localmodel.described(tested, by) for line in textwrap.wrap(anguslib.show(t), 95)])

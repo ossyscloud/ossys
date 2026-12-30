@@ -953,11 +953,25 @@ for r, want in ((t(S, quick), ""), (t(S, bit, "battery"), ""), (t(S, same), ""),
 on = {"power": "mains", "card": CARD}
 l.keep(t(S, quick)); l.keep(t(S, bad)); l.keep(t(S, bit, "battery")); print(len(l.results()["tests"]), l.known(on)["card"] == bad, l.known({**on, "power": ""}), l.known(on, time.time() + 31 * 86400), l.known({"power": "battery", "card": CARD})["card"] == bit)
 open(l.RESULTS, "w").write("{"); print(l.known(on)); os.unlink(l.RESULTS)
-# Two models to choose from; each keeps its own tensors off a card. Deleting takes both, and what was found.
+# The models to choose from; those that need to keep tensors of their own off a card, and the others are given no pattern. Deleting takes all, and what was found.
 opts = {}; l.option = lambda name: opts.get(name, ""); picks = []
-for opts[l.CHOSEN] in ("", "larger", "/etc/passwd"): picks.append(l.chosen().gb)
+for opts[l.CHOSEN] in ("", "larger", "gemma-4-e2b", "/etc/passwd"): picks.append(l.chosen().gb)
 for m in l.OFFERED: open(m.path, "w").close()
 print(picks, l.of("/tmp/" + l.OFFERED[1].name).keep, l.of("/tmp/x.gguf"), l.remove(), l.remove(), os.listdir(l.MODELS))
+print([m.choice for m in l.OFFERED if m.keep], len({m.choice for m in l.OFFERED}) == len(l.OFFERED), all(m.maker in m.facts[0][1] and m.converted in m.facts[0][1] for m in l.OFFERED))
+class Seen(Exception): pass
+def seen(argv, **k): raise Seen("-k" in argv)
+P = l.subprocess.Popen; l.subprocess.Popen = seen
+for path in (l.OFFERED[0].path, l.OFFERED[2].path):
+    try: l.Talk(path, True)
+    except Seen as e: print(e, end=" ")
+l.subprocess.Popen = P
+# A browser that gives too little memory: it is said before anything is fetched, and nothing is.
+from ossys import localmodels as lm
+probe, lm.PROBE = lm.PROBE, "print(1024)"; lm.given.clear()
+try: l.download(l.OFFERED[1], print)
+except OSError as e: print(e, "|", l.OFFERED[1].facts[-1][0], "|", os.listdir(l.MODELS))
+lm.PROBE = probe; print(l.refusal(l.OFFERED[0]) == "", l.less(l.OFFERED[1].path), l.less(l.OFFERED[0].path))
 # The flow, by a stand-in for the model's program and for the card.
 open("/tmp/small.gguf", "a").close(); opts = {"system.power": "mains"}; l.option = lambda name: opts.get(name, "")
 info = [CARD]; l.card_info = lambda power="": info[0]
@@ -974,7 +988,7 @@ for line in sys.stdin:
     if "measure" in j:
         if how == "hangs": time.sleep(60)
         n = j["measure"]["tokens"] or 640
-        say(measured={"tokens": n, "read": 900 if card else 90, "write": 50 if card else 20, "first": 1, "words": "wrong words" if card and how == "wrong" else "right words"})
+        say(measured={"tokens": n, "read": 900 if card else 90, "write": 50 if card else 20, "first": 1, "words": "", "wrote": [5] * 64, "gaps": [0] * 40 + [{"wrong": 1.2, "nearly": 0.9}.get(how, 0)] * 24 if card and j["measure"]["follow"] == [5] * 64 else []})
     elif "messages" in j:
         begun = j.get("begun", "")
         if card and how == "lost" and not begun:
@@ -992,7 +1006,7 @@ def go(how, m=None):
 m = go("well"); go("well", m); opts["system.power"] = "battery"; go("well", m); opts["system.power"] = "mains"; go("well", m)
 opts[l.CHOICE] = "processor"; go("well", m); opts[l.CHOICE] = ""; m.close()
 m = go("lost"); go("well", m); print(l.results()["tests"][-1]["no"]); m.close()
-for how in ("dies", "wrong"): m = go(how); print(l.results()["tests"][-1]["no"]); m.close()
+for how in ("dies", "wrong", "nearly"): m = go(how); print(l.results()["tests"][-1]["no"]); m.close()
 info[0] = "none: programs may not use the graphics card for computing: the tick is off"; m = go("well"); opts["system.power"] = "battery"; go("well", m); m.close(); opts["system.power"] = "mains"
 m = a.Inside("/tmp/small.gguf"); open("/tmp/how", "w").write("hangs"); os.unlink(l.RESULTS)
 threading.Timer(2, lambda: (stop.set(), m.halt())).start(); at = time.time()
@@ -1007,15 +1021,18 @@ print(a.converse(m, [{"role": "user", "text": "x"}], lambda t: None, stop)["end"
       "Uses the graphics card (acme one), as you chose: 3.2 times slower than the processor here. | The processor reads 75 words a second and writes 15; the graphics card reads 38 words a second and writes 4.",
       "Uses the processor, as you chose: the graphics card (acme one) is 2.9 times faster here. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
       "You chose the graphics card, but it cannot be used. | Uses the processor. The graphics card was tried and is not used: it failed: lost. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
-      "Uses the processor. | The graphics card was not tried: programs may not use it. The tick is in Configure, System, Graphics card. | The processor reads 3 words a second and writes 2. | That is slow: a page read and answered takes about 4 minutes. A company's model, or a server of yours, answers sooner.",
+      "Uses the processor. | The graphics card was not tried: programs may not use it. The tick is in Configure, System, Graphics card. | The processor reads 3 words a second and writes 2. | That is slow: a page read and answered takes about 4 minutes. Another model in the list may be quicker; a company's model, or a server of yours, is.",
       "How fast it is here is tested at your first question: under a minute, once. | The faster is then used, the processor or the graphics card.",
       "2 True None None True", "None",
-      String.raw`['1.02 GB', '2.1 GB', '1.02 GB'] blk\.6\.ffn_down None 2 0 []`,
+      String.raw`['1.02 GB', '2.1 GB', '2.84 GB', '1.02 GB'] blk\.6\.ffn_down None 7 0 []`,
+      "['', 'larger'] True True",
+      "True False Granite 4.1 3B needs 2.7 GB of memory, and this browser gives a program only 1.0 GB now. Close some programs or tabs, or choose a model that needs less in Configure, Angus | Not here | []", "True True True",
       "well | All of it. stop | processor card | ", "well | All of it. stop |  | ",
       "well | All of it. stop | processor cardlow | ", "well | All of it. stop | card | ", "well | All of it. stop | processor | ",
       "lost | Half of it. stop | processor card processor | The graphics card failed during this answer, so the processo", "well | All of it. stop |  | ", "it failed during an answer: gone",
       "dies | All of it. stop | processor card processor | ", "it failed: too large",
       "wrong | All of it. stop | processor card processor | ", "it gives other words than the processor with this model",
+      "nearly | All of it. stop | processor card | ", "",
       "well | All of it. stop | processor | The graphics card was not tried: programs may not use it. It", "well | All of it. stop | processor | ",
       "stopped True None []",
     ]);
