@@ -8,6 +8,9 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
+- A plain program started with `2>&1` keeps both its streams when it closes one of them.
+
 ## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)

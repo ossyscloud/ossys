@@ -38,6 +38,12 @@ STAMPS = {}
 # The commands that fetch, write the work tree or run a clean filter: the guard is run again before each (one call), whatever the stamps say.
 RECHECK = frozenset(("fetch", "pull", "push", "checkout", "switch", "restore", "reset", "merge", "rebase", "stash", "clean", "submodule",
                      "cherry-pick", "revert", "commit", "add", "am", "apply", "read-tree"))
+# A merge strategy that is not git's own is a program: `pull.twohead`'s is not used by !Git, whose cherry-pick names git's (the setting
+# cannot be overridden by `-c`: git takes the first, the repository's; merge and pull refuse a strategy they do not know).
+STRATEGIES = frozenset(("ort", "recursive", "resolve", "octopus", "ours", "subtree"))
+STRATEGY = "--strategy=ort"
+# A command in the list of a paused rebase. !Git continues no rebase, and with GIT_OSSYS_TRUST=quiet git runs none, approved or not (ADR 0177).
+EXEC = re.compile(rb"^[ \t]*(exec|x)[ \t]", re.M)
 # Given to fetch, push and clone, so that a remote's configured programs are not run.
 UPLOAD, RECEIVE = "--upload-pack=git-upload-pack", "--receive-pack=git-receive-pack"
 LIMIT_LINES, LIMIT_BYTES = 3000, 300_000
@@ -102,7 +108,8 @@ def _checked(repo, args):
 def guard(repo):
     """Looks in the configuration git will read for `repo` for settings that name a program (a filter, a merge driver, a
     remote's upload-pack, ...) or move the work tree (`core.worktree`), and has every later command of !Git's in `repo`
-    set them empty, or (the work tree) put back to the folder it is in. Returns the keys found.
+    set them empty, or (the work tree) put back to the folder it is in. Returns the keys found, and says so if a paused rebase
+    has commands to run, which !Git leaves to the user's own `git rebase --continue`.
 
     It lists the repository's own scopes with includes (`--includes`), as git itself resolves them: local, and worktree where
     the repository has one; system and global are the user's own and are left alone (the `-c` options of `SAFE` still win over
@@ -144,6 +151,9 @@ def guard(repo):
         elif hook := HOOK_COMMAND.match(key):
             keys.append(key)
             extra += ["-c", f"hook.{hook[1]}.enabled=false"]
+        elif key.lower() == "pull.twohead":
+            if not STRATEGIES.issuperset(value.split()):
+                keys.append(key)
         elif COMMAND_KEYS.match(key):
             keys.append(key)
             # (A remote's upload-pack and receive-pack cannot be overridden by setting them again: git keeps the first, the
@@ -152,6 +162,12 @@ def guard(repo):
                 extra += ["-c", f"{key}="]
     EXTRA[repo] = extra
     root = _work_root(repo)
+    try:
+        with open(os.path.join(root, ".git", "rebase-merge", "git-rebase-todo"), "rb") as f:
+            if EXEC.search(f.read()):
+                keys.append("a paused rebase's exec lines")
+    except OSError:
+        pass
     files = {os.path.join(root, ".git", name) for name in ("config", "config.worktree")} | seen
     files |= {os.path.normpath(os.path.join(repo, org[5:])) for org in origins if org.startswith("file:")}
     STAMPS[repo] = {path: _stamp(path) for path in files}

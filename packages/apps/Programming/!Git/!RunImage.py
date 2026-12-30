@@ -713,7 +713,7 @@ class Repo(Document):
             if not self.app.identity(self, lambda: self.commit_action(kind, sha)):
                 return
             if kind == "pick":
-                self.act(f"Cherry-picked {short}", "cherry-pick", sha)
+                self.act(f"Cherry-picked {short}", "cherry-pick", g.STRATEGY, sha)
             else:
                 self.act(f"Reverted {short}", "revert", "--no-edit", sha)
         elif kind.startswith("reset-"):
