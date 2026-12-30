@@ -343,7 +343,7 @@ describe("Wimp", () => {
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.3.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.4.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;
@@ -360,6 +360,18 @@ describe("Wimp", () => {
     second.value.drop();
     user({ type: "consent-answer", id, yes: true, also: false });
     expect([(await waiting).yes, sent().at(-1)]).toEqual([false, { type: "consent-withdraw", id }]);
+    // A module of the system's asks in the page's own name; any other asker always has one.
+    for (const [who, task] of [[{ ...as, kind: "module", name: "Net" }, ""], [as, "a program"]] as const) {
+      const q = await api.ask!("clear-record", [], false, who) as Question;
+      expect(sent().at(-1)).toMatchObject({ kind: "clear-record", details: [], task });
+      q.value.withdraw();
+    }
+    // The room is the page's to say; a window that is not listed is not placed.
+    const list = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/windows@0.2.0"]!;
+    const room = list.room!();
+    user({ type: "window-room", ask: (host.displayed.at(-1) as unknown as { ask: number }).ask, width: 1280, height: 680, phone: false, seen: true });
+    expect(await room).toEqual({ ok: true, value: { width: 1280, height: 680, phone: false, seen: true } });
+    expect(list.place!(99999, 0, 0, 640, 680)).toBe(false);
     const win = await wimp.createDocumentAsync("Pasted");
     if (!win.ok) throw new Error(win.error);
     const pasted = win.value as unknown as { wasPastedAsync(name: string): Promise<boolean> }, wid = await win.value.idAsync();

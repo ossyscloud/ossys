@@ -48,8 +48,8 @@ typedef struct { bool yes; bool also; } ossys_desktop_answer_t;
 static inline void ossys_put_desktop_answer(const ossys_desktop_answer_t *v) { ossys_w_bool(v->yes); ossys_w_bool(v->also); }
 static inline void ossys_get_desktop_answer(ossys_desktop_answer_t *v) { v->yes = ossys_r_bool(); v->also = ossys_r_bool(); }
 
-typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING, OSSYS_DESKTOP_KIND_RUN_COMMAND, OSSYS_DESKTOP_KIND_RUN_COMMAND_WRITING, OSSYS_DESKTOP_KIND_RUN_COMMAND_FREE } ossys_desktop_kind_t;
-static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free" }; return (unsigned)v < 18 ? names[v] : "?"; }
+typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING, OSSYS_DESKTOP_KIND_RUN_COMMAND, OSSYS_DESKTOP_KIND_RUN_COMMAND_WRITING, OSSYS_DESKTOP_KIND_RUN_COMMAND_FREE, OSSYS_DESKTOP_KIND_GO_ON, OSSYS_DESKTOP_KIND_CLEAR_RECORD } ossys_desktop_kind_t;
+static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record" }; return (unsigned)v < 20 ? names[v] : "?"; }
 static inline void ossys_put_desktop_kind(const ossys_desktop_kind_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_desktop_kind(ossys_desktop_kind_t *v) { *v = (ossys_desktop_kind_t)ossys_r_u8(); }
 
@@ -577,6 +577,14 @@ typedef struct { ossys_model_choice_t *items; uint32_t len; } ossys_model_choice
 static inline void ossys_put_model_choice_list(const ossys_model_choice_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_model_choice(&v->items[i]); } }
 static inline void ossys_get_model_choice_list(ossys_model_choice_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_model_choice(&v->items[i]); } }
 
+typedef struct { uint32_t number; uint32_t at; const char *answer; const char *what; const char *sent; } ossys_model_entry_t;
+static inline void ossys_put_model_entry(const ossys_model_entry_t *v) { ossys_w_u32(v->number); ossys_w_u32(v->at); ossys_w_string(v->answer); ossys_w_string(v->what); ossys_w_string(v->sent); }
+static inline void ossys_get_model_entry(ossys_model_entry_t *v) { v->number = ossys_r_u32(); v->at = ossys_r_u32(); v->answer = ossys_r_string(); v->what = ossys_r_string(); v->sent = ossys_r_string(); }
+
+typedef struct { ossys_model_entry_t *items; uint32_t len; } ossys_model_entry_list_t;
+static inline void ossys_put_model_entry_list(const ossys_model_entry_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_model_entry(&v->items[i]); } }
+static inline void ossys_get_model_entry_list(ossys_model_entry_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_model_entry(&v->items[i]); } }
+
 typedef struct { uint16_t status; uint32_t retry_after; ossys_handle body; } ossys_model_reply_t;
 static inline void ossys_put_model_reply(const ossys_model_reply_t *v) { ossys_w_u16(v->status); ossys_w_u32(v->retry_after); ossys_w_u32(v->body); }
 static inline void ossys_get_model_reply(ossys_model_reply_t *v) { v->status = ossys_r_u16(); v->retry_after = ossys_r_u32(); v->body = ossys_r_u32(); }
@@ -858,6 +866,10 @@ typedef struct { ossys_desktop_window_info_t *items; uint32_t len; } ossys_deskt
 static inline void ossys_put_desktop_window_info_list(const ossys_desktop_window_info_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_desktop_window_info(&v->items[i]); } }
 static inline void ossys_get_desktop_window_info_list(ossys_desktop_window_info_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_desktop_window_info(&v->items[i]); } }
 
+typedef struct { uint32_t width; uint32_t height; bool phone; bool seen; } ossys_desktop_room_t;
+static inline void ossys_put_desktop_room(const ossys_desktop_room_t *v) { ossys_w_u32(v->width); ossys_w_u32(v->height); ossys_w_bool(v->phone); ossys_w_bool(v->seen); }
+static inline void ossys_get_desktop_room(ossys_desktop_room_t *v) { v->width = ossys_r_u32(); v->height = ossys_r_u32(); v->phone = ossys_r_bool(); v->seen = ossys_r_bool(); }
+
 /* ---- ossys:audio/output@0.1.0 -------------------------------------------------------- */
 
 /* Sound output. The Audio module exports this. It keeps who owns which stream and routes; it does no mixing and no resampling: the page half (the browser's audio graph) does both, each stream being a node in it, so a stream's sample rate need not be the device's.  Samples do not travel in messages: a stream's samples go through a ring in shared memory to an audio worklet. A writer that gets ahead of the sound waits (back-pressure); one that falls behind gets silence, and the stream counts the underrun.  The browser lets a page make sound only after the user has clicked or pressed a key on it. Until then `status` says `waiting-for-click` (or, if the user has clicked and the audio still will not start, `silent`), and a stream accepts what is written at the pace it would be played, and the sound is lost: nothing waits for ever. The first click or key press starts the sound, from whatever is then being written.  Every call that may wait (write, wait-writable, drain) gives up with `intr` when a signal arrives for the caller. Closing the last handle on a stream stops it at once, and a program that is killed has its streams closed with the rest of its handles. */
@@ -1132,15 +1144,15 @@ static inline int ossys_fs_cloud_discard_waiting(ossys_handle self, const char *
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/consent@0.3.0 ----------------------------------------------------- */
+/* ---- ossys:desktop/consent@0.4.0 ----------------------------------------------------- */
 
-/* The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot).  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
-#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.3"
+/* The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot); and the system's modules may ask, as Net does before it clears Angus's record.  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
+#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.4"
 
 /* Waits for the user. No, for a question taken back. */
 static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop_answer_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "question.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.4.0", "question.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_answer_t got; ossys_get_desktop_answer(&got); if (out) *out = got; }
@@ -1150,7 +1162,7 @@ static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop
 /* Takes it back: whoever waits for the answer has no. */
 static inline int ossys_desktop_question_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "question.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.4.0", "question.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1159,7 +1171,7 @@ static inline int ossys_desktop_question_withdraw(ossys_handle self) {
 /* Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
 static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, bool also, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.4.0", "ask"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_bool(also);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3724,15 +3736,15 @@ static inline int ossys_kernel_events_publish(ossys_handle self, const char *top
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/types@0.2.0 --------------------------------------------------------- */
+/* ---- ossys:model/types@0.3.0 --------------------------------------------------------- */
 
 /* The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it (/apps/!Configure), `asker` for the one that asks (/apps/Utilities/!Angus). Both are privileged, granted by path as the kernel found the program it loaded (ADR 0115). Neither gives the key back, or says anything of it but that there is one: it is kept sealed in this browser alone (Log out forgets it) and added, by the module, to requests to the address it was set with and to no other. Nothing is asked of any provider, and none of the code is loaded, until one of the two is first called. */
-#define OSSYS_MODEL_TYPES "ossys:model/types@0.2"
+#define OSSYS_MODEL_TYPES "ossys:model/types@0.3"
 
 /* Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
 static inline int ossys_model_answer_read(ossys_handle self, uint32_t len, ossys_bytes *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.2.0", "answer.read"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.3.0", "answer.read"))) return -1;
   ossys_w_reset(); ossys_w_u32(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3740,14 +3752,14 @@ static inline int ossys_model_answer_read(ossys_handle self, uint32_t len, ossys
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/keeper@0.2.0 -------------------------------------------------------- */
+/* ---- ossys:model/keeper@0.3.0 -------------------------------------------------------- */
 
 /* For the program that sets the model: /apps/!Configure alone. */
-#define OSSYS_MODEL_KEEPER "ossys:model/keeper@0.2"
+#define OSSYS_MODEL_KEEPER "ossys:model/keeper@0.3"
 
 static inline int ossys_model_keeper_status(ossys_handle self, ossys_model_settings_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_settings_t got; ossys_get_model_settings(&got); if (out) *out = got; }
@@ -3757,7 +3769,7 @@ static inline int ossys_model_keeper_status(ossys_handle self, ossys_model_setti
 /* Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
 static inline int ossys_model_keeper_set(ossys_handle self, ossys_model_provider_t provider, const char *address, const char *model, uint32_t daily_limit, ossys_bytes key, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "set"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "set"))) return -1;
   ossys_w_reset(); ossys_put_model_provider(&provider); ossys_w_string(address); ossys_w_string(model); ossys_w_u32(daily_limit); ossys_w_bytes(key.data, key.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3767,7 +3779,7 @@ static inline int ossys_model_keeper_set(ossys_handle self, ossys_model_provider
 /* Forgets everything set, the key first. */
 static inline int ossys_model_keeper_forget(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "forget"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "forget"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -3776,7 +3788,7 @@ static inline int ossys_model_keeper_forget(ossys_handle self) {
 /* What Angus may do, every choice there is (0.2). */
 static inline int ossys_model_keeper_choices(ossys_handle self, ossys_model_choice_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "choices"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "choices"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_choice_list_t got; ossys_get_model_choice_list(&got); if (out) *out = got; }
@@ -3786,17 +3798,39 @@ static inline int ossys_model_keeper_choices(ossys_handle self, ossys_model_choi
 /* Sets one of them. An error for a name that is not there, or where it could not be kept. */
 static inline int ossys_model_keeper_set_choice(ossys_handle self, const char *name, bool on, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "set-choice"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "set-choice"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
+/* The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+static inline int ossys_model_keeper_recorded(ossys_handle self, uint32_t before, uint32_t most, ossys_model_entry_list_t *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "recorded"))) return -1;
+  ossys_w_reset(); ossys_w_u32(before); ossys_w_u32(most);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_model_entry_list_t got; ossys_get_model_entry_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+static inline int ossys_model_keeper_clear_record(ossys_handle self, bool *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "clear-record"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { bool got; got = ossys_r_bool(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
 /* The provider's own list of its models, as it gives it (JSON). */
 static inline int ossys_model_keeper_models(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "models"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "models"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3807,7 +3841,7 @@ static inline int ossys_model_keeper_models(ossys_handle self, ossys_model_reply
 /* A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
 static inline int ossys_model_keeper_test(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.2.0", "test"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.3.0", "test"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3815,14 +3849,14 @@ static inline int ossys_model_keeper_test(ossys_handle self, ossys_model_reply_t
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/asker@0.2.0 --------------------------------------------------------- */
+/* ---- ossys:model/asker@0.3.0 --------------------------------------------------------- */
 
 /* For the program that asks: /apps/Utilities/!Angus alone. */
-#define OSSYS_MODEL_ASKER "ossys:model/asker@0.2"
+#define OSSYS_MODEL_ASKER "ossys:model/asker@0.3"
 
 static inline int ossys_model_asker_status(ossys_handle self, ossys_model_settings_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.2.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_settings_t got; ossys_get_model_settings(&got); if (out) *out = got; }
@@ -3832,17 +3866,49 @@ static inline int ossys_model_asker_status(ossys_handle self, ossys_model_settin
 /* What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
 static inline int ossys_model_asker_choices(ossys_handle self, ossys_model_choice_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.2.0", "choices"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "choices"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_choice_list_t got; ossys_get_model_choice_list(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
+/* Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
+static inline int ossys_model_asker_note(ossys_handle self, const char *answer, const char *what, const char *sent, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "note"))) return -1;
+  ossys_w_reset(); ossys_w_string(answer); ossys_w_string(what); ossys_w_string(sent);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+static inline int ossys_model_asker_recorded(ossys_handle self, uint32_t before, uint32_t most, ossys_model_entry_list_t *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "recorded"))) return -1;
+  ossys_w_reset(); ossys_w_u32(before); ossys_w_u32(most);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_model_entry_list_t got; ossys_get_model_entry_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+static inline int ossys_model_asker_clear_record(ossys_handle self, bool *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "clear-record"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { bool got; got = ossys_r_bool(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
 /* Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
 static inline int ossys_model_asker_ask(ossys_handle self, ossys_bytes body, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.2.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.3.0", "ask"))) return -1;
   ossys_w_reset(); ossys_w_bytes(body.data, body.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5232,15 +5298,15 @@ static inline int ossys_tunnel_tunnel_set_forward(ossys_handle self, uint16_t po
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/windows@0.1.0 ----------------------------------------------------- */
+/* ---- ossys:desktop/windows@0.2.0 ----------------------------------------------------- */
 
 /* The window list: every program's windows, for a task list or a pager to show and act on. The Wimp module exports this beside `wimp`, as its own interface so that it can be granted on its own: acting on other programs' windows is a privilege. A process may look it up only if it has been granted it (an application's !Boot says `filer grant ossys:desktop/windows@0.1`; the user can type the same at the Supervisor), and is refused (`denied`) otherwise.  Which windows are listed: those of applications, which the user works in: terminals, directory viewers, text, tables, canvases and documents. Not dialogue boxes, save boxes or forms (transient, and always shown on the workspace in use), not the pinboard, and not a console nothing has been written to (it is not on the screen). A group of windows sharing a frame as tabs lists each member, with the group's id and which tab is in front.  Events come in the caller's ordinary Wimp queue (wimp.poll), while it holds a watch: windows-changed (`target` the window, `text` what changed) and workspace-changed. */
-#define OSSYS_DESKTOP_WINDOWS "ossys:desktop/windows@0.1"
+#define OSSYS_DESKTOP_WINDOWS "ossys:desktop/windows@0.2"
 
 /* The windows, in no particular order. */
 static inline int ossys_desktop_windows_list(ossys_handle self, ossys_desktop_window_info_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "list"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "list"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_window_info_list_t got; ossys_get_desktop_window_info_list(&got); if (out) *out = got; }
@@ -5250,7 +5316,7 @@ static inline int ossys_desktop_windows_list(ossys_handle self, ossys_desktop_wi
 /* Starts sending the caller windows-changed and workspace-changed events. */
 static inline int ossys_desktop_windows_watch(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "watch"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "watch"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5261,7 +5327,7 @@ static inline int ossys_desktop_windows_watch(ossys_handle self, ossys_handle *o
 /* Says that the caller shows iconised windows (see presenter). */
 static inline int ossys_desktop_windows_present_iconised(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "present-iconised"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "present-iconised"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5272,7 +5338,7 @@ static inline int ossys_desktop_windows_present_iconised(ossys_handle self, ossy
 /* Brings a window to the front and gives it the keyboard: restored if it is iconised, the workspace it is on shown, and for a tab, its tab brought to the front of its frame. False if there is no such window listed. */
 static inline int ossys_desktop_windows_raise(ossys_handle self, uint32_t id, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "raise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "raise"))) return -1;
   ossys_w_reset(); ossys_w_u32(id);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -5282,7 +5348,7 @@ static inline int ossys_desktop_windows_raise(ossys_handle self, uint32_t id, bo
 /* Iconises a window's frame, as its iconise tool does. */
 static inline int ossys_desktop_windows_iconise(ossys_handle self, uint32_t id, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "iconise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "iconise"))) return -1;
   ossys_w_reset(); ossys_w_u32(id);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -5292,7 +5358,7 @@ static inline int ossys_desktop_windows_iconise(ossys_handle self, uint32_t id, 
 /* Puts an iconised window back on the screen, as a double-click on its pinboard icon does (it takes the keyboard). False if it is not iconised. */
 static inline int ossys_desktop_windows_restore(ossys_handle self, uint32_t id, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "restore"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "restore"))) return -1;
   ossys_w_reset(); ossys_w_u32(id);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -5302,7 +5368,7 @@ static inline int ossys_desktop_windows_restore(ossys_handle self, uint32_t id, 
 /* Closes a window as its close tool (or its tab's close icon) does: an owner that asks before closing is asked, and may keep it open. Nothing is closed by force. */
 static inline int ossys_desktop_windows_close(ossys_handle self, uint32_t id, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "close"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "close"))) return -1;
   ossys_w_reset(); ossys_w_u32(id);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -5312,17 +5378,38 @@ static inline int ossys_desktop_windows_close(ossys_handle self, uint32_t id, bo
 /* Moves a window's frame, with all its tabs, to another workspace (-1: every workspace). */
 static inline int ossys_desktop_windows_move_to_workspace(ossys_handle self, uint32_t id, int32_t workspace, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "move-to-workspace"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "move-to-workspace"))) return -1;
   ossys_w_reset(); ossys_w_u32(id); ossys_w_s32(workspace);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
+/* Gives a window's frame a place and size (0.2), as far as they can be had: never smaller than its furniture, always with its title bar within reach. It is put back from being iconised, on the workspace shown, its tab in front of its frame, and above the other windows; but the keyboard stays where it is, and the window that has it stays above it. One that keeps a size of its own is put in the middle of the place. Nothing is done to one that fills the screen, nor on a phone. False if there is no such window listed. */
+static inline int ossys_desktop_windows_place(ossys_handle self, uint32_t id, int32_t x, int32_t y, uint32_t width, uint32_t height, bool *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "place"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id); ossys_w_s32(x); ossys_w_s32(y); ossys_w_u32(width); ossys_w_u32(height);
+  if (ossys_call(method_, self) != 0) return -1;
+  { bool got; got = ossys_r_bool(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The room there is (0.2). */
+static inline int ossys_desktop_windows_room(ossys_handle self, ossys_desktop_room_t *out, ossys_desktop_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "room"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_desktop_room_t got; ossys_get_desktop_room(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
 /* The workspace shown, from 0. */
 static inline int ossys_desktop_windows_workspace(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "workspace"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "workspace"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -5332,7 +5419,7 @@ static inline int ossys_desktop_windows_workspace(ossys_handle self, uint32_t *o
 /* How many workspaces there are (the option desktop.workspaces: 1 to 9). */
 static inline int ossys_desktop_windows_workspace_count(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "workspace-count"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "workspace-count"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -5342,7 +5429,7 @@ static inline int ossys_desktop_windows_workspace_count(ossys_handle self, uint3
 /* Shows another workspace. False if there is no such workspace. */
 static inline int ossys_desktop_windows_switch_workspace(ossys_handle self, uint32_t workspace, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.1.0", "switch-workspace"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/windows@0.2.0", "switch-workspace"))) return -1;
   ossys_w_reset(); ossys_w_u32(workspace);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }

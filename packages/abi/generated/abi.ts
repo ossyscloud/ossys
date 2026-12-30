@@ -199,11 +199,11 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.3.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.4.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
-export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free";
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"], name: "kind" };
+export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record";
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record"], name: "kind" };
 
 export interface DesktopDetail {
   name: string;
@@ -235,7 +235,7 @@ export interface DesktopQuestionImpl {
   drop?(): MaybePromise<void>;
 }
 
-/** The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot).  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
+/** The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot); and the system's modules may ask, as Net does before it clears Angus's record.  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
 export interface DesktopConsent extends Handle {
   /** Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean): Result<DesktopQuestion, string>;
@@ -2203,7 +2203,7 @@ export interface KernelEventsImpl {
   publish(topic: string, payload: Uint8Array, caller: Caller): MaybePromise<boolean>;
 }
 
-// ---- ossys:model/types@0.2.0 ---------------------------------------------------------
+// ---- ossys:model/types@0.3.0 ---------------------------------------------------------
 
 /** Where the model is. */
 export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
@@ -2230,13 +2230,23 @@ export interface ModelChoice {
 }
 const T_model_types_choice: TypeDesc = { k: "record", fields: [["name", "string"], ["on", "bool"]], name: "choice" };
 
+/** A line of the record of what Angus did (0.3, ADR 0175): names and sizes, no contents. Kept beside the choices, so that no program can change it: `asker.note` adds one, nothing alters one, and only the user takes them away (`clear-record`). The newest 4,000 are kept. */
+export interface ModelEntry {
+  number: number;
+  at: number;
+  answer: string;
+  what: string;
+  sent: string;
+}
+const T_model_types_entry: TypeDesc = { k: "record", fields: [["number", "u32"], ["at", "u32"], ["answer", "string"], ["what", "string"], ["sent", "string"]], name: "entry" };
+
 /** An answer: its status, and its body as it comes. */
 export interface ModelReply {
   status: number;
   retryAfter: number;
   body: ModelAnswer;
 }
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.2.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.3.0#answer" }]], name: "reply" };
 
 export interface ModelAnswer extends Handle {
   /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
@@ -2258,7 +2268,7 @@ export interface ModelTypesImpl {
 
 }
 
-// ---- ossys:model/keeper@0.2.0 --------------------------------------------------------
+// ---- ossys:model/keeper@0.3.0 --------------------------------------------------------
 
 /** For the program that sets the model: /apps/!Configure alone. */
 export interface ModelKeeper extends Handle {
@@ -2276,6 +2286,12 @@ export interface ModelKeeper extends Handle {
   /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
   setChoice(name: string, on: boolean): Result<void, string>;
   setChoiceAsync(name: string, on: boolean): Promise<Result<void, string>>;
+  /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+  recorded(before: number, most: number): Result<ModelEntry[], string>;
+  recordedAsync(before: number, most: number): Promise<Result<ModelEntry[], string>>;
+  /** Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+  clearRecord(): Result<boolean, string>;
+  clearRecordAsync(): Promise<Result<boolean, string>>;
   /** The provider's own list of its models, as it gives it (JSON). */
   models(): Result<ModelReply, ModelFailure>;
   modelsAsync(): Promise<Result<ModelReply, ModelFailure>>;
@@ -2293,13 +2309,17 @@ export interface ModelKeeperImpl {
   choices(caller: Caller): MaybePromise<ModelChoice[]>;
   /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
   setChoice(name: string, on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
+  /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+  recorded(before: number, most: number, caller: Caller): MaybePromise<Result<ModelEntry[], string>>;
+  /** Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+  clearRecord(caller: Caller): MaybePromise<Result<boolean, string>>;
   /** The provider's own list of its models, as it gives it (JSON). */
   models(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
   /** A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
   test(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
 
-// ---- ossys:model/asker@0.2.0 ---------------------------------------------------------
+// ---- ossys:model/asker@0.3.0 ---------------------------------------------------------
 
 /** For the program that asks: /apps/Utilities/!Angus alone. */
 export interface ModelAsker extends Handle {
@@ -2308,6 +2328,15 @@ export interface ModelAsker extends Handle {
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(): ModelChoice[];
   choicesAsync(): Promise<ModelChoice[]>;
+  /** Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
+  note(answer: string, what: string, sent: string): Result<void, string>;
+  noteAsync(answer: string, what: string, sent: string): Promise<Result<void, string>>;
+  /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+  recorded(before: number, most: number): Result<ModelEntry[], string>;
+  recordedAsync(before: number, most: number): Promise<Result<ModelEntry[], string>>;
+  /** Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+  clearRecord(): Result<boolean, string>;
+  clearRecordAsync(): Promise<Result<boolean, string>>;
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array): Result<ModelReply, ModelFailure>;
   askAsync(body: Uint8Array): Promise<Result<ModelReply, ModelFailure>>;
@@ -2316,6 +2345,12 @@ export interface ModelAskerImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(caller: Caller): MaybePromise<ModelChoice[]>;
+  /** Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
+  note(answer: string, what: string, sent: string, caller: Caller): MaybePromise<Result<void, string>>;
+  /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
+  recorded(before: number, most: number, caller: Caller): MaybePromise<Result<ModelEntry[], string>>;
+  /** Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
+  clearRecord(caller: Caller): MaybePromise<Result<boolean, string>>;
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array, caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
@@ -3408,7 +3443,7 @@ export interface TunnelTunnelImpl {
   setForward(port: number, caller: Caller): MaybePromise<Result<void, string>>;
 }
 
-// ---- ossys:desktop/windows@0.1.0 -----------------------------------------------------
+// ---- ossys:desktop/windows@0.2.0 -----------------------------------------------------
 
 /** One window, as the desktop has it now. */
 export interface DesktopWindowInfo {
@@ -3429,6 +3464,15 @@ export interface DesktopWindowInfo {
   z: number;
 }
 const T_desktop_windows_window_info: TypeDesc = { k: "record", fields: [["id", "u32"], ["title", "string"], ["task", "string"], ["kind", "string"], ["sprite", "string"], ["workspace", "s32"], ["iconised", "bool"], ["focused", "bool"], ["group", "u32"], ["front", "bool"], ["x", "s32"], ["y", "s32"], ["width", "u32"], ["height", "u32"], ["z", "s32"]], name: "window-info" };
+
+/** The room windows have on the desktop (0.2), as the page has it at this moment. */
+export interface DesktopRoom {
+  width: number;
+  height: number;
+  phone: boolean;
+  seen: boolean;
+}
+const T_desktop_windows_room: TypeDesc = { k: "record", fields: [["width", "u32"], ["height", "u32"], ["phone", "bool"], ["seen", "bool"]], name: "room" };
 
 /** Holding one of these says: tell me when windows or workspaces change. */
 export interface DesktopWatch extends Handle {
@@ -3476,6 +3520,12 @@ export interface DesktopWindows extends Handle {
   /** Moves a window's frame, with all its tabs, to another workspace (-1: every workspace). */
   moveToWorkspace(id: number, workspace: number): boolean;
   moveToWorkspaceAsync(id: number, workspace: number): Promise<boolean>;
+  /** Gives a window's frame a place and size (0.2), as far as they can be had: never smaller than its furniture, always with its title bar within reach. It is put back from being iconised, on the workspace shown, its tab in front of its frame, and above the other windows; but the keyboard stays where it is, and the window that has it stays above it. One that keeps a size of its own is put in the middle of the place. Nothing is done to one that fills the screen, nor on a phone. False if there is no such window listed. */
+  place(id: number, x: number, y: number, width: number, height: number): boolean;
+  placeAsync(id: number, x: number, y: number, width: number, height: number): Promise<boolean>;
+  /** The room there is (0.2). */
+  room(): Result<DesktopRoom, DesktopError>;
+  roomAsync(): Promise<Result<DesktopRoom, DesktopError>>;
   /** The workspace shown, from 0. */
   workspace(): number;
   workspaceAsync(): Promise<number>;
@@ -3503,6 +3553,10 @@ export interface DesktopWindowsImpl {
   close(id: number, caller: Caller): MaybePromise<boolean>;
   /** Moves a window's frame, with all its tabs, to another workspace (-1: every workspace). */
   moveToWorkspace(id: number, workspace: number, caller: Caller): MaybePromise<boolean>;
+  /** Gives a window's frame a place and size (0.2), as far as they can be had: never smaller than its furniture, always with its title bar within reach. It is put back from being iconised, on the workspace shown, its tab in front of its frame, and above the other windows; but the keyboard stays where it is, and the window that has it stays above it. One that keeps a size of its own is put in the middle of the place. Nothing is done to one that fills the screen, nor on a phone. False if there is no such window listed. */
+  place(id: number, x: number, y: number, width: number, height: number, caller: Caller): MaybePromise<boolean>;
+  /** The room there is (0.2). */
+  room(caller: Caller): MaybePromise<Result<DesktopRoom, DesktopError>>;
   /** The workspace shown, from 0. */
   workspace(caller: Caller): MaybePromise<number>;
   /** How many workspaces there are (the option desktop.workspaces: 1 to 9). */
@@ -3557,13 +3611,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.3.0": {
-    id: "ossys:desktop/consent@0.3.0",
+  "ossys:desktop/consent@0.4.0": {
+    id: "ossys:desktop/consent@0.4.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.3.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.4.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.3.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.4.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
@@ -3921,34 +3975,39 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.2.0": {
-    id: "ossys:model/types@0.2.0",
+  "ossys:model/types@0.3.0": {
+    id: "ossys:model/types@0.3.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.2.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.3.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
       ] },
     },
   },
-  "ossys:model/keeper@0.2.0": {
-    id: "ossys:model/keeper@0.2.0",
+  "ossys:model/keeper@0.3.0": {
+    id: "ossys:model/keeper@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
+      { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
+      { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       { name: "test", js: "test", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:model/asker@0.2.0": {
-    id: "ossys:model/asker@0.2.0",
+  "ossys:model/asker@0.3.0": {
+    id: "ossys:model/asker@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
+      { name: "note", js: "note", params: ["string", "string", "string"], result: { k: "result", ok: null, err: "string" }, names: ["answer", "what", "sent"] },
+      { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
+      { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
     ],
     resources: {
@@ -4187,24 +4246,26 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/windows@0.1.0": {
-    id: "ossys:desktop/windows@0.1.0",
+  "ossys:desktop/windows@0.2.0": {
+    id: "ossys:desktop/windows@0.2.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_desktop_windows_window_info }, names: [] },
-      { name: "watch", js: "watch", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.1.0#watch" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "present-iconised", js: "presentIconised", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.1.0#presenter" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch", js: "watch", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.2.0#watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "present-iconised", js: "presentIconised", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.2.0#presenter" }, err: T_desktop_wimp_error }, names: [] },
       { name: "raise", js: "raise", params: ["u32"], result: "bool", names: ["id"] },
       { name: "iconise", js: "iconise", params: ["u32"], result: "bool", names: ["id"] },
       { name: "restore", js: "restore", params: ["u32"], result: "bool", names: ["id"] },
       { name: "close", js: "close", params: ["u32"], result: "bool", names: ["id"] },
       { name: "move-to-workspace", js: "moveToWorkspace", params: ["u32", "s32"], result: "bool", names: ["id", "workspace"] },
+      { name: "place", js: "place", params: ["u32", "s32", "s32", "u32", "u32"], result: "bool", names: ["id", "x", "y", "width", "height"] },
+      { name: "room", js: "room", params: [], result: { k: "result", ok: T_desktop_windows_room, err: T_desktop_wimp_error }, names: [] },
       { name: "workspace", js: "workspace", params: [], result: "u32", names: [] },
       { name: "workspace-count", js: "workspaceCount", params: [], result: "u32", names: [] },
       { name: "switch-workspace", js: "switchWorkspace", params: ["u32"], result: "bool", names: ["workspace"] },
     ],
     resources: {
-      "watch": { key: "ossys:desktop/windows@0.1.0#watch", methods: [] },
-      "presenter": { key: "ossys:desktop/windows@0.1.0#presenter", methods: [] },
+      "watch": { key: "ossys:desktop/windows@0.2.0#watch", methods: [] },
+      "presenter": { key: "ossys:desktop/windows@0.2.0#presenter", methods: [] },
     },
   },
 };
@@ -4221,11 +4282,12 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.3.0": DesktopConsent;
+  "ossys:desktop/consent@0.4.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
   "ossys:desktop/consent@0.3": DesktopConsent;
+  "ossys:desktop/consent@0.4": DesktopConsent;
   "ossys:desktop/wimp@0.44.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4371,18 +4433,21 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
-  "ossys:model/types@0.2.0": ModelTypes;
+  "ossys:model/types@0.3.0": ModelTypes;
   "ossys:model/types@0.0": ModelTypes;
   "ossys:model/types@0.1": ModelTypes;
   "ossys:model/types@0.2": ModelTypes;
-  "ossys:model/keeper@0.2.0": ModelKeeper;
+  "ossys:model/types@0.3": ModelTypes;
+  "ossys:model/keeper@0.3.0": ModelKeeper;
   "ossys:model/keeper@0.0": ModelKeeper;
   "ossys:model/keeper@0.1": ModelKeeper;
   "ossys:model/keeper@0.2": ModelKeeper;
-  "ossys:model/asker@0.2.0": ModelAsker;
+  "ossys:model/keeper@0.3": ModelKeeper;
+  "ossys:model/asker@0.3.0": ModelAsker;
   "ossys:model/asker@0.0": ModelAsker;
   "ossys:model/asker@0.1": ModelAsker;
   "ossys:model/asker@0.2": ModelAsker;
+  "ossys:model/asker@0.3": ModelAsker;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -4472,16 +4537,17 @@ export interface InterfaceMap {
   "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:tunnel/tunnel@0.2": TunnelTunnel;
   "ossys:tunnel/tunnel@0.3": TunnelTunnel;
-  "ossys:desktop/windows@0.1.0": DesktopWindows;
+  "ossys:desktop/windows@0.2.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
+  "ossys:desktop/windows@0.2": DesktopWindows;
 }
 
 /** Maps full interface ids to the type a module implements to export them. */
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.3.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.4.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.44.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
@@ -4494,9 +4560,9 @@ export interface ImplMap {
   "ossys:kernel/process@0.7.0": KernelProcessImpl;
   "ossys:kernel/modules@0.7.0": KernelModulesImpl;
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
-  "ossys:model/types@0.2.0": ModelTypesImpl;
-  "ossys:model/keeper@0.2.0": ModelKeeperImpl;
-  "ossys:model/asker@0.2.0": ModelAskerImpl;
+  "ossys:model/types@0.3.0": ModelTypesImpl;
+  "ossys:model/keeper@0.3.0": ModelKeeperImpl;
+  "ossys:model/asker@0.3.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
   "ossys:system/personalities@0.4.0": SystemPersonalitiesImpl;
@@ -4510,5 +4576,5 @@ export interface ImplMap {
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
   "ossys:tunnel/tunnel@0.3.0": TunnelTunnelImpl;
-  "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;
+  "ossys:desktop/windows@0.2.0": DesktopWindowsImpl;
 }

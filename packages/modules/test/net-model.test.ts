@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { expect, it } from "vitest";
 import type { Caller, ModelReply, Result } from "@ossys/abi";
-import { Blanked, checkAddress, control, type Kept, type ModelNet, type Store } from "../src/net-model.ts";
+import { Blanked, checkAddress, control, memoryRecord, RECORD_MOST, type Kept, type ModelNet, type Store } from "../src/net-model.ts";
 import type { StreamEvents } from "../src/net-types.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s), text = new TextDecoder();
@@ -11,16 +11,16 @@ const KEY = "sk-stand-in-0123456789";
 const caller = { onInterrupt: () => () => {} } as unknown as Caller;
 
 /** `control` on a store that shows what is kept, a fetch that answers with `answer`, and what it logs. */
-function made(answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response("{}"), net: Partial<ModelNet> = {}) {
+function made(answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response("{}"), net: Partial<ModelNet> = {}, sure?: Parameters<typeof control>[4]) {
   const asked: { url: string; init: RequestInit }[] = [], logged: string[] = [];
   const kept: { now: Kept | null; choices?: unknown } = { now: null };
   const store: Store = {
     load: async () => kept.now, save: async (k) => { kept.now = k; },
-    loadChoices: async () => { if (kept.choices === "broken") throw new Error("no"); return kept.choices; }, saveChoices: async (c) => { kept.choices = c ?? undefined; },
+    loadChoices: async () => { if (kept.choices === "broken") throw new Error("no"); return kept.choices; }, saveChoices: async (c) => { kept.choices = c ?? undefined; }, ...memoryRecord(),
   };
   const all = { config: { mode: "Automatic" }, tunnel: null, relay: null, refresh: () => {}, transport: async () => ({ ok: false, error: "network-down" }), resolve: async () => ({ ok: true, value: [] }), ...net } as ModelNet;
   const port = { fetch: async (url: string, init: RequestInit) => { asked.push({ url, init }); return answer(url, init); } } as never;
-  return { it: control(all, port, (m) => logged.push(m), store), again: () => control(all, port, (m) => logged.push(m), store), asked, logged, kept };
+  return { it: control(all, port, (m) => logged.push(m), store, sure), again: () => control(all, port, (m) => logged.push(m), store, sure), asked, logged, kept, store };
 }
 async function body(r: Result<ModelReply, unknown>): Promise<string> {
   if (!r.ok) throw new Error(String(r.error));
@@ -150,4 +150,38 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect(await asks()).toEqual(["ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
   m.kept.choices = "broken";
   expect(await asks()).toEqual([]);
+});
+
+it("keeps the record of what Angus did: added to and never altered, the oldest let go, cleared only by the page's yes and saying so (ADR 0175)", async () => {
+  let said: Result<boolean, string> = { ok: true, value: false };
+  const m = made(undefined, {}, async () => said), lines = async (before = 0, most = 200) => { const r = await m.again().recorded(before, most); if (!r.ok) throw new Error(r.error); return r.value; };
+  expect(await lines()).toEqual([]);
+  await Promise.all([m.it.note("yes", "read_file", "6 characters"), m.it.note("no", "x".repeat(5000) + "\ud800", "y".repeat(5000))]);
+  expect((await lines()).map((l) => [l.number, l.answer, l.what.length, l.sent.length])).toEqual([[2, "no", 1200, 200], [1, "yes", 9, 12]]);
+  expect(Math.abs((await lines())[0]!.at - Date.now() / 1000)).toBeLessThan(5);
+  // The module's own word, and what is none.
+  for (const word of ["cleared", "", "Yes", "a b", "yes\n"]) expect((await m.it.note(word, "x", "")).ok, word).toBe(false);
+  // A module started again goes on with the count; the oldest go, by number; no more than 200 are given at once.
+  const again = m.again();
+  for (let i = 0; i < RECORD_MOST + 5; i++) await again.note("free", `line ${i}`, "");
+  const newest = await lines(0, 9999);
+  expect([newest.length, newest[0]!.number, (await lines(9))[0]!.number, (await lines(8)).length]).toEqual([200, RECORD_MOST + 7, 8, 0]);
+  // No, no screen: all of it stays. Yes: one line, whose number goes on.
+  expect(await again.clearRecord(caller)).toEqual({ ok: true, value: false });
+  said = { ok: false, error: "There is no screen to ask on." };
+  expect(await again.clearRecord(caller)).toEqual(said);
+  expect((await lines()).length).toBe(200);
+  said = { ok: true, value: true };
+  expect(await again.clearRecord(caller)).toEqual({ ok: true, value: true });
+  expect((await lines()).map((l) => [l.number, l.answer])).toEqual([[RECORD_MOST + 8, "cleared"]]);
+  // What cannot be kept is said, and the count is not lost by it.
+  const { add } = m.store;
+  m.store.add = async () => { throw new Error("full"); };
+  expect((await again.note("free", "x", "")).ok).toBe(false);
+  m.store.add = add;
+  expect((await again.note("free", "x", "")).ok).toBe(true);
+  expect((await lines())[0]!.number).toBe(RECORD_MOST + 9);
+  // Turning Angus off leaves it.
+  await again.forget();
+  expect((await lines()).length).toBe(2);
 });

@@ -1,8 +1,8 @@
-package ossys:desktop@0.3.0;
+package ossys:desktop@0.4.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
-/// !Boot).
+/// !Boot); and the system's modules may ask, as Net does before it clears Angus's record.
 ///
 /// The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each
 /// shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it
@@ -53,6 +53,10 @@ interface consent {
     run-command-writing,
     /// `command`, `folder`, `to`: a command that is not confined, started in the folder: it can do all that the user can.
     run-command-free,
+    /// `done`: how many things it has done for one request (0.4). Whether it may go on: that allows none of them.
+    go-on,
+    /// No details: the record of what Angus did is to be cleared (0.4). Asked by the Net module, which keeps it.
+    clear-record,
   }
 
   record detail { name: string, value: string }

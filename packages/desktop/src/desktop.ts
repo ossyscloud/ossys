@@ -376,7 +376,7 @@ function menuFits(inside: HTMLElement): void {
 
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
-const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act",
+const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act", "window-place", "window-room",
   "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
 
 /** What says how a canvas is shown, which is one thing in its window and another filling the screen (full-screen.ts). */
@@ -1848,6 +1848,9 @@ export class Desktop {
         return;
       }
       case "window-act": return this.#act(command.id, command.act);
+      case "window-place": return this.#place(command.id, command);
+      case "window-room":
+        return (this.#send as (event: ScreenEvent) => void)({ type: "window-room", ask: command.ask, width: this.#windows.clientWidth, height: this.#windows.clientHeight, phone: this.#touch?.small === true, seen: document.visibilityState === "visible" });
       // (Desktop 0.29.0, for RISC OS's windows: a press that leaves a canvas where it is in the stack; a pane; a menu at a place.)
       case "window-click-raise": return void this.#open.get(command.id)?.el.classList.toggle("stays", !command.raise);
       case "window-density": {
@@ -5575,6 +5578,41 @@ export class Desktop {
     if (this.#open.get(lead)?.iconised) this.#restore(lead);
     // ("keyboard": the focus of a window a press does not raise, which does not raise it either.)
     this.#focus(id, act !== "keyboard");
+  }
+
+  /**
+   * Puts a window's frame at a place, in a size (windows.wit, `place`): shown, above the others, but the keyboard stays where
+   * it is and the window that has it stays above it.
+   */
+  #place(asked: number, to: { x: number; y: number; width: number; height: number }): void {
+    const group = this.#open.get(asked)?.group;
+    // (Not where the tab in front has the keyboard: it would be hidden with it.)
+    if (group && group.active !== asked && group.active !== this.#focused) this.#show(group, asked);
+    const id = group?.active ?? asked, win = this.#open.get(id);
+    if (!win || this.#touch?.small || this.#full.fills(id)) return;
+    const { el } = win, room = { w: this.#windows.clientWidth, h: this.#windows.clientHeight };
+    if (win.iconised) {
+      this.#windows.querySelector(`.iconised[data-iconised="${id}"]`)?.remove();
+      win.iconised = false;
+      el.hidden = false;
+      if (this.#panes.size) this.#panesFollow(id);
+    }
+    if (![-1, this.#workspace].includes(Number(el.dataset.workspace ?? 0))) this.#moveToWorkspace(id, this.#workspace);
+    let { x, y } = to;
+    // (One that keeps its size: in the middle.)
+    if (el.classList.contains("fixed")) { x += Math.max(0, (to.width - el.offsetWidth) / 2); y += Math.max(0, (to.height - el.offsetHeight) / 2); }
+    else this.#fit(win, Math.min(to.width, room.w), Math.min(to.height, room.h));
+    // (All of it in the room where it can be, its title bar always.)
+    el.style.left = `${Math.round(Math.max(0, Math.min(x, room.w - el.offsetWidth)))}px`;
+    el.style.top = `${Math.round(Math.max(0, Math.min(y, room.h - el.offsetHeight)))}px`;
+    this.#was.delete(id);
+    el.style.zIndex = String(++this.#top);
+    this.#raiseTransients(id);
+    const front = this.#focused === null || this.#focused === id ? undefined : this.#open.get(this.#focused);
+    if (front && !front.el.classList.contains("popup")) { front.el.style.zIndex = String(++this.#top); this.#raiseTransients(this.#focused!); }
+    this.#holdSecret();
+    requestAnimationFrame(() => { this.#resizers.get(id)?.(); this.#changed(id); });
+    this.#changed(id);
   }
 
   /** Something the window list shows changed for these windows (a frame's tabs all count): the Wimp module hears at once. */
