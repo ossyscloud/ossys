@@ -215,9 +215,11 @@ body[data-view="desktop"] #boot { display: none; }
 /* (Rows as high as what is in them: in a form taller than it may be, one with a least height would be made as low as that, its text over the next.) */
 .form-body { display: grid; gap: 6px; grid-auto-rows: max-content; max-height: calc(100vh - 190px); overflow-y: auto; }
 .form-body .with-button { display: flex; gap: 8px; align-items: end; }
-.form-body .side-by-side { display: flex; gap: 8px; align-items: stretch; }
-.form-body .side-by-side > fieldset.control.radio { flex: 1 1 0; min-width: 0; min-height: 5.5em; max-height: 11em; overflow-y: auto; align-content: start; }
-.form-body .side-by-side > .between { display: grid; gap: 6px; align-content: center; }
+/* (Two lists with what moves a row from one to the other, one above the other: beside each other they made the pane far wider than
+   the others, or their rows too narrow to read.) */
+.form-body .side-by-side { display: flex; flex-direction: column; gap: 8px; width: 36em; }
+.form-body .side-by-side > fieldset.control.radio { min-width: 0; min-height: 4em; max-height: 14em; overflow-y: auto; align-content: start; overflow-wrap: anywhere; }
+.form-body .side-by-side > .between { display: flex; gap: 8px; justify-content: center; }
 .form-body .side-by-side > .between > button.here { padding: 2px 10px; border: 1px solid var(--edge-colour); white-space: nowrap; }
 /* (A list with its button: the group fills the row and scrolls when it holds many; the button at its top.) */
 .form-body .with-button:has(> fieldset.control.radio) { align-items: start; }
@@ -725,7 +727,7 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] .window:is([data-kind="box"], [data-kind="save"], [data-kind="form"], .fixed, [data-transient]):not(.popup) > .content { max-width: 100%; box-sizing: border-box; min-width: 0; min-height: 0; overflow: auto; }
 #desktop[data-small] .window.fixed canvas { touch-action: pan-x pan-y; }
 #desktop[data-small] .form-body:not(.placed) { grid-template-columns: minmax(0, 1fr); }
-#desktop[data-small] .form-body:not(.placed) :is(p.wrap, .with-button:has(p.wrap)) { width: auto; }
+#desktop[data-small] .form-body:not(.placed) :is(p.wrap, .with-button:has(p.wrap), .side-by-side) { width: auto; }
 #desktop[data-small] .form-body:not(.placed) :is(.control, input[type="text"], input[type="password"]) { min-width: 0; }
 /* Close, the title, and the tool that shows the window switcher (at the other end from close): nowhere to go back or be
    iconised to, no size to toggle. */

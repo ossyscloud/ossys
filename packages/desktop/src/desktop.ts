@@ -626,7 +626,7 @@ export class Desktop {
    * Whose each window is (ADR 0135): what the Wimp module said of its owner, and the marks drawn from it: in its title
    * bar, at its corner while it has none, and the frame of a system window asking a secret. Never anything the program said.
    */
-  readonly #owners = new Map<number, { owner: Owner | null; bar: HTMLElement; corner?: HTMLElement; ring?: HTMLElement }>();
+  readonly #owners = new Map<number, { owner: Owner | null; bar: HTMLElement; corner?: HTMLElement }>();
   /** Whether the theme in effect has been tried on probe windows (marksSurvive), or waits for the desktop to be shown. */
   #marksTried = false;
   /** The last press on the page: when, and in which window (none: elsewhere). */
@@ -2604,7 +2604,7 @@ export class Desktop {
       // rest are the row at the foot.)
       const here = c.kind === "button" && c.options?.[0] === "here", before = body.lastElementChild as HTMLElement | null;
       // (And "between": the buttons stand in a column between the control listed before them and the one after, the
-      // three side by side: two lists, and what moves a row from one to the other.)
+      // three kept together as one row of the form (the page's sheet stacks them): two lists, and what moves a row from one to the other.)
       const open = before?.classList.contains("side-by-side") && before.dataset.open === "1" ? before : null;
       if (c.kind === "button" && c.options?.[0] === "between" && before) {
         el.classList.add("here");
@@ -2960,8 +2960,8 @@ export class Desktop {
   /** A window's frame: title bar, close button, resize corner. `resized` is called as its content changes size. */
   /**
    * What the Wimp module (or the page, for its own windows) says of a window's owner, drawn in its marks (ADR 0135):
-   * the title bar's always, the corner's while it has no title bar, and for a system window asking a secret its frame,
-   * which also holds it above every program's window while it has the keyboard.
+   * the title bar's always, the corner's while it has no title bar, and a system window
+   * asking a secret is held above every program's window while it has the keyboard.
    */
   #setOwner(id: number, owner: Owner, who?: number): void {
     const marks = this.#owners.get(id);
@@ -2971,10 +2971,6 @@ export class Desktop {
     if (who !== undefined) this.#ownerWho.set(id, who);
     drawOwner(marks.bar, owner);
     if (marks.corner) drawOwner(marks.corner, owner);
-    const win = this.#open.get(id);
-    if (owner.system && owner.secret) {
-      if (!marks.ring) { marks.ring = ownerHost("ring"); win?.el.append(marks.ring); }
-    } else if (marks.ring) { marks.ring.remove(); delete marks.ring; }
     this.#placeMarks(id);
     this.#full.redraw(id);
     this.#holdSecret();
@@ -3007,8 +3003,8 @@ export class Desktop {
   ownerOf(id: number): string { return ownerWords(this.#owners.get(id)?.owner ?? null); }
 
   /**
-   * Tries the theme in effect on probe windows (marksSurvive, owner-mark.ts): one under which a window's mark or the
-   * frame of a system window asking a secret cannot be seen is not kept, the page's own look taking its place, and
+   * Tries the theme in effect on probe windows (marksSurvive, owner-mark.ts): one under which a window's mark
+   * cannot be seen is not kept, the page's own look taking its place, and
    * the user is told. Tried again when the desktop is first shown, if it was not shown when the theme came.
    */
   #tryMarks(name: string): void {

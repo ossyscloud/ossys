@@ -949,6 +949,10 @@ print("".join(pick(t(S, f, no=no), want) for want in ("card", "processor") for f
 print(pick(t(S, [1000, 20, 9]), tokens=50), pick(t(S, [1000, 20, 9]), tokens=5000), pick(t(S, [1000, 20, 30]), tokens=1000), pick(t(S, [1000, 20, 30]), tokens=1000, held=False))
 for r, want in ((t(S, quick), ""), (t(S, bit, "battery"), ""), (t(S, same), ""), (t(S, bad), ""), (t(S, bad), "card"), (t(S, quick), "processor"), (t(S, quick, no="it failed: lost"), "card"), (t([4, 2, 9], None, "", card="none: programs may not: the tick is off"), ""), (None, "")):
     print(" | ".join(x for x in l.described(r, want) if not x.startswith("Tested")))
+# Another card is spoken of only for one that looks built into an Intel processor, under Chrome or Edge on Windows.
+print("".join("ny"[l.may_have_faster(f'graphics card: maker "{m}", kind "{k}"\n' + (f"browser: {b}\n" if b else ""))] for m, k, b in (
+    ("intel", "gen-12lp", "Chrome 160 on Windows"), ("intel", "xe-lpg", "Edge 160 on Windows"), ("intel", "xe-2hpg", "Chrome 160 on Windows"), ("nvidia", "ampere", "Chrome 160 on Windows"),
+    ("amd", "rdna-2", "Chrome 160 on Windows"), ("intel", "gen-12lp", "Chrome 160"), ("intel", "gen-12lp", "Firefox 160 on Windows"), ("intel", "gen-12lp", ""))))
 # Kept with what it holds for: another card, browser or state of power, or 30 days, and it is none.
 on = {"power": "mains", "card": CARD}
 l.keep(t(S, quick)); l.keep(t(S, bad)); l.keep(t(S, bit, "battery")); print(len(l.results()["tests"]), l.known(on)["card"] == bad, l.known({**on, "power": ""}), l.known(on, time.time() + 31 * 86400), l.known({"power": "battery", "card": CARD})["card"] == bit)
@@ -1006,9 +1010,10 @@ print(a.converse(m, [{"role": "user", "text": "x"}], lambda t: None, stop)["end"
       "Uses the processor: 3.2 times faster than the graphics card (acme one) here. | The processor reads 75 words a second and writes 15; the graphics card reads 38 words a second and writes 4.",
       "Uses the graphics card (acme one), as you chose: 3.2 times slower than the processor here. | The processor reads 75 words a second and writes 15; the graphics card reads 38 words a second and writes 4.",
       "Uses the processor, as you chose: the graphics card (acme one) is 2.9 times faster here. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
-      "You chose the graphics card, but it cannot be used. | Uses the processor. The graphics card was tried and is not used: it failed: lost. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
+      "You chose the graphics card, but it cannot be used. | Uses the processor. The graphics card (acme one) was tried and is not used: it failed: lost. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
       "Uses the processor. | The graphics card was not tried: programs may not use it. The tick is in Configure, System, Graphics card. | The processor reads 3 words a second and writes 2. | That is slow: a page read and answered takes about 4 minutes. A company's model, or a server of yours, answers sooner.",
       "How fast it is here is tested at your first question: under a minute, once. | The faster is then used, the processor or the graphics card.",
+      "yynnnnnn",
       "2 True None None True", "None",
       String.raw`['1.02 GB', '2.1 GB', '1.02 GB'] blk\.6\.ffn_down None 2 0 []`,
       "well | All of it. stop | processor card | ", "well | All of it. stop |  | ",

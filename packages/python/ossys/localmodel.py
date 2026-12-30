@@ -154,6 +154,13 @@ def card_name(info):
     return "" if info.startswith("none: ") else " ".join(filter(None, re.findall(r'"([^"]*)"', info.split("\n")[0])))
 
 
+def may_have_faster(info):
+    """Whether Chrome or Edge on Windows may have given programs the slower of two cards: the one reported looks built into an
+    Intel processor, by its maker and kind (Intel's cards of their own are the "hpg" kinds and "gen-12hp"). Not that there is another."""
+    card = re.search(r'maker "intel", kind "([^"]*)"', info)
+    return bool(card) and not card[1].endswith(("hpg", "gen-12hp")) and bool(re.search(r"^browser: (Chrome|Edge) \d+ on Windows$", info, re.M))
+
+
 def failure(errors):
     """What went wrong with the graphics card, from what the program said ("...Device error! Reason: 3, Message: a buffer of...")."""
     line = next((line for line in errors.splitlines() if "webgpu" in line.lower() and re.search("rror|ail|lost|timed out", line)), "")
@@ -320,7 +327,7 @@ def described(tested, want=""):
     ratio = f"{max(times, 1 / times):.1f}".removesuffix(".0") if fast else ""
     chosen = ", as you chose" if want == ("card" if use else "processor") else ""
     if tested["no"]:
-        out = [f"Uses the processor{chosen}. The graphics card was tried and is not used: {tested['no']}."]
+        out = [f"Uses the processor{chosen}. {card[0].upper()}{card[1:]} was tried and is not used: {tested['no']}."]
     elif why:
         out = [f"Uses the processor{chosen}.", "The graphics card was not tried: programs may not use it. The tick is in Configure, System, Graphics card."
                if "the tick" in why else f"The graphics card was not tried: {why}."]

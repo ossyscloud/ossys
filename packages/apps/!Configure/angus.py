@@ -68,6 +68,9 @@ LOCAL = {"": "The quicker: right for short questions and for rewording or summin
          "larger": "The better of the two at sums, dates and reasoning, and about half as fast. It can still be wrong."}
 
 
+FLAG = "chrome://flags/#force-high-performance-gpu"  # (no page can open it: it is copied)
+
+
 def local(m):
     return f"{m.title} ({m.gb})"
 
@@ -171,6 +174,11 @@ class Form:
             out += [{"kind": "heading", "name": "speed", "label": "Its speed here"},
                     {"kind": "choice", "name": "by", "label": "Answers by", "value": dict(BY).get(by, "Automatic"), "options": [w for _, w in BY]}]
             out += lines("speed-note", [line for t in localmodel.described(tested, by) for line in textwrap.wrap(anguslib.show(t), 95)])
+            # (OSSys cannot choose the card; on Windows the browser may have given the slower of two.)
+            if tested and localmodel.may_have_faster(tested["on"]["card"]):
+                out += lines("card-note", ["If this computer has a second, faster graphics card, set this to Enabled and start the browser again:", FLAG])
+                out += [{"kind": "button", "name": "copy-flag", "label": "Copy the address", "options": ["here"]},
+                        {"kind": "button", "name": "card-help", "label": "Help on the card"}]
         if provider not in ("none", "inside"):
             out += lines("key-note", ["The key is sealed in this browser, and sent only to that address.", "No program can read it, Angus included. Log out forgets it."])
         if self.said:
@@ -318,6 +326,11 @@ class Form:
                 self.say("What was downloaded is deleted." if n else "There is nothing to delete.")
             except OSError as e:
                 self.say(f"It could not be deleted: {e.strerror or e}.")
+        elif kind == "form-button" and text == "copy-flag":
+            wimp.set_clipboard(FLAG)
+            self.say("The address is copied: paste it into the browser's address bar.")
+        elif kind == "form-button" and text == "card-help":
+            helppage.open_page("Ask.html")
         elif kind == "form-button" and text == "speed-test":
             # (By Angus itself, whose window says how it goes and has Stop.)
             if self.save():
