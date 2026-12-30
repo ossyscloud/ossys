@@ -49,7 +49,7 @@ const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
 // attach, which the kernel says (`ProcessInit.attach`: some program has been granted that in this session), since a
 // program that runs can load nothing. Its object is made only for the first two, and at an attach. Stop points,
 // stops.ts and its reader of DWARF: only for a program started traced whose tracer asked for them, which the mark's
-// last character says; for its threads, whose image says; and for one started, while a tracer may attach, with
+// last character says; for the threads of one that has them, whose image says; and for one started, while a tracer may attach, with
 // OSSYS_DEBUGGABLE=1, so that it can be stopped at its lines when one does. ADR 0150.)
 const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);
 const loadStops = () => import("./stops.ts").then((m) => m.Traced);
@@ -109,8 +109,8 @@ function tracedStart(state: Uint8Array | undefined): number {
   for (let i = 0; i < TRACED.length; i++) if (state[i] !== TRACED.charCodeAt(i)) return 0;
   return state[TRACED.length] === 0x31 ? 2 : 1;
 }
-/** Whether a program is to have stop points though nothing traces it yet: it was started so, and a tracer may come. (Not one with threads, which is not attached to.) */
-const debuggable = (init: ProcessInit): boolean => init.attach === true && !init.memory && !init.fork && init.env.some(([k, v]) => k === "OSSYS_DEBUGGABLE" && v === "1");
+/** Whether a program is to have stop points though nothing traces it yet: it was started so, and a tracer may come. */
+const debuggable = (init: ProcessInit): boolean => init.attach === true && !init.thread && !init.fork && init.env.some(([k, v]) => k === "OSSYS_DEBUGGABLE" && v === "1");
 /** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
 const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
 

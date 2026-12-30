@@ -160,7 +160,7 @@ static const char *signame(int sig) {
 /* The programs traced: with -f, the first and those it and they start. `entered`: 1 inside a call whose line is begun,
    2 if that line was broken off. `begun`: the one whose line is begun and not ended, which anything else breaks off. */
 static struct tracee { pid_t pid; int entered, deferred; const struct call *call; pid_t of; } tracees[32], threads[256], *begun; // (a thread but the first: the process it is `of`)
-static int follow;
+static int follow, several; // (with several threads every line says whose it is)
 
 static struct tracee *tracee(pid_t pid, int make) {
   struct tracee *spare = NULL;
@@ -181,7 +181,6 @@ static struct tracee *thread(struct tracee *t, pid_t tid) {
 /* A line of `t` begins, or (`resume`) goes on: another's that is begun is broken off, and so is its own unless it goes on. */
 static void line(struct tracee *t, int resume) {
   if (begun && (begun != t || !resume)) { fputs(" <unfinished ...>\n", out); begun->entered = 2; begun = NULL; }
-  static int several;
   if (t->of) several = 1;
   if (begun != t && (follow || several)) fprintf(out, "[pid %d] ", (int)t->pid);
 }
@@ -282,7 +281,14 @@ traced:
       set.iov_len = sizeof regs;
       if (ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set) == 0) {
         t = thread(t, (pid_t)regs.tid);
-        if (!t->entered) {
+        struct __ptrace_syscall_info info = { 0 };
+        if (!t->entered && attach > 0) ptrace(PTRACE_GET_SYSCALL_INFO, child, sizeof info, &info);
+        if (info.op == PTRACE_SYSCALL_INFO_EXIT) {
+          // (A call it, or this thread of it, was in when it was attached to: its result is all there is to show.)
+          line(t, 0);
+          if (regs.ret < 0 && regs.ret > -4096) fprintf(out, "<... %s resumed> ) = -1 %s\n", find(regs.nr)->name, strerror((int)-regs.ret));
+          else fprintf(out, "<... %s resumed> ) = %ld\n", find(regs.nr)->name, regs.ret);
+        } else if (!t->entered) {
           line(t, 0);
           t->call = find(regs.nr);
           fprintf(out, "%s(", t->call->name);
@@ -312,6 +318,10 @@ traced:
         ptrace(PTRACE_GETEVENTMSG, child, 0, &message);
         line(t, 0);
         fprintf(out, "fork() = %lu\n", message);
+      } else if (event == PTRACE_EVENT_STOP) {
+        struct ptrace_ossys_thread two[2];
+        struct iovec threads_ = { two, sizeof two };
+        if (ptrace(PTRACE_GETREGSET, child, NT_OSSYS_THREADS, &threads_) == 0 && threads_.iov_len == sizeof two) several = 1;
       }
     } else if (stop != SIGTRAP) {
       siginfo_t info;

@@ -94,8 +94,9 @@ program as it starts, so there are none, and the debugger says so, unless you st
 <pre>OSSYS_DEBUGGABLE=1 ./prog &amp;
 debug -p $!</pre>
 <p>Such a program runs more slowly, as one does in the debugger, and so do the programs it starts that were built for debugging.
-<code>kill</code> or <code>quit</code> leaves the program running. A program with threads cannot be attached to: start it
-in the debugger. In <code>lldb</code> the command is <code>attach -p 123</code>, and <code>detach</code> leaves the
+<code>kill</code> or <code>quit</code> leaves the program running. A program with threads stops as a whole, as under
+the debugger, and <code>info threads</code> shows where each is: this is how to see why a program hangs. A thread that is
+computing may be listed as still running, if nothing in its code lets it be stopped. In <code>lldb</code> the command is <code>attach -p 123</code>, and <code>detach</code> leaves the
 program running.</p>
 <p>No program may look into another until you allow it: at the Supervisor's prompt type
 <code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.

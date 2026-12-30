@@ -1,5 +1,5 @@
-// A program with threads to be debugged (ports.test.ts; tests/e2e/llvm.spec.ts has clang in OSSys build it). One thread
-// sleeps on a condition, one spins with no call, two take turns at a lock, and one starts and ends meanwhile.
+// Threads to be debugged (ports.test.ts, llvm.spec.ts): one sleeps, one spins, two take turns; "wait": once a byte is read.
+#include <unistd.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +7,7 @@
 struct job { int id, rounds; long sum; };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ready = PTHREAD_COND_INITIALIZER;
-static volatile int done, spun;
+static volatile int done, spun, held;
 static int turns;
 
 static void turn(struct job *job, int round) {
@@ -17,7 +17,7 @@ static void turn(struct job *job, int round) {
   pthread_mutex_unlock(&lock);
 }
 static void *work(void *arg) {
-  struct job *job = arg;
+  struct job *job = arg; while (held) usleep(10000);
   for (int round = 1; round <= job->rounds; round++)
     turn(job, round);
   return NULL;
@@ -43,11 +43,11 @@ static void *crash(void *arg) {
 }
 int main(int argc, char **argv) {
   struct job jobs[2] = { { 1, 4, 0 }, { 10, 4, 0 } };
-  int count = 0, woken = 0, zero = 0;
+  int count = 0, woken = 0, zero = 0; held = argc > 1 && argv[1][0] == 'w';
   pthread_t t[4], last;
   pthread_create(&t[0], NULL, sleeper, &woken);
   pthread_create(&t[1], NULL, spin, &count);
-  for (int i = 0; i < 2; i++) pthread_create(&t[2 + i], NULL, work, &jobs[i]);
+  for (int i = 0; i < 2; i++) pthread_create(&t[2 + i], NULL, work, &jobs[i]); if (held) { read(0, &zero, 1); zero = held = 0; }
   for (int i = 0; i < 2; i++) pthread_join(t[2 + i], NULL);
   pthread_mutex_lock(&lock);
   done = 1;
@@ -57,6 +57,6 @@ int main(int argc, char **argv) {
   pthread_join(t[1], NULL);
   printf("sums %ld %ld, turns %d, spun %d\n", jobs[0].sum, jobs[1].sum, turns, spun);
   fflush(stdout);
-  if (argc > 1) { pthread_create(&last, NULL, crash, &zero); pthread_join(last, NULL); }
+  if (argc > 1 && argv[1][0] != 'w') { pthread_create(&last, NULL, crash, &zero); pthread_join(last, NULL); }
   return argv[0] == NULL;
 }
