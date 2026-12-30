@@ -26,6 +26,7 @@ Not yet released. This section is not shown on the public page.
 - No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
+- WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
 
 - Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
 - OSSys's questions about Angus always have the buttons No and Yes.
