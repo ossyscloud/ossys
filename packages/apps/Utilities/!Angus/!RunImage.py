@@ -30,8 +30,10 @@ sys.path.insert(0, APP)
 
 import actions  # noqa: E402
 import anguslib as a  # noqa: E402
+import ask  # noqa: E402
 import changes  # noqa: E402
 import plan  # noqa: E402
+import quick  # noqa: E402
 import record  # noqa: E402
 import talking  # noqa: E402
 import ossys  # noqa: E402
@@ -39,7 +41,7 @@ from ossys import localmodel, toolbox, wimp  # noqa: E402
 
 esc = a.esc
 BASE = "/angus/doc"
-CLAIM, WAKE, TEST = "angus-app", "angus:wake", "angus:test"     # (TEST: Configure asks for the speed to be tested)
+CLAIM, WAKE, TEST, ASK = "angus-app", "angus:wake", "angus:test", "angus:ask"     # (TEST: Configure asks for the speed to be tested. ASK: the Ask bar's key was pressed, as Tasks says)
 HELP = "/apps/Docs/Angus.html"
 SECTION = "/apps/!Configure/Sections/Angus.json"
 IDLE = 600          # seconds after which the model inside OSSys is let go
@@ -120,11 +122,11 @@ class Main(Window):
     def typed(self):
         return dict(self.window.get_values()).get("message", "")
 
-    def bar(self, empty=False):
+    def bar(self, empty=False, value=""):
         """The field and the buttons. What is being written stays as it is, but once it was sent (`empty`)."""
         self.answering = bool(self.app.work or self.app.reading)
         wimp.set_bottom_bar(self.window, [
-            {"kind": "field", "name": "message", "label": "Write to Angus", "value": "", "options": ["lines", "focus", *([] if empty else ["keep"])]},
+            {"kind": "field", "name": "message", "label": "Write to Angus", "value": value, "options": ["lines", "focus", *([] if empty or value else ["keep"])]},
             {"kind": "button", "name": "stop" if self.answering else "send", "label": "Stop" if self.answering else "Send"},
             {"kind": "button", "name": "show", "label": "Show a file..."},
             {"kind": "button", "name": "window", "label": "Show a window..."},
@@ -304,14 +306,76 @@ class Changes(Window):
         self.window.set_status(f"Old contents are kept for {changes.KEEP_DAYS} days, and {changes.KEEP_MOST // 1_000_000} MB of them")
 
 
+Bar = ask.window(Window)
+
+
+class Doer:
+    """What the Ask bar's rows do that needs the program: the user's own acts, so nothing is asked and nothing recorded; a setting can be put back."""
+
+    def __init__(self, app):
+        self.app, self.configure, self.browse, self.copy = app, app.configure, app.browse, wimp.set_clipboard
+
+    def find(self, words):
+        start(["/bin/python", "/apps/Utilities/!Find/!RunImage.py", "/home", words])
+
+    def changed(self, label, old, new):
+        self.app.kept.set(self.app.desk, label, old, new)
+        if self.app.changed:
+            self.app.changed.render()
+
+
 class Angus(talking.Talker):
     def __init__(self):
         super().__init__()
         self.tb = toolbox.load(os.path.join(APP, "Res"))
         self.claim = wimp.claim_files([CLAIM])
-        self.main = self.talks = self.recorded = self.changed = self.choosing = self.busy = None
+        self.main = self.talks = self.recorded = self.changed = self.choosing = self.busy = self.bar = None
+        self.doer = Doer(self)
         self.boxes, self.sheets, self.undos, self.windows = {}, {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.cleared, self.all_yeses = False, 0, False, False
+
+    # -- The Ask bar --
+
+    def ask_bar(self):
+        if self.bar is None:
+            self.look()
+            self.bar = Bar(self)
+        else:
+            self.bar.again()
+
+    def close_ask(self):
+        if self.bar:
+            self.bar.close()
+            self.bar = None
+
+    def asks(self, text):
+        """The row that asks: at the foot, and the only one for a question."""
+        if self.settings["provider"] == "none":
+            return quick.Row("ask", "Questions need a model: choose one in Configure...", "none is chosen", self.configure)
+        try:
+            pasted = self.bar.window.was_pasted("ask") is not False
+        except (ossys.Error, ossys.CallError, AttributeError):
+            pasted = True
+        return quick.Row("ask", "Ask Angus", f"sent{self.to_whom()}" if self.to_whom() else "the model inside OSSys: nothing is sent", lambda: self.question(text, pasted))
+
+    def do_row(self, row):
+        self.close_ask()        # (first, so that what a row opens has the keyboard, and not the window it goes back to)
+        try:
+            row.do()
+        except (actions.Refused, OSError, ossys.Error, ossys.CallError, LookupError) as e:
+            self.box(f"Not done: {row.does}.\n\n{getattr(e, 'strerror', None) or e}")
+
+    def question(self, text, pasted):
+        """A question typed in the bar: in the conversation that is open, else in a new one."""
+        if self.main is None and not self.work:
+            self.new()
+        self.show()
+        if self.work or self.reading:
+            if self.main.typed().strip():
+                return self.box("Angus is still busy with what was asked before, and something is written in its field already. This was not asked:\n\n" + a.one_line(text, 300))
+            self.main.bar(value=text)
+            return self.box("Angus is still busy with what was asked before. Your question is in its field: press Return there when it has finished.")
+        self.send(text, pasted)
 
     # -- What the user shows --
 
@@ -534,6 +598,8 @@ class Angus(talking.Talker):
         while not self.done.empty():
             self.finish(*self.done.get())
         self.gathered()
+        if self.bar:
+            self.bar.later()
         while not self.windows.empty():
             self.window_given(*self.windows.get())
         if self.cleared:
@@ -662,16 +728,19 @@ class Angus(talking.Talker):
         w = wimp.create_box("Message from Angus", a.show(message), field, ["Cancel", button] if button else ["OK"])
         self.boxes[w.id()] = (done, field is not None)
 
-    def configure(self):
+    def configure(self, section=SECTION):
         try:
-            if not wimp.offer_file(SECTION, "configure"):
-                start(["/bin/python", "/apps/!Configure/!RunImage.py", SECTION])
+            if not wimp.offer_file(section, "configure"):
+                start(["/bin/python", "/apps/!Configure/!RunImage.py", section])
         except OSError as e:
             self.box(f"Configure could not be started: {e.strerror or e}.")
 
     def help(self):
+        self.browse(HELP)
+
+    def browse(self, page):
         try:
-            start(["/bin/browse", HELP])
+            start(["/bin/browse", page])
         except OSError as e:
             self.box(f"The help page could not be opened: {e.strerror or e}.")
 
@@ -714,13 +783,15 @@ class Angus(talking.Talker):
         if e.name:
             do = {"main": self.show, "new": self.new, "stop": self.stop, "talks": self.show_talks, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
-        win = next((w for w in (self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
+        win = next((w for w in (self.bar, self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
         if kind == "file-offered":
             # (Any program may offer anything here: what is offered so is never taken for a file the user shows.)
             if event["text"] == WAKE:
                 self.woken = False
             elif event["text"] == TEST:
                 self.test()
+            elif event["text"] == ASK:
+                self.ask_bar()
             elif event["text"] == "/":
                 self.show()     # (Angus started again)
             else:
@@ -732,6 +803,15 @@ class Angus(talking.Talker):
             self.chosen(event)
         elif kind == "document-link" and win:
             win.link(event["text"])
+        elif win and win is self.bar and kind in ("form-changed", "form-button", "key-press"):
+            if kind == "form-changed":
+                win.changed()
+            elif kind == "key-press":
+                win.key(event["text"])
+            elif event["text"] == "cancel":
+                self.close_ask()
+            else:
+                win.chosen()
         elif kind == "form-button" and win is self.main and win:
             self.button(event["text"])
         elif kind == "key-press" and event["text"] == "Escape" and win is self.main and win:
@@ -759,7 +839,10 @@ class Angus(talking.Talker):
                 done(event["text"]) if field else done()
 
     def closed(self, win):
-        if win is self.talks:
+        if win is self.bar:
+            win.gone.set()
+            self.bar = None
+        elif win is self.talks:
             self.talks = None
         elif win is self.changed:
             self.changed = None
@@ -788,11 +871,14 @@ class Angus(talking.Talker):
 
 def main():
     # If Angus is already running, it shows its window and this one has nothing to do.
-    test = sys.argv[1:] == ["--test"]
-    if wimp.offer_file(TEST if test else "/", CLAIM):
+    test, bar = sys.argv[1:] == ["--test"], sys.argv[1:] == ["--ask"]
+    if wimp.offer_file(TEST if test else ASK if bar else "/", CLAIM):
         return
     app = Angus()
-    app.show()
+    if bar:
+        app.ask_bar()
+    else:
+        app.show()
     if test:
         app.test()
     app.loop()

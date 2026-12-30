@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import shutil
 import threading
 
@@ -68,16 +67,17 @@ class Gathered:
 
 
 class Held:
-    """One file, in a folder of its own that confined programs are lent to read. (With `with`: the folder goes at the end.)"""
+    """One file, in a folder of its own that the confined programs lent it can read, and no other confined one sees. (With `with`: the folder goes at the end.)"""
 
     def __init__(self, data, stopped=lambda: False):
-        self.where, self.stopped = f"/tmp/angus-{secrets.token_hex(8)}", stopped
+        self.where, self.stopped = "", stopped
         try:
-            os.mkdir(self.where, 0o700)
+            self.where = commands.place()
             with open(self.where + "/file", "wb") as f:
                 f.write(data)
         except OSError as e:
-            shutil.rmtree(self.where, ignore_errors=True)
+            if self.where:
+                shutil.rmtree(self.where, ignore_errors=True)
             raise x.Refused(f"It could not be copied, to be read: {e.strerror or e}.") from None
         self.file = self.where + "/file"
 

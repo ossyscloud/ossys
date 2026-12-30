@@ -1,4 +1,4 @@
-package ossys:desktop@0.45.0;
+package ossys:desktop@0.46.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -631,6 +631,8 @@ interface wimp {
     /// sends form-button, Shift-Return begins a new line, what is pasted keeps its lines; a button right after it stands beside
     /// it, and its label is shown in it while it is empty. `keep`: where the toolbar had a field of that name, what the
     /// user has written there stays, and `value` is not used; one of several lines is not made anew, so its caret and undo stay too.
+    /// Since 0.46 one of one line may have `arrows`: in a document window's toolbar, the arrows up and down pressed in it are the
+    /// owner's to hear, as key-press ("ArrowUp", "ArrowDown"), to choose from what it lists.
     set-toolbar: func(controls: list<control>);
     /// The same along the bottom of the window, below its contents and above its status line (0.45). A window may have both:
     /// their controls' names are then all different, and get-values gives them all.

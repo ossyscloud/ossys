@@ -3,7 +3,7 @@ import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Client, type 
 import { Kernel, type ModuleDefinition } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
-import fileswitch, { leadsToOwn, reachOf, splitAbsolute } from "../src/fileswitch.ts";
+import fileswitch, { leadsToOwn, lend, reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import { ChangeQueue, QUEUE_LIMIT } from "../src/watches.ts";
 
@@ -291,6 +291,20 @@ describe("a confined caller's reach", () => {
     // (ADR 0178: the system's scratch in /tmp and npm's cache, and /run, which no personality's manifest names. The rest of /tmp is everyone's.)
     expect([at(linux, "/tmp/.npm"), at(linux, "/tmp/.NPM/_npx/x"), at(linux, "/tmp/.ossys/x"), at(linux, "/run/cron-session")]).toEqual([null, null, null, null]);
     expect([at(linux, "/tmp"), at(linux, "/tmp/.npmx"), at(linux, "/tmp/.ossys-shm/a"), at(linux, "/tmp/.X11-unix/X0"), at(linux, "/tmp/a/.npm"), at(undefined as never, "/tmp/.npm/x")]).toEqual(["rw", "rw", "rw", "rw", "rw", "rw"]);
+    // But for what the system lends one tree from there (ADR 0185): it alone, as lent, as spelt, with nothing beside it; and no loan of what is above it opens any.
+    const tree = (files: [string, boolean][], ...loans: [string, boolean][]) => {
+      const caller = { confined: { name: "t", files } };
+      for (const [path, writable] of loans) lend(caller.confined as never, splitAbsolute(path)!, writable, 99);
+      return caller as never;
+    };
+    const place = "/tmp/.ossys/lent/angus-1", inTmp: [string, boolean][] = [["/tmp", true]], reader = tree([], [place, false]), command = tree(inTmp, [place, true]);
+    const above = tree(inTmp, ["/tmp/.ossys", true], ["/tmp/.ossys/lent", true], ["/tmp/.ossys/other", true], ["/tmp/.ossys/lentil/x", true], ["/tmp/.npm/x", true], ["/tmp/.ossys/LENT/angus-1", true]);
+    const paths = [place, `${place}/file`, "/tmp/.ossys/lent", "/tmp/.ossys", `${place}2`, "/tmp/.ossys/lent/ANGUS-1", "/tmp/.OSSYS/lent/angus-1/file", "/tmp/.ossys/x", "/tmp/.ossys/lent/angus-2/file", "/tmp/.npm/x"];
+    expect(paths.map((p) => at(reader, p))).toEqual(["ro", "ro", "pass", "pass", null, null, null, null, null, null]);
+    expect(paths.map((p) => at(command, p))).toEqual(["rw", "rw", "pass", "pass", null, null, null, null, null, null]);
+    for (const other of [linux, above, tree(inTmp, ["/tmp/.ossys/lent/angus-3", true])]) expect(paths.filter((p) => ![null, "pass"].includes(at(other, p)))).toEqual([]);
+    expect([paths.map((p) => at(linux, p)), paths.map((p) => at(above, p))].flat().filter(Boolean)).toEqual([]);
+    expect([at(reader, "/tmp"), at(reader, "/tmp/x"), at(command, "/tmp"), at(command, `${place}/!App/!Boot`)]).toEqual(["pass", null, "rw", "ro"]);
     // (The directories on the way to its own may be made by it, nothing beside them.)
     expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
     // What unconfined programs act on unasked (ADR 0169): every dot-name at the top of /home, by any spelling, but a

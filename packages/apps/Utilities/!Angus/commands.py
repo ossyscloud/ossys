@@ -217,6 +217,17 @@ def watch(end, wait, read, stopped, marked=False, out=None, seconds=None):
     return out, status[0] if status else None, why
 
 
+LENT = "/tmp/.ossys/lent"       # where no confined program sees anything but what it was itself lent there (FileSwitch, ADR 0185)
+
+
+def place():
+    """A new folder, empty, that only the confined programs it is lent to will see. Raises OSError."""
+    os.makedirs(LENT, 0o700, exist_ok=True)
+    where = f"{LENT}/angus-{secrets.token_hex(8)}"
+    os.mkdir(where, 0o700)
+    return where
+
+
 def hold(starter, args, lent, env, cannot, apart=False):
     """Starts one of OSSys's own starters, which the kernel confines whoever runs it, with folders lent to it, [(folder, whether it may write there)].
     (what waits for it, what ends all of it, its output, its errors where they are `apart`). Raises Refused, `cannot` with why in it: nothing was run."""
@@ -248,9 +259,9 @@ def hold(starter, args, lent, env, cannot, apart=False):
 
 def confined(command, folder, writing, stopped):
     """Runs a command confined: what `watch` gives. `folder`: "none", or one that has been looked at. Raises Refused: nothing was run."""
-    cannot, own = "Commands cannot be confined here{}, so it was not run.", f"/tmp/angus-{secrets.token_hex(8)}"
+    cannot, own = "Commands cannot be confined here{}, so it was not run.", ""
     try:
-        os.mkdir(own, 0o700)
+        own = place()
         env = [("PATH", "/bin:/usr/bin"), ("HOME", own), ("TMPDIR", own), ("USER", "user"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PAGER", "cat"), ("GIT_PAGER", "cat"),
                ("GIT_TERMINAL_PROMPT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")]
         wait, end, r, _ = hold(STARTER, [own if folder == "none" else folder, command], [(own, True), *([] if folder == "none" else [(folder, writing)])], env, cannot)
@@ -259,7 +270,8 @@ def confined(command, folder, writing, stopped):
     except OSError as e:
         raise x.Refused(cannot.format(f" ({e.strerror or type(e).__name__})")) from None
     finally:
-        shutil.rmtree(own, ignore_errors=True)
+        if own:
+            shutil.rmtree(own, ignore_errors=True)
     if out.first != b"+" and not why:
         raise x.Refused(cannot.format(f" ({out.text()[0][:200] or 'it did not start'})"))
     return out, status, why

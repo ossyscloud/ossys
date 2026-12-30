@@ -12,6 +12,8 @@
     ["tick", "windows.tabs", "Tabs enabled (windows can share a frame)", "@style.windows.tabs", null],
     ["number", "desktop.workspaces", "Workspaces", "@style.desktop.workspaces", ["1", "9"]],
     ["choice", "windows.switch-key", "Switch between windows", "ctrl", [["Ctrl-` (held, with the key left of 1)", "ctrl"], ["Alt-`", "alt"]]],
+    ["choice", "windows.ask-key", "Open the Ask bar", "ctrl-shift-space", [["Ctrl-Shift-Space", "ctrl-shift-space"], ["Ctrl-Space", "ctrl-space"], ["Ctrl-Alt-Space", "ctrl-alt-space"], ["No key", "none"]]],
+    ["label", "", "The Ask bar opens applications, files and settings, and takes questions for Angus. Its key is kept from every program (LibreOffice has Ctrl-Shift-Space for a space that does not break): choose another here if you need it.", "", null],
     ["heading", "", "Mouse", "", null],
     ["radio", "mouse.submenus", "Submenus", "Pointer over submenu arrow opens", [["Pointer over submenu arrow opens", "hover"], ["Click to open submenu", "click"]]],
     ["radio", "mouse.pointer", "Pointer", "RISC OS's blue arrow", [["RISC OS's blue arrow", "riscos"], ["The system's own", "system"]]],

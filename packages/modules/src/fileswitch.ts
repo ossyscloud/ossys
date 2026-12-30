@@ -88,6 +88,22 @@ function ruleOf(files: readonly (readonly [string, boolean])[], abs: readonly st
 const BOOT = ["home", "!boot"];
 /* And (ADR 0178) npm's cache, whose packages the user's npm and npx run, and /tmp/.ossys, where the system's own programs keep scratch too large for /run. */
 const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], ["home", ".local", "share", "angus"], ["tmp", ".npm"], ["tmp", ".ossys"]];
+/**
+ * But for one thing beneath it (ADR 0185): `/tmp/.ossys/lent/<name>`, where the system puts what one confined tree alone is to have.
+ * A loan of just that, or of something beneath it, opens it to the tree it was lent to: as written, never in another spelling, and never by
+ * a loan of what is above it. On the way there the tree sees two directories with nothing in them but what it was lent. No other tree sees any of it.
+ */
+const LENT = ["tmp", ".ossys", "lent"];
+function lentThere(loans: readonly (readonly [string, boolean])[] | undefined, abs: readonly string[]): Reach {
+  let way = false;
+  for (const [path] of loans ?? []) {
+    const { exact } = partsOf(path);
+    if (exact.length <= LENT.length || !under(exact, LENT)) continue;
+    if (under(abs, exact)) return "rw"; // (or less: the loan itself says)
+    way ||= abs.length >= 2 && under(exact, abs);
+  }
+  return way ? "pass" : null;
+}
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
 /**
@@ -102,8 +118,11 @@ const under = (path: readonly string[], prefix: readonly string[]) => prefix.len
  * be put in place under another name first.
  */
 const dotted = (abs: readonly string[], folded: readonly string[]) => folded[0] === "home" && abs.length > 1 && (abs[1]!.startsWith(".") || folded[1]!.startsWith("."));
-function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
-  if (HIDDEN.some((h) => under(folded, h))) return null;
+function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[], loans?: readonly (readonly [string, boolean])[]): Reach {
+  if (HIDDEN.some((h) => under(folded, h))) {
+    const lent = lentThere(loans, abs);
+    if (lent !== "rw") return lent;
+  }
   const dot = dotted(abs, folded);
   if (!dot && !folded.includes("!boot")) return "rw";
   const boot = under(folded, BOOT);
@@ -141,7 +160,7 @@ export function reachOf(caller: Caller | undefined, abs: readonly string[]): Rea
   const exact = loans ? most(ruleOf(files, abs, false), ruleOf(loans, abs, false)) : ruleOf(files, abs, false);
   if (exact === null) return null;
   const folded = abs.map(foldName);
-  return least(least(exact, loans ? most(ruleOf(files, folded, true), ruleOf(loans, folded, true)) : ruleOf(files, folded, true)), capOf(files, abs, folded));
+  return least(least(exact, loans ? most(ruleOf(files, folded, true), ruleOf(loans, folded, true)) : ruleOf(files, folded, true)), capOf(files, abs, folded, loans));
 }
 
 /**
@@ -876,7 +895,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.4", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.5", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)

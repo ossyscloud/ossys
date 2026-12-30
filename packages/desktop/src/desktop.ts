@@ -469,6 +469,10 @@ const TRANSIENT = new Set(["box", "save", "form"]);
 const SWITCHABLE = new Set([...GROUPABLE, "form"]);
 /** How long the window switcher's key is held before its list shows (a quicker press and release only swaps to the window before). */
 const SWITCHER_SHOW_MS = 120;
+/** The Ask bar's key until windows.ask-key says another (ADR 0187). */
+const ASK_KEY = "ctrl-shift-space";
+/** What is typed after it is kept for the bar this long at most: its first opening starts a program. */
+const ASK_HOLD_MS = 15_000;
 /** The most workspaces there can be, and how long a drag's moves are gathered before the window list hears of them. */
 const MAX_WORKSPACES = 9;
 const MOVES_MS = 250;
@@ -771,6 +775,12 @@ export class Desktop {
   readonly #recent: number[] = [];
   #switch: { ids: number[]; at: number; el: HTMLElement | null; timer: ReturnType<typeof setTimeout> | null; tapped?: boolean } | null = null;
   #switchAlt = false;
+  /** The Ask bar's key, by its modifiers ("none": it has none), and whether it is down. */
+  #askKey = ASK_KEY;
+  #askUp = false;
+  /** What has been typed since that key, for the field that is on its way (null: nothing is waited for). */
+  #askHeld: string | null = null;
+  #askTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the switcher's key went down, so its key-up is the desktop's too. */
   #switchUp = false;
 
@@ -828,6 +838,53 @@ export class Desktop {
       if (s.el) this.#drawSwitcher();
     }
     return true;
+  }
+
+  /**
+   * The key that calls up the Ask bar (the option windows.ask-key; ADR 0187): the owner of the system's icon hears "ask". True
+   * if it was. A window that fills the screen keeps it, as the bar would open behind it. By where the key is, as what Space
+   * types with Shift is another character in some layouts; and never what an input method is in the middle of.
+   */
+  #askKeyDown(event: KeyboardEvent): boolean {
+    if (event.code !== "Space" || event.metaKey || event.isComposing || event.getModifierState("AltGraph")) return false;
+    if (`${event.ctrlKey ? "ctrl-" : ""}${event.altKey ? "alt-" : ""}${event.shiftKey ? "shift-" : ""}space` !== this.#askKey || this.#root.dataset.full !== undefined) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return true;
+    this.#askUp = true;
+    if (this.#menu) this.#closeMenu();
+    // (Though it be open already: it may be on its way out, and what is typed next would go to the window behind it. Its owner knows, and makes its field anew.)
+    this.#send({ type: "hotkey", name: "ask" });
+    this.#askHeld = "";
+    clearTimeout(this.#askTimer);
+    this.#askTimer = setTimeout(() => { this.#askHeld = null; }, ASK_HOLD_MS);
+    return true;
+  }
+
+  /** Whether a window is the system's own Angus's, by the kernel's account of its owner: any program may make a field with `arrows`, and none but the bar may be given what was typed for it. */
+  #isAngus(id: number): boolean {
+    const o = this.#owners.get(id)?.owner;
+    return o?.system === true && !o.confined && o.task === "Angus";
+  }
+
+  /** While the bar is on its way, what is typed is for it, and not for the program that still has the keyboard: a Return least of all, which is let fall. */
+  #askHolds(event: KeyboardEvent): boolean {
+    if (this.#askHeld === null || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const command = (event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph");
+    if (event.key === "Escape") this.#askHeld = null;
+    else if (event.key === "Backspace") this.#askHeld = [...this.#askHeld].slice(0, -1).join("");
+    else if ([...event.key].length === 1 && !command && !event.metaKey) this.#askHeld += event.key;
+    return true;
+  }
+
+  /** The Ask bar's key coming up is nobody else's either: not of the window with the keyboard by then. */
+  #askKeyUp(event: KeyboardEvent): void {
+    if (!this.#askUp || event.code !== "Space") return;
+    this.#askUp = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   /** A key coming up: the switcher's modifier let go chooses the window; the switcher's other keys are its own. */
@@ -1086,6 +1143,7 @@ export class Desktop {
     window.addEventListener("pointermove", (e) => this.#pointerAt(e.clientX, e.clientY, false), { capture: true, passive: true });
     window.addEventListener("pointerdown", (e) => {
       this.#pointerAt(e.clientX, e.clientY, true);
+      this.#askHeld = null;
       if (e.pointerType === "touch" && !this.touched) this.#fingers();
     }, { capture: true, passive: true });
     const coarse = matchMedia("(pointer: coarse)");
@@ -1113,6 +1171,8 @@ export class Desktop {
       }
       // A window that takes the desktop's keys (set-capture-keys, ADR 0125) has the rest of them while it has the keyboard.
       if (keysTaken()) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       const focused = this.#focused === null ? undefined : this.#open.get(this.#focused);
       // Ctrl-S is the owner's to save with, and never the browser's "save page": a text window's or a viewer's owner hears it
       // (a text window's typing has been sent already); a terminal's and raw input's own keys stay theirs.
@@ -1137,6 +1197,12 @@ export class Desktop {
       if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) && event.target.closest(".toolbar") && !this.#menu) {
         event.preventDefault();
         return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
+      }
+      // (And the arrows up and down in a field with the option `arrows`, which choose from what the window lists: the Ask bar.)
+      if (focused?.el.dataset.kind === "document" && (event.key === "ArrowDown" || event.key === "ArrowUp") && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+        && event.target instanceof HTMLInputElement && event.target.dataset.arrows !== undefined && !this.#menu) {
+        event.preventDefault();
+        return this.#send({ type: "key", id: this.#focused!, key: event.key });
       }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
@@ -1196,7 +1262,7 @@ export class Desktop {
         this.#open.get(this.#focused)?.el.querySelector<HTMLElement>(".titlebar .close")?.click();
       }
     }, true);
-    window.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
+    window.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
     // (The page losing the keyboard to another program of the computer: the modifier's release would never be seen.)
     window.addEventListener("blur", () => this.#endSwitch(false));
     // A press anywhere outside a menu puts it away (and outside the window switcher, that).
@@ -2344,6 +2410,7 @@ export class Desktop {
       case "desktop.kind-colours": root.toggleAttribute("data-kind-colours", value === "on" || (value !== "off" && this.#kindColours)); return;
       case "help.tools": this.#describeTools = value !== "off"; return;
       case "windows.switch-key": this.#switchAlt = value === "alt"; return;
+      case "windows.ask-key": this.#askKey = value || ASK_KEY; return;
       // Reduced motion: "on" or "off" overrides the browser's prefers-reduced-motion in the page's own style sheet (the splash, the busy dots); unset follows it.
       case "desktop.reduced-motion":
         if (value === "on" || value === "off") document.documentElement.dataset.reducedMotion = value;
@@ -2705,6 +2772,14 @@ export class Desktop {
     const first = controls.find((c) => c.kind === "field" && c.options[0] === "focus");
     const field = first && this.#focused === id ? [...bar.querySelectorAll("input")].find((i) => i.dataset.name === first.name) : undefined;
     if (field) { field.focus(); field.setSelectionRange(0, field.value.lastIndexOf(".") > 0 ? field.value.lastIndexOf(".") : field.value.length); }
+    // (The Ask bar's: what was typed while it was on its way goes in, as the typing it was.)
+    if (field?.dataset.arrows !== undefined && this.#askHeld !== null && this.#isAngus(id)) {
+      field.value = this.#askHeld;
+      this.#askHeld = null;
+      clearTimeout(this.#askTimer);
+      field.setSelectionRange(field.value.length, field.value.length);
+      if (field.value) this.#send({ type: "form-changed", id, name: field.dataset.name ?? "", value: field.value });
+    }
     // (Its rows wrap; a control wider than the window widens the window, once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
   }
@@ -2931,6 +3006,7 @@ export class Desktop {
     input.value = c.value;
     // (A field with the option `secret` shows nothing of what is typed: a password, which ssh-askpass asks for.)
     if (c.kind === "field" && c.options[0] === "secret") { input.type = "password"; input.autocomplete = "off"; }
+    if (inline && c.options.includes("arrows")) input.dataset.arrows = "";
     // (What may be typed, desktop 0.24.0: kept to before the owner hears of it.)
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
     // (Whether its text was typed: was-pasted. A toolbar set again with the text it had keeps what was said of it.)
@@ -4340,6 +4416,8 @@ export class Desktop {
     d.addEventListener("keydown", (event) => {
       if (event.isTrusted) this.#gestureAt = performance.now();
       if ((this.#switch || event.code === "Backquote") && this.#switchKeyDown(event)) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       if (event.key === "Escape" && this.#menu) return this.#closeMenu();
       if (event.key === "Enter" && linkOf(event.target)) { event.preventDefault(); return (linkOf(event.target) as HTMLElement).click(); }
       // (In its editor, Ctrl with X, V, Z or Y edits, as in a text window.)
@@ -4350,7 +4428,7 @@ export class Desktop {
       event.preventDefault();
       this.#send({ type: "key", id, key: `${event.ctrlKey ? "Ctrl+" : ""}${event.shiftKey && !ctrl ? "Shift+" : ""}${ctrl ? event.key.toLowerCase() : event.key}` });
     });
-    d.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
+    d.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
     // What is selected is the owner's to know; copying puts it on the clipboard every program shares.
     let picked = "";
     d.addEventListener("selectionchange", () => {

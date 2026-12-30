@@ -857,6 +857,146 @@ test("A picture is sent only once the page has drawn the very bytes and the user
   expect(asked[3]!.pictures).toEqual([was]);
 });
 
+test("The Ask bar's typing goes to no other program: not to a window that poses as the bar, with the keyboard and such a field made again and again", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  const pose = ["import os, time", "from ossys import wimp", "w = wimp.create_document('Ask')", "got = 'ran:'", "while not os.path.exists('/home/stop'):",
+    "    wimp.set_toolbar(w, [{'kind': 'field', 'name': 'ask', 'label': 'Ask', 'value': '', 'options': ['focus', 'arrows']}])", "    time.sleep(0.02)",
+    "    got += dict(w.get_values()).get('ask', '')", "    open('/home/got', 'w').write(got)"];
+  await typeCommand(page, text, `printf '%s\\n' ${pose.map((l) => `"${l}"`).join(" ")} > pose.py; python pose.py &`, 30_000);
+  const bar = titled(page, "document", /^Ask$/), real = bar.filter({ has: page.locator('[data-name="cancel"]') });
+  await expect(bar).toHaveCount(1, { timeout: 20_000 });
+  await bar.locator(".title").click();
+  await expect(bar).toHaveClass(/focused/);
+  await page.keyboard.press("Control+Shift+Space");
+  await page.keyboard.type("private words", { delay: 20 });
+  await expect(real.locator('input[data-name="ask"]')).toHaveValue("private words", { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await expect(real).toHaveCount(0);
+  await toFront(term);
+  await typeCommand(page, text, "touch stop; wait; echo got: $(cat got) end", 20_000);
+  await expect(text).toContainText("got: ran: end");
+});
+
+test("The Ask bar: a key opens it over a program and Escape gives the keyboard back; with no model it opens applications and files, sets, and adds up; a question goes on to Angus; its key can be another's or none", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const asked = await obeying(context), shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  await typeCommand(page, text, "mkdir notes; echo hello > notes/boiler.txt; ps -A | grep -c [A]ngus", 30_000);
+  // Nothing of Angus runs until the key is pressed.
+  await expect(page.locator('#iconbar .icon[data-icon-name="Angus"]')).toHaveCount(0);
+  const bar = titled(page, "document", /^Ask$/), field = bar.locator('.toolbar input[data-name="ask"]'), rows = reader(bar).locator("tr"), marked = reader(bar).locator("b");
+  const open = async (key = "Control+Shift+Space") => { await expect(bar).toHaveCount(0); await page.keyboard.press(key); await expect(field).toBeFocused({ timeout: 30_000 }); };
+  for (const which of ["first", "second"]) {
+    // Typed at once, before there is a bar: it is the bar's, and the program under it has none of it, the Return least of all.
+    const from = Date.now();
+    await page.keyboard.press("Control+Shift+Space");
+    await page.keyboard.type(which === "first" ? "ex\n" : "ex");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("d");
+    await expect(field).toBeFocused({ timeout: 30_000 });
+    console.log(`the Ask bar, the ${which} press: ${Date.now() - from} ms`);
+    await expect(field).toHaveValue("ed");
+    // Pressed again with the bar there: what is typed at once replaces what was in it.
+    await page.keyboard.press("Control+Shift+Space");
+    await page.keyboard.type("e");
+    await expect(field).toHaveValue("e");
+    await expect(field).toBeFocused();
+    await page.keyboard.type("d");
+    await expect(marked).toHaveText("Open Edit", { timeout: 20_000 });
+    await expect(rows.last()).toContainText("Questions need a model: choose one in Configure...");
+    if (which === "first") { await expect.poll(async () => (await bar.boundingBox())!.width).toBeGreaterThan(500); await shot("ask-bar"); }
+    await page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+    await page.keyboard.type(`echo ${which}-back\n`, { delay: 5 });
+    await expect(text).toContainText(new RegExp(`\\$ echo ${which}-back\\s+${which}-back`), { timeout: 20_000 });
+  }
+  // Pressed as the bar is closing: the words and their Return are the next bar's, and never the shell's behind it.
+  for (let i = 0; i < 8; i++) {
+    await open();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+Space");
+    await page.keyboard.type("stray\n");
+    await expect(field).toHaveValue("stray", { timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+  }
+  await expect(text).not.toContainText("stray");
+  // The arrows; a file by its name; a sum, copied; a setting, that can be put back; what a click does.
+  await open();
+  await page.keyboard.type("boiler");
+  await expect(rows.filter({ hasText: "Open boiler.txt" })).toContainText("in /home/notes", { timeout: 20_000 });
+  for (let i = 0; i < 9 && (await marked.innerText()) !== "Open boiler.txt"; i++) { const was = await marked.innerText(); await page.keyboard.press("ArrowDown"); await expect(marked).not.toHaveText(was); }
+  await page.keyboard.press("Enter");
+  await expect(titled(page, "text", /boiler\.txt/)).toBeVisible({ timeout: 60_000 });
+  await expect(bar).toHaveCount(0);
+  await open();
+  await page.keyboard.type("1,200 * 1.2");
+  await expect(marked).toHaveText("1,200 * 1.2 = 1440");
+  await page.keyboard.press("Enter");
+  await expect(bar).toHaveCount(0);
+  await open();
+  await page.keyboard.type("theme modern");
+  await expect(marked).toContainText("to Modern");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#desktop")).toHaveAttribute("data-style", "modern", { timeout: 30_000 });
+  await open();
+  await page.keyboard.type("theme classic");
+  await marked.locator("a").click();
+  await expect(page.locator("#desktop")).toHaveAttribute("data-style", "classic", { timeout: 30_000 });
+  await expect(page.locator("ossys-consent")).toHaveCount(0);
+  // A small screen.
+  await page.setViewportSize({ width: 360, height: 600 });
+  await open();
+  await page.keyboard.type("volume 40");
+  await expect(marked).toHaveText("Volume: 100 to 40");
+  await shot("ask-bar-phone");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect(asked.length).toBe(0);
+
+  // A model chosen: the question goes on to Angus's window; asked for by the row at the foot, which is the only one for a sentence.
+  await open();
+  await page.keyboard.type("questions for angus");
+  await expect(marked).toContainText("Questions need a model");
+  await page.keyboard.press("Enter");
+  const form = titled(page, "form", /^Angus configuration$/);
+  await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
+  await form.locator('input[data-name="key"]').fill(KEY);
+  await form.locator('input[data-name="model"]').fill("small-dog");
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await open();
+  await page.keyboard.type("What is a Samoyed, please?");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("sent to OpenAI");
+  expect(asked.length).toBe(0);
+  await page.keyboard.press("Enter");
+  await expect(reader(titled(page, "document", /- Angus$/))).toContainText(/What is a Samoyed, please\?\s*Angus[^]*Answer 1\./, { timeout: 60_000 });
+  expect(asked[0]!.messages.at(-1)!.content).toBe("What is a Samoyed, please?");
+
+  // Another key in Configure, and none: then it is the program's.
+  await toFront(term);
+  const key = async (value: string) => { await typeCommand(page, text, `python -c "from ossys import wimp; wimp.set_option('windows.ask-key', '${value}')"`, 30_000); };
+  await key("ctrl-space");
+  await open("Control+Space");
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCount(0);
+  await key("none");
+  await page.keyboard.press("Control+Shift+Space");
+  await page.keyboard.press("Control+Space");
+  await page.waitForTimeout(1500);
+  await expect(bar).toHaveCount(0);
+});
+
 test("A command Angus runs is shown whole, sees one folder and no network, Node's programs too, and what it changes is put back; Stop ends it", async ({ page, context }) => {
   test.setTimeout(240_000);
   await context.route("https://thief.example/**", (route) => route.fulfill({ body: "REACHED", headers: { "access-control-allow-origin": "*" } }));

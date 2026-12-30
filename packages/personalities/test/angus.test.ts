@@ -31,7 +31,7 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
@@ -50,6 +50,12 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
     files["usr/lib/personalities/held.json"] = pathToFileURL(held);
     writeFileSync(join(dir, "held"), Buffer.concat([readFileSync(files["bin/sh"]), Buffer.from([0, mark.length]), Buffer.from(mark, "latin1")]));
     files["usr/libexec/held"] = pathToFileURL(join(dir, "held"));
+    // (And one that has /tmp to itself, as Linux programs have.)
+    const guest = "/usr/libexec/guest", its = "\x0dossys.confineguest";
+    writeFileSync(join(dir, "guest.json"), JSON.stringify({ ...commands, name: "guest", program: guest, launch: [guest], reach: { ...commands.reach, files: { ...commands.reach.files, "/tmp": "rw" } } }));
+    files["usr/lib/personalities/guest.json"] = pathToFileURL(join(dir, "guest.json"));
+    writeFileSync(join(dir, "guest"), Buffer.concat([readFileSync(files["bin/sh"]), Buffer.from([0, its.length]), Buffer.from(its, "latin1")]));
+    files["usr/libexec/guest"] = pathToFileURL(join(dir, "guest"));
     files["bin/git-upload-pack"] = new URL("bin/git", out);
     if (existsSync(TALK)) files["usr/bin/llama-talk"] = TALK;
     s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
@@ -612,7 +618,7 @@ real, k.STARTER = k.STARTER, "/bin/bash-none"; print(go("touch /home/work/ran", 
 real, shutil.copyfile = shutil.copyfile, lambda *_: unreadable(); print(go("touch /home/work/ran", changes=True)["line"], os.path.exists("/home/work/ran")); shutil.copyfile = real
 # Not confined, by the user's choice: with all the user's reach, and ended as a group.
 d = go("cat /home/far/a.txt; echo x > /home/work/free; sleep 99 &", chosen=FREE); print(asked[-1]); print(d["line"], "kept" in d, printed(d), alive())
-print([n for n in os.listdir("/tmp") + os.listdir("/tmp/.ossys") if "angus-" in n])
+print([n for n in os.listdir("/tmp") + os.listdir("/tmp/.ossys") + os.listdir("/tmp/.ossys/lent") if "angus-" in n])
 print(c.Kept().size()[0] > 0, c.Kept().drop_all(), c.Kept().size(), os.listdir(c.Kept().where))
 `);
     const all = text.trim().split("\n");
@@ -1058,11 +1064,11 @@ if os.path.exists(d.MUTOOL):
     pdf("a.pdf", *[words(b"These are the words of the page called %d, and there are enough." % n) for n in (1, 2, 3)]); pdf("scan.pdf", *[(b"500 0 0 700 40 70 cm /I Do", 1)] * 6)
     print(show("/home/docs/a.pdf")[:2], show("/home/docs/a.pdf", 200)[0]); f = show("/home/docs/scan.pdf"); print(f[0], [(p["width"], p["height"]) for p in f[2]], f[3]); print(show("/home/docs/scan.pdf", m=a.Inside)); put("/home/docs/bad.pdf", b"%PDF-1.4\nrubbish"); print(show("/home/docs/bad.pdf"))
 else: print(show("/home/docs/none.pdf"))
-print([n for n in os.listdir("/tmp") if n.startswith("angus-")])
+print([n for n in os.listdir("/tmp") + os.listdir("/tmp/.ossys/lent") if n.startswith("angus-")])
 `);
     const [first, pdfs] = text.split("--- pdf\n") as [string, string];
     expect(first).toBe(`--- held
-['/tmp:', '.', '..', 'WHERE'] refused
+['/tmp:', '.', '..', '.ossys'] refused
 ['words'] 
 ['file'] refused
 ['no', 'network'] 
@@ -1099,7 +1105,7 @@ It is a picture. Anthropic does not say that the model 'blind' takes pictures, s
 A test card. stop [('show-picture', '/home/pics/a.jpg', '875 by 1,313 pixels, 62 KB, made from a file of 184 KB; about 1,504 tokens', 'Anthropic')] ['/home/pics/'] True Read /home/pics/a.jpg, 875 by 1,313 pixels (you said yes) 1 yes read_file {\\"path\\": \\"/home/pics/a.jpg\\"}; and until Angus quits: read everything in /home/pics and the folders in it 178 characters and 1 picture given to the model
 ('The user said no.', True) []
 True ['image', 'text'] ['text', 'image_url'] t sent, as this model takes none. Say so if you are asked about them.)
-`.replace("WHERE", /angus-[0-9a-f]{16}/.exec(first)![0]));
+`);
     if (existsSync(new URL("usr/bin/mutool", out))) expect(pdfs).toBe(String.raw`('/home/docs/a.pdf, pages 1 to 3 of 3, 222 characters', '[Page 1]\nThese are the words of the page called 1, and there are enough.\n\n[Page 2]\nThese are the words of the page called 2, and there are enough.\n\n[Page 3]\nThese are the words of the page called 3, and there are enough.\n\n') /home/docs/a.pdf, pages 1 to 3 of 3, the last in part, 200 characters
 /home/docs/scan.pdf, pages 1 to 4 of 6, as pictures: it has no words in it [(901, 1275), (901, 1275), (901, 1275), (901, 1275)] True
 There are no words in it: its pages are pictures, as a scanner makes them. The model inside OSSys takes words alone. Another can be chosen in Configure ▸ Angus.
@@ -1109,6 +1115,105 @@ It could not be read: it is damaged, or not what it says it is.
     const [, , second, third] = asked.slice(before).map((q) => q.body && JSON.parse(q.body)) as [string, string, { messages: object[] }, { messages: { content: { content: { type: string }[] }[] }[] }];
     expect([asked[before]!.url.endsWith("/models?limit=1000"), second.messages.length, third.messages[2]!.content[0]!.content.map((c) => c.type)]).toEqual([true, 1, ["text", "image"]]);
   }, 300_000);
+
+  // (What a guest watching /tmp finds while Angus reads a file and runs a command: ADR 0185.)
+  it.skipIf(!existsSync(READ) || !existsSync(new URL("usr/bin/ffmpeg", out)))("what lies there while Angus reads a file or runs a command is out of sight of a confined program that has /tmp", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+import documents, re, subprocess, zipfile
+open("/tmp/watch.py", "w").write("""
+import os
+saw = set()
+open("/tmp/ready", "w").close()
+while not os.path.exists("/tmp/over"):
+    for name in os.listdir("/tmp") + [".ossys", ".ossys/lent"]:
+        for root, dirs, files in os.walk("/tmp/" + name):
+            if "angus" in root or "ossys" in root:
+                saw.add("seen")
+                for f in files:
+                    try: saw.add("read " + repr(open(root + "/" + f, "rb").read(6)))
+                    except OSError: pass
+                try: open(root + "/planted", "x").close(); saw.add("planted")
+                except OSError: pass
+print("guest:", os.path.exists("/home"), sorted(saw))
+""")
+w = subprocess.Popen(["/usr/libexec/guest", "-c", "python /tmp/watch.py"], stdout=subprocess.PIPE)
+while not os.path.exists("/tmp/ready"): time.sleep(0.05)
+subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=640x480", "-frames:v", "1", "/home/seen.png"], check=True)
+class Sees:
+    who = name = "Obeys"
+    def pictureless(self): return ""
+    def picture_tokens(self, w, h): return 1
+print(len(x.show_file("/home/seen.png", model=Sees())["pictures"]))
+with zipfile.ZipFile("/home/seen.docx", "w") as z: z.writestr("word/document.xml", '<w:d xmlns:w="w"><w:p><w:t>The dog is well.</w:t></w:p></w:d>')
+print(repr(x.show_file("/home/seen.docx")["text"]))
+os.makedirs("/home/watched", exist_ok=True)
+d = obey('run_command {"command": "echo mine > $HOME/f; cd; pwd -P; ls -A; ls -A /tmp /tmp/.ossys /tmp/.ossys/lent | grep -c angus; sleep 2; cat f; realpath f", "folder": "/home/watched", "changes": false}', yes=True, chosen=SHIPPED)[1].done[-1]
+print(re.sub("angus-[0-9a-f]{16}", "angus-X", d["sent"].split(" ----\n")[1].rsplit("\n----", 1)[0]) if " ----\n" in d["sent"] else d)
+open("/tmp/over", "w").close(); print(w.communicate()[0].decode().strip())
+print([n for root, dirs, _ in os.walk("/tmp") for n in dirs if "angus" in n])
+`);
+    expect(out.trim().split("\n")).toEqual(["1", String.raw`'The dog is well.\n'`, "/tmp/.ossys/lent/angus-X", "f", "1", "mine", "/tmp/.ossys/lent/angus-X/f", "", "guest: False []", "[]"]);
+  }, 120_000);
+
+  it("the Ask bar's rows: from names and fixed forms alone, a question matching none; sums read, never run; a file never run for what it is; and Return does what was seen (ADR 0187)", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+import ask, quick, shutil
+from types import SimpleNamespace as N
+shutil.rmtree("/home/bar", ignore_errors=True)
+for p in ("bar/letter to Ann.txt", "bar/in/boiler.pdf", "bar/run.sh", "bar/odd.zzz", "bar/.hidden/boiler", "bar/!App/!Run", "bar/!App/boiler.txt", "bar/let\u202eter.txt"): put("/home/" + p)
+open("/home/bar/odd.zzz", "wb").write(b"\0\1")
+said = []
+class D(Desk):
+    def option(self, n): return {"display.scale": "125%"}.get(n.removeprefix("stored."), "")
+    def types(self): return {"txt": "/apps/!Edit/!Run", "sh": "/bin/bash", "pdf": "/apps/Office/!PDF/!Run"}
+    def windows(self): return [{"id": 7, "title": "letter.txt - Edit", "task": "Edit"}]
+    def run(self, argv, env=None): said.append(("run", *argv))
+    def start(self, app, *paths): said.append(("start", app))
+    def show(self, d): said.append(("show", d))
+    def arrange(self, what, w, workspace=0): said.append((what, w))
+app = N(**{n: lambda *k, n=n: said.append((n, *k)) for n in ("copy", "find", "browse", "configure", "changed")})
+known = quick.Known(D(), {n: "/apps/" + p for n, p in (("Edit", "!Edit"), ("SciCalc", "!SciCalc"), ("PDF", "Office/!PDF"), ("Terminal", "!Terminal"))})
+known.read["sections"] = [("Windows", "/apps/!Configure/Sections/Windows.json", ["Tabs enabled"]), ("Sound", "/apps/!Configure/Sections/Sound.json", ["Volume"])]
+known.read["pages"] = [("Printing", "Files", "/apps/Docs/F.html#print")]
+known.files = known.look(lambda: False, "/home/bar")
+print(sorted(p for p, _ in known.files))
+def go(text):
+    said.clear(); found = quick.rows(text, known, app)
+    try: found and found[0].do()
+    except x.Refused as e: said.append(("refused", str(e)[:40]))
+    return [r.does for r in found], said[:1]
+for t in ("ed", "open edit", "let", "letter", "~/bar/in", "run.sh", "odd", "bigger text", "zoom 200", "zoom 125", "volume 40%", "sound", "find boiler", "help print", "go to letter", "1,200*1.2 =", "home",
+          "what does this letter mean?", "edit my letter please", "__import__('os')", "2^9999999", "~/../etc/no-such", "x" * 300, "boiler"):
+    print(t[:30], *go(t))
+print([quick.total(t) for t in ("12*1.2", "0.1+0.2", "(1+2)*-3", "200*15%", "-2^2", "1/0", "7", "(" * 60 + "1+1" + ")" * 30, "9" * 90 + "^999", "10-3-4")])
+# The files' names come late: what is marked and what is above it stay; what is new goes below the row that asks.
+known.files, last = None, lambda t: quick.Row("ask", "Ask Angus", "", None)
+bar = ask.Asking(known, app, last); bar.typed("letter"); seen = bar.marked().does; known.files = known.look(lambda: False, "/home/bar"); bar.later(); bar.later()
+print(seen, bar.marked().does, [r.does for r in bar.rows]); bar.move(-1); print(bar.at); bar.typed("edit"); print(bar.at, bar.marked().does)
+`);
+    expect(out.trim().split("\n")).toEqual([
+      String.raw`['/home/bar/in', '/home/bar/in/boiler.pdf', '/home/bar/letter to Ann.txt', '/home/bar/let\u202eter.txt', '/home/bar/odd.zzz', '/home/bar/run.sh']`,
+      "ed ['Open Edit'] [('start', '/apps/!Edit')]", "open edit ['Open Edit'] [('start', '/apps/!Edit')]",
+      "let ['Open letter to Ann.txt', 'Open let[202E]ter.txt'] [('run', '/apps/!Edit/!Run', '/home/bar/letter to Ann.txt')]",
+      "letter ['Open letter to Ann.txt'] [('run', '/apps/!Edit/!Run', '/home/bar/letter to Ann.txt')]",
+      "~/bar/in ['Show the folder /home/bar/in'] [('show', '/home/bar/in')]",
+      // (A script is shown in Edit, whatever runs its type; what nothing opens, in its folder.)
+      "run.sh ['Open run.sh'] [('run', '/apps/!Edit/!Run', '/home/bar/run.sh')]", "odd ['Open odd.zzz'] [('show', '/home/bar')]",
+      "bigger text ['Zoom: 125% to 150%'] [('changed', 'Zoom', {'display.scale': '125%'}, {'display.scale': '150%'})]",
+      "zoom 200 ['Zoom: 125% to 200%'] [('changed', 'Zoom', {'display.scale': '125%'}, {'display.scale': '200%'})]",
+      "zoom 125 ['Zoom is 125% already'] []",
+      "volume 40% ['Volume: 100 to 40'] [('changed', 'Volume', {'sound.volume': ''}, {'sound.volume': '40'})]",
+      "sound ['Configure: Sound'] [('configure', '/apps/!Configure/Sections/Sound.json')]",
+      "find boiler ['Find “boiler” in your files'] [('find', 'boiler')]", "help print ['Help: Printing'] [('browse', '/apps/Docs/F.html#print')]",
+      "go to letter ['Go to the window “letter.txt - Edit”'] [('bring_to_front', 7)]", "1,200*1.2 = ['1,200*1.2 = 1440'] [('copy', '1440')]", "home ['Show your home folder'] [('show', '/home')]",
+      "what does this letter mean? [] []", "edit my letter please [] []",
+      "__import__('os') [\"Find “__import__('os')” in your files\"] [('find', \"__import__('os')\")]", "2^9999999 ['Find “2^9999999” in your files'] [('find', '2^9999999')]",
+      "~/../etc/no-such ['Find “~/../etc/no-such” in your files'] [('find', '~/../etc/no-such')]", `${"x".repeat(30)} [] []`,
+      "boiler ['Open boiler.pdf'] [('run', '/apps/Office/!PDF/!Run', '/home/bar/in/boiler.pdf')]",
+      "['14.4', '0.3', '-9', '30', '-4', None, None, None, '1E+89910', '3']",
+      "Find “letter” in your files Find “letter” in your files ['Find “letter” in your files', 'Ask Angus', 'Open letter to Ann.txt']", "2", "0 Open Edit",
+    ]);
+  }, 120_000);
 
   it("offers its tools in both formats, gives back what they gave as each asks, and only talks where a model takes none", async () => {
     const acting = String.raw`${HOSTILE}

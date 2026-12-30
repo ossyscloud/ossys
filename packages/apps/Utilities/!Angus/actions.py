@@ -337,6 +337,19 @@ def genuine(app):
     return not any(m == top or m.startswith(top + "/") for m in mounts() for top in ("/apps", "/bin", "/usr/bin", "/usr/lib"))
 
 
+def applications():
+    """Every application of OSSys, by name."""
+    found = {}
+    for d in ["/apps", *(os.path.join("/apps", g) for g in sorted(os.listdir("/apps")) if not g.startswith("!"))]:
+        try:
+            for n in sorted(os.listdir(d)):
+                if n.startswith("!") and os.path.exists(f"{d}/{n}/!Run"):
+                    found.setdefault(n[1:], f"{d}/{n}")
+        except OSError:
+            continue
+    return found
+
+
 def player_as_shipped():
     """Whether the player has no settings of the user's, which may name scripts: those are code from /home."""
     places = [os.environ.get("MPV_HOME"), "/home/.mpv", "/home/.config/mpv", os.path.join(os.environ.get("XDG_CONFIG_HOME") or "/home/.config", "mpv")]
@@ -590,16 +603,7 @@ class Actions:
         self.plan, self.planned, self.most, self.enough, self.placed = plan.Plan(), 0, ACTIONS_MOST, False, set()
 
     def applications(self):
-        """Every application of OSSys, by name."""
-        found = {}
-        for d in ["/apps", *(os.path.join("/apps", g) for g in sorted(os.listdir("/apps")) if not g.startswith("!"))]:
-            try:
-                for n in sorted(os.listdir(d)):
-                    if n.startswith("!") and os.path.exists(f"{d}/{n}/!Run"):
-                        found.setdefault(n[1:], f"{d}/{n}")
-            except OSError:
-                continue
-        return found
+        return applications()
 
     def tools(self):
         """[(name, what it does, its arguments' JSON Schema)]"""
