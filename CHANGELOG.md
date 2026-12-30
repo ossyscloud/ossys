@@ -14,6 +14,8 @@ Not yet released. This section is not shown on the public page.
 - A confined Linux program can no longer read, draw on, move or close your other programs' windows, or change the settings X programs start with. Copying, pasting and dragging between programs work as before; tools such as xdotool act on their own windows only.
 - OSSys's own Node, started by a confined program, can start other programs, as `npm install` does. It failed before.
 - Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
+- In the PDF viewer, drag over text to highlight it and type a comment, double-click to add a note, click a note to read or change it, and drag a note to move it. Undo and Redo, five colours, and Save keeps it all in the PDF.
+- The PDF viewer asks for the password when a PDF needs one, and asks before a save that would make a signature invalid.
 - A plain program started with `2>&1` keeps both its streams when it closes one of them.
 - Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.
 - Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
@@ -22,6 +24,11 @@ Not yet released. This section is not shown on the public page.
 - No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
+
+- Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
+- OSSys's questions about Angus always have the buttons No and Yes.
+- Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
+- Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.
 
 ## 1.6 (30 December 2026)
 

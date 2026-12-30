@@ -28,6 +28,7 @@ import { FetchAhead } from "./ahead.ts";
 import type { Consent } from "./consent.ts";
 import type { Pointing } from "./pointing.ts";
 import type { Touch } from "./touch.ts";
+import { isLines, linesField } from "./lines.ts";
 import { notePasted } from "./pasted.ts";
 
 const OPTIONS_KEY = "ossys-options";
@@ -1133,7 +1134,7 @@ export class Desktop {
       }
       // (Escape in a viewer's or a document window's toolbar field is the owner's too: the file chooser cancels with it,
       // ADR 0139, and Angus stops. Not one that ends what an input method is composing.)
-      if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && event.target instanceof HTMLInputElement && event.target.closest(".toolbar") && !this.#menu) {
+      if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) && event.target.closest(".toolbar") && !this.#menu) {
         event.preventDefault();
         return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
       }
@@ -1595,6 +1596,7 @@ export class Desktop {
         if (command.kind === "document") return this.#openDocument(command.id, command.title);
         return command.kind === "text" ? this.#openText(command.id, command.title) : this.#openIcons(command.id, command.title);
       case "window-toolbar": return this.#setToolbar(command.id, command.controls);
+      case "window-bottom-bar": return this.#setToolbar(command.id, command.controls, true);
       case "window-status": return this.#setStatus(command.id, command.text);
       case "document-set": return void this.#setDocument(command.id, command.html, command.base, command.at);
       case "document-editor": return void this.#editDocument(command.id, command.at, command.text, command.language);
@@ -2664,24 +2666,24 @@ export class Desktop {
   }
 
   /**
-   * A row of controls along the top of a window, above its contents (none: taken away).
+   * A row of controls along the top of a window, above its contents, or along its bottom (none: taken away).
    * Buttons and Return in a field send form-button; changes send form-changed, as in a form.
    */
-  #setToolbar(id: number, controls: FormControl[]): void {
+  #setToolbar(id: number, controls: FormControl[], bottom = false): void {
     const win = this.#open.get(id);
     if (!win) return;
-    this.#keepFrame(win, () => this.#placeToolbar(id, win, controls));
+    this.#keepFrame(win, () => this.#placeToolbar(id, win, controls, bottom));
   }
 
-  #placeToolbar(id: number, win: Win, controls: FormControl[]): void {
-    let bar = win.el.querySelector<HTMLElement>(":scope > .toolbar");
-    if (controls.length === 0) { bar?.remove(); win.el.classList.remove("has-toolbar"); return; }
+  #placeToolbar(id: number, win: Win, controls: FormControl[], bottom: boolean): void {
+    let bar = win.el.querySelector<HTMLElement>(`:scope > .toolbar${bottom ? ".bottom" : ":not(.bottom)"}`);
+    if (controls.length === 0) { bar?.remove(); if (!bottom) win.el.classList.remove("has-toolbar"); return; }
     if (!bar) {
       bar = document.createElement("div");
-      bar.className = "toolbar";
+      bar.className = bottom ? "toolbar bottom" : "toolbar";
       bar.setAttribute("role", "toolbar");
-      win.el.querySelector(".titlebar")!.after(bar);
-      win.el.classList.add("has-toolbar");
+      if (bottom) { win.content.after(bar); requestAnimationFrame(() => this.#seeBottom(id)); }
+      else { win.el.querySelector(".titlebar")!.after(bar); win.el.classList.add("has-toolbar"); }
       // The menu button on the toolbar asks the owner for its menu: it works whatever the window
       // shows (a framed site keeps the menu button for itself).
       const menu = (event: MouseEvent) => {
@@ -2692,6 +2694,12 @@ export class Desktop {
       bar.addEventListener("contextmenu", menu);
       bar.addEventListener("auxclick", (event) => { if (event.button === 1) menu(event); });
     }
+    const writes = controls.findIndex(isLines);
+    if (writes >= 0) {
+      this.#placeLines(id, win, bar, controls, writes);
+      requestAnimationFrame(() => this.#holdLeast(id));
+      return;
+    }
     bar.replaceChildren(...controls.map((c) => this.#control(id, c, true)));
     // (A field with the option `focus` takes the keyboard as it is made, if its window has it, a file's name selected up to
     // its extension: the file chooser's, to save as.)
@@ -2700,6 +2708,42 @@ export class Desktop {
     if (field) { field.focus(); field.setSelectionRange(0, field.value.lastIndexOf(".") > 0 ? field.value.lastIndexOf(".") : field.value.length); }
     // (Its rows wrap; a control wider than the window widens the window, once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
+  }
+
+  /** A window has been given a bottom bar: its contents give way, and all of it comes into the room, or what is written there would be out of sight. */
+  #seeBottom(id: number): void {
+    const win = this.#open.get(id), bar = win?.el.querySelector<HTMLElement>(":scope > .toolbar.bottom");
+    if (!win || !bar || win.iconised || win.el.hidden || this.#touch?.small || this.#full.fills(id)) return;
+    const { el, content } = win, room = this.#windows.clientHeight, grouped = (win.group?.members.length ?? 1) > 1;
+    const less = grouped ? 0 : Math.max(bar.offsetHeight, el.offsetHeight - room);
+    if (less > 0) content.style.height = `${Math.max(MIN_HEIGHT, parseFloat(getComputedStyle(content).height) - less)}px`;
+    if (!grouped && el.offsetTop + el.offsetHeight > room) el.style.top = `${Math.max(0, room - el.offsetHeight)}px`;
+    this.#resizers.get(id)?.();
+    this.#changed(id);
+  }
+
+  /** A toolbar with a field of several lines (lines.ts), the button after it at its side: the field that is there stays where it is, with the keyboard if it has it. */
+  #placeLines(id: number, win: Win, bar: HTMLElement, controls: FormControl[], at: number): void {
+    const c = controls[at]!, beside = controls[at + 1]?.kind === "button" ? controls[at + 1] : undefined;
+    const area = linesField(c, bar, win.el, {
+      changed: (value) => this.#send({ type: "form-changed", id, name: c.name, value }),
+      entered: () => this.#send({ type: "form-button", id, name: c.name }),
+      pasted: (pasted) => (this.#send as (event: ScreenEvent) => void)({ type: "field-pasted", id, name: c.name, pasted }),
+      // (On a phone the window fills the room, and its contents take what is left.)
+      grew: (by) => {
+        if (this.#root.dataset.small === undefined) win.content.style.height = `${Math.max(MIN_HEIGHT, parseFloat(getComputedStyle(win.content).height) - by)}px`;
+        this.#resizers.get(id)?.();
+      },
+    });
+    const row = area.parentElement ?? element("div", "lines", {}, area);
+    for (const other of [...row.children]) if (other !== area) other.remove();
+    if (beside) row.append(this.#control(id, beside, true));
+    for (const other of [...bar.children]) if (other !== row) other.remove();
+    const made = (some: FormControl[]) => some.map((o) => this.#control(id, o, true));
+    if (row.parentElement !== bar) bar.replaceChildren(row);
+    row.before(...made(controls.slice(0, at)));
+    row.after(...made(controls.slice(at + (beside ? 2 : 1))));
+    if (c.options.includes("focus") && this.#focused === id && document.activeElement !== area) area.focus({ preventScroll: true });
   }
 
   /** A line of text along the bottom of a window: what it is doing ("" takes it away). */
@@ -3117,16 +3161,16 @@ export class Desktop {
     let due = false;
     // (Measured once a drag, at its first move: the least width the furniture and toolbar allow, and the toolbar's height then.)
     // (And the contents' size as CSS has it, without their padding, so that the window does not jump as the drag starts.)
-    let sizing: { from: object; least: number; bar: HTMLElement | null; tall: number; w: number; h: number } | null = null;
+    let sizing: { from: object; least: number; bars: HTMLElement[]; tall: number; w: number; h: number } | null = null;
     this.#drag(el.querySelector<HTMLElement>(".resize")!, (dx, dy, from) => {
       if (sizing?.from !== from) {
-        const bar = el.querySelector<HTMLElement>(":scope > .toolbar");
+        const bars = [...el.querySelectorAll<HTMLElement>(":scope > .toolbar")];
         const now = getComputedStyle(content);
-        sizing = { from, least: this.#leastWidth(el, content), bar, tall: bar?.offsetHeight ?? 0, w: parseFloat(now.width), h: parseFloat(now.height) };
+        sizing = { from, least: this.#leastWidth(el, content), bars, tall: bars.reduce((n, b) => n + b.offsetHeight, 0), w: parseFloat(now.width), h: parseFloat(now.height) };
       }
       content.style.width = `${Math.max(MIN_WIDTH, sizing.least, sizing.w + dx)}px`;
       // A toolbar that wraps onto more lines (or fewer) takes its room from the work area (or gives it back): the window's bottom stays with the pointer.
-      const grew = sizing.bar ? sizing.bar.offsetHeight - sizing.tall : 0;
+      const grew = sizing.bars.reduce((n, b) => n + b.offsetHeight, 0) - sizing.tall;
       content.style.height = `${Math.max(MIN_HEIGHT, sizing.h + dy - grew)}px`;
       this.#moved(id);
       if (due) return;
@@ -3149,8 +3193,7 @@ export class Desktop {
     if (!title || inner === 0) return 0;
     let need = 24;
     for (const part of title.children) if (!part.classList.contains("title")) need += (part as HTMLElement).offsetWidth;
-    const bar = el.querySelector<HTMLElement>(":scope > .toolbar");
-    if (bar) {
+    for (const bar of el.querySelectorAll<HTMLElement>(":scope > .toolbar")) {
       bar.style.minWidth = "0";
       bar.style.width = "min-content";
       need = Math.max(need, bar.offsetWidth);
@@ -3213,9 +3256,8 @@ export class Desktop {
     const win = this.#open.get(id);
     if (!win || win.el.hidden || win.el.classList.contains("popup") || win.el.dataset.kind === "pinboard") return false;
     const title = win.el.querySelector<HTMLElement>(":scope > .titlebar");
-    const bar = win.el.querySelector<HTMLElement>(":scope > .toolbar");
     const spills = (part: HTMLElement | null) => part !== null && part.clientWidth > 0 && part.scrollWidth > part.clientWidth + 1;
-    if (!spills(title) && !spills(bar)) return false;
+    if (!spills(title) && ![...win.el.querySelectorAll<HTMLElement>(":scope > .toolbar")].some(spills)) return false;
     const least = this.#leastWidth(win.el, win.content);
     if (least <= parseFloat(getComputedStyle(win.content).width)) return false;
     win.content.style.width = `${least}px`;

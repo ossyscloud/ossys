@@ -199,7 +199,7 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.5.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.6.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
 export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page";
@@ -265,6 +265,9 @@ export interface DesktopConsent extends Handle {
   /** Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean): Result<DesktopQuestion, string>;
   askAsync(kind: DesktopKind, details: DesktopDetail[], also: boolean): Promise<Result<DesktopQuestion, string>>;
+  /** Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
+  askLasting(kind: DesktopKind, details: DesktopDetail[], covers: string): Result<DesktopQuestion, string>;
+  askLastingAsync(kind: DesktopKind, details: DesktopDetail[], covers: string): Promise<Result<DesktopQuestion, string>>;
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number): Result<DesktopPointing, string>;
   pointAsync(to: string, most: number): Promise<Result<DesktopPointing, string>>;
@@ -272,11 +275,13 @@ export interface DesktopConsent extends Handle {
 export interface DesktopConsentImpl {
   /** Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean, caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
+  /** Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
+  askLasting(kind: DesktopKind, details: DesktopDetail[], covers: string, caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number, caller: Caller): MaybePromise<Result<DesktopPointingImpl | DesktopPointing, string>>;
 }
 
-// ---- ossys:desktop/wimp@0.44.0 -------------------------------------------------------
+// ---- ossys:desktop/wimp@0.45.0 -------------------------------------------------------
 
 export type DesktopError = "no-display" | "invalid" | "closed" | "interrupted";
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -532,9 +537,12 @@ export interface DesktopWindow extends Handle {
   /** For a console: closes it if nothing was ever written to it. True if it did. */
   closeIfUnused(): boolean;
   closeIfUnusedAsync(): Promise<boolean>;
-  /** A row of controls along the top of the window, above its contents: buttons, fields, labels, ticks and choices as a form has them (an empty list takes it away). Pressing a button, or Return in a field, sends form-button with the control's name; changes send form-changed; get-values gives their values. A button whose `value` is "disabled" is greyed. The menu button on it sends window-menu (index -1). Any window may have one; a browser's Back, Forward and address field are one. */
+  /** A row of controls along the top of the window, above its contents: buttons, fields, labels, ticks and choices as a form has them (an empty list takes it away). Pressing a button, or Return in a field, sends form-button with the control's name; changes send form-changed; get-values gives their values. A button whose `value` is "disabled" is greyed. The menu button on it sends window-menu (index -1). Any window may have one; a browser's Back, Forward and address field are one.  Two options of a field on a toolbar, beside `focus` and in any order (0.45). `lines`: it is of several lines, as wide as the window: three lines high at first, higher as more is written up to a third of the window, then scrolling. Return in it sends form-button, Shift-Return begins a new line, what is pasted keeps its lines; a button right after it stands beside it, and its label is shown in it while it is empty. `keep`: where the toolbar had a field of that name, what the user has written there stays, and `value` is not used; one of several lines is not made anew, so its caret and undo stay too. */
   setToolbar(controls: DesktopControl[]): void;
   setToolbarAsync(controls: DesktopControl[]): Promise<void>;
+  /** The same along the bottom of the window, below its contents and above its status line (0.45). A window may have both: their controls' names are then all different, and get-values gives them all. */
+  setBottomBar(controls: DesktopControl[]): void;
+  setBottomBarAsync(controls: DesktopControl[]): Promise<void>;
   /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
   setStatus(text: string): void;
   setStatusAsync(text: string): Promise<void>;
@@ -691,8 +699,10 @@ export interface DesktopWindowImpl {
   setMenuClose(tell: boolean, caller: Caller): MaybePromise<void>;
   /** For a console: closes it if nothing was ever written to it. True if it did. */
   closeIfUnused(caller: Caller): MaybePromise<boolean>;
-  /** A row of controls along the top of the window, above its contents: buttons, fields, labels, ticks and choices as a form has them (an empty list takes it away). Pressing a button, or Return in a field, sends form-button with the control's name; changes send form-changed; get-values gives their values. A button whose `value` is "disabled" is greyed. The menu button on it sends window-menu (index -1). Any window may have one; a browser's Back, Forward and address field are one. */
+  /** A row of controls along the top of the window, above its contents: buttons, fields, labels, ticks and choices as a form has them (an empty list takes it away). Pressing a button, or Return in a field, sends form-button with the control's name; changes send form-changed; get-values gives their values. A button whose `value` is "disabled" is greyed. The menu button on it sends window-menu (index -1). Any window may have one; a browser's Back, Forward and address field are one.  Two options of a field on a toolbar, beside `focus` and in any order (0.45). `lines`: it is of several lines, as wide as the window: three lines high at first, higher as more is written up to a third of the window, then scrolling. Return in it sends form-button, Shift-Return begins a new line, what is pasted keeps its lines; a button right after it stands beside it, and its label is shown in it while it is empty. `keep`: where the toolbar had a field of that name, what the user has written there stays, and `value` is not used; one of several lines is not made anew, so its caret and undo stay too. */
   setToolbar(controls: DesktopControl[], caller: Caller): MaybePromise<void>;
+  /** The same along the bottom of the window, below its contents and above its status line (0.45). A window may have both: their controls' names are then all different, and get-values gives them all. */
+  setBottomBar(controls: DesktopControl[], caller: Caller): MaybePromise<void>;
   /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
   setStatus(text: string, caller: Caller): MaybePromise<void>;
   /** For a document window: replaces what it shows with `html`, which the desktop cleans to a plain subset (text, headings, paragraphs, lists, links, emphasis, code, quotations, tables, pictures from data: URLs, rules) and shows where nothing in it can run: no scripts, styles, frames, forms or fetches. `base` is what links are made whole against (a URL, or a path in the filing system). `at` says where to show from: "" the top, "#name" an anchor, or a number of pixels down. */
@@ -2233,7 +2243,7 @@ export interface KernelEventsImpl {
   publish(topic: string, payload: Uint8Array, caller: Caller): MaybePromise<boolean>;
 }
 
-// ---- ossys:model/types@0.3.0 ---------------------------------------------------------
+// ---- ossys:model/types@0.4.0 ---------------------------------------------------------
 
 /** Where the model is. */
 export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
@@ -2253,7 +2263,18 @@ export interface ModelSettings {
 }
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 
-/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`, `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`, `ask-commands` (a confined command that only reads; any other is asked about whatever this says); and `confine-commands`, that commands are confined. */
+/** When Angus asks before a kind of action (0.4, ADR 0179). */
+export type ModelAsking = "never" | "once" | "always";
+const T_model_types_asking: TypeDesc = { k: "enum", cases: ["never", "once", "always"], name: "asking" };
+
+/** When Angus asks before one kind of action, as the user chose it (0.4). What cannot be read is `always`. The names, and as shipped: `never`: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). `once`: `ask-read` (a file or folder not shown to it), `ask-pages` (web pages), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-settings`, `ask-commands` (a confined command that only reads). `always`: `ask-close` (a window), `ask-write` (a file), `ask-open-addresses` (in the browser). Asked every time whatever this says: a file that something may run later, a command that may change files or is not confined. */
+export interface ModelRule {
+  name: string;
+  asking: ModelAsking;
+}
+const T_model_types_rule: TypeDesc = { k: "record", fields: [["name", "string"], ["asking", T_model_types_asking]], name: "rule" };
+
+/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `confine-commands`: that commands are confined. As shipped on; safe: on. - `ask-...`: a `rule` as it was before 0.4: on unless it is `never`. Set on, it is as shipped, or `once` where that is `never`. */
 export interface ModelChoice {
   name: string;
   on: boolean;
@@ -2276,7 +2297,7 @@ export interface ModelReply {
   retryAfter: number;
   body: ModelAnswer;
 }
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.3.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.4.0#answer" }]], name: "reply" };
 
 export interface ModelAnswer extends Handle {
   /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
@@ -2298,7 +2319,7 @@ export interface ModelTypesImpl {
 
 }
 
-// ---- ossys:model/keeper@0.3.0 --------------------------------------------------------
+// ---- ossys:model/keeper@0.4.0 --------------------------------------------------------
 
 /** For the program that sets the model: /apps/!Configure alone. */
 export interface ModelKeeper extends Handle {
@@ -2316,6 +2337,12 @@ export interface ModelKeeper extends Handle {
   /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
   setChoice(name: string, on: boolean): Result<void, string>;
   setChoiceAsync(name: string, on: boolean): Promise<Result<void, string>>;
+  /** When Angus asks before each kind of action, every one there is (0.4). */
+  rules(): ModelRule[];
+  rulesAsync(): Promise<ModelRule[]>;
+  /** Sets one of them. An error for a name that is not there, or where it could not be kept. (0.4) */
+  setRule(name: string, asking: ModelAsking): Result<void, string>;
+  setRuleAsync(name: string, asking: ModelAsking): Promise<Result<void, string>>;
   /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
   recorded(before: number, most: number): Result<ModelEntry[], string>;
   recordedAsync(before: number, most: number): Promise<Result<ModelEntry[], string>>;
@@ -2339,6 +2366,10 @@ export interface ModelKeeperImpl {
   choices(caller: Caller): MaybePromise<ModelChoice[]>;
   /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
   setChoice(name: string, on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
+  /** When Angus asks before each kind of action, every one there is (0.4). */
+  rules(caller: Caller): MaybePromise<ModelRule[]>;
+  /** Sets one of them. An error for a name that is not there, or where it could not be kept. (0.4) */
+  setRule(name: string, asking: ModelAsking, caller: Caller): MaybePromise<Result<void, string>>;
   /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
   recorded(before: number, most: number, caller: Caller): MaybePromise<Result<ModelEntry[], string>>;
   /** Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
@@ -2349,7 +2380,7 @@ export interface ModelKeeperImpl {
   test(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
 
-// ---- ossys:model/asker@0.3.0 ---------------------------------------------------------
+// ---- ossys:model/asker@0.4.0 ---------------------------------------------------------
 
 /** For the program that asks: /apps/Utilities/!Angus alone. */
 export interface ModelAsker extends Handle {
@@ -2358,6 +2389,9 @@ export interface ModelAsker extends Handle {
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(): ModelChoice[];
   choicesAsync(): Promise<ModelChoice[]>;
+  /** When Angus asks before each kind of action, as the user chose it in Configure (0.4): read before each use. */
+  rules(): ModelRule[];
+  rulesAsync(): Promise<ModelRule[]>;
   /** Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
   note(answer: string, what: string, sent: string): Result<void, string>;
   noteAsync(answer: string, what: string, sent: string): Promise<Result<void, string>>;
@@ -2375,6 +2409,8 @@ export interface ModelAskerImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(caller: Caller): MaybePromise<ModelChoice[]>;
+  /** When Angus asks before each kind of action, as the user chose it in Configure (0.4): read before each use. */
+  rules(caller: Caller): MaybePromise<ModelRule[]>;
   /** Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
   note(answer: string, what: string, sent: string, caller: Caller): MaybePromise<Result<void, string>>;
   /** The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
@@ -2883,7 +2919,7 @@ export interface DesktopResumedTerminal {
   window: DesktopWindow;
   shell: number;
 }
-const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
+const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
 
 /** Ending the session: a power over every program and the machine, so its own interface, which a process may look up only if it has been granted it. The Wimp module exports it beside `wimp`. The task manager (/apps/Utilities/!Tasks) is granted it by its service manifest.  (Our parser versions each file's package, so this one starts at 0.1.0 beside desktop.wit's 0.9.6, as windows.wit does.) */
 export interface DesktopSession extends Handle {
@@ -3641,73 +3677,74 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.5.0": {
-    id: "ossys:desktop/consent@0.5.0",
+  "ossys:desktop/consent@0.6.0": {
+    id: "ossys:desktop/consent@0.6.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.5.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.5.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#pointing" }, err: "string" }, names: ["to", "most"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.5.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.6.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.5.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.6.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
     },
   },
-  "ossys:desktop/wimp@0.44.0": {
-    id: "ossys:desktop/wimp@0.44.0",
+  "ossys:desktop/wimp@0.45.0": {
+    id: "ossys:desktop/wimp@0.45.0",
     funcs: [
-      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
-      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
-      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.44.0#icon" } }, names: [] },
-      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
-      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
-      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
-      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
-      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
+      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
+      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.45.0#icon" } }, names: [] },
+      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
+      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
+      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
+      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
+      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: [] },
       { name: "request-quit", js: "requestQuit", params: [], result: "bool", names: [] },
       { name: "answer-quit", js: "answerQuit", params: ["bool"], result: null, names: ["agree"] },
-      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
-      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
+      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
+      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
       { name: "get-option", js: "getOption", params: ["string"], result: "string", names: ["name"] },
       { name: "set-option", js: "setOption", params: ["string", "string"], result: null, names: ["name", "value"] },
       { name: "supply", js: "supply", params: ["string", "string", { k: "list", t: "u8" }, "bool"], result: null, names: ["what", "path", "data", "more"] },
-      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "power", js: "power", params: ["bool"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["restart"] },
-      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
-      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
+      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "type-text", js: "typeText", params: ["string"], result: null, names: ["text"] },
       { name: "notify", js: "notify", params: ["string", "string", "u8", "u32"], result: null, names: ["summary", "body", "urgency", "timeout"] },
       { name: "rasterise", js: "rasterise", params: [{ k: "list", t: "u8" }, "string", "u32", "u32"], result: { k: "result", ok: T_desktop_wimp_pixels, err: T_desktop_wimp_error }, names: ["data", "media-type", "width", "height"] },
       { name: "measure-text", js: "measureText", params: ["string", "u32", "string"], result: "u32", names: ["text", "size", "family"] },
       { name: "set-clipboard", js: "setClipboard", params: ["string"], result: null, names: ["text"] },
       { name: "get-clipboard", js: "getClipboard", params: [], result: "string", names: [] },
-      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "starting", js: "starting", params: ["u32"], result: null, names: ["pid"] },
-      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#claim" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
+      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#claim" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
-      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
+      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
       { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
-      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "open-url", js: "openUrl", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["url"] },
       { name: "choose-from-host", js: "chooseFromHost", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["what"] },
       { name: "offer-download", js: "offerDownload", params: ["string", "u32", "u32", "u64"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["name", "token", "writer", "since-ms"] },
-      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
+      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
       { name: "answer-file-choice", js: "answerFileChoice", params: ["u32", { k: "list", t: "string" }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths"] },
-      { name: "ask-file", js: "askFile", params: [T_desktop_wimp_file_ask], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#file-choice" }, err: T_desktop_wimp_error }, names: ["ask"] },
+      { name: "ask-file", js: "askFile", params: [T_desktop_wimp_file_ask], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#file-choice" }, err: T_desktop_wimp_error }, names: ["ask"] },
       { name: "file-asked", js: "fileAsked", params: ["u32"], result: { k: "result", ok: T_desktop_wimp_file_ask, err: T_desktop_wimp_error }, names: ["number"] },
       { name: "answer-file-ask", js: "answerFileAsk", params: ["u32", { k: "list", t: "string" }, T_desktop_wimp_file_answer], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths", "answer"] },
-      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.44.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
+      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.45.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
       { name: "show-menu", js: "showMenu", params: ["string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["title", "entries"] },
       { name: "show-menu-at", js: "showMenuAt", params: ["s32", "s32", "string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["x", "y", "title", "entries"] },
       { name: "poll", js: "poll", params: ["s32"], result: { k: "result", ok: T_desktop_wimp_event, err: T_desktop_wimp_error }, names: ["timeout-ms"] },
@@ -3718,7 +3755,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "open-copy", js: "openCopy", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_desktop_wimp_error }, names: ["data"] },
     ],
     resources: {
-      "window": { key: "ossys:desktop/wimp@0.44.0#window", methods: [
+      "window": { key: "ossys:desktop/wimp@0.45.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
         { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
@@ -3759,6 +3796,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "set-menu-close", js: "setMenuClose", params: ["bool"], result: null, names: ["tell"] },
         { name: "close-if-unused", js: "closeIfUnused", params: [], result: "bool", names: [] },
         { name: "set-toolbar", js: "setToolbar", params: [{ k: "list", t: T_desktop_wimp_control }], result: null, names: ["controls"] },
+        { name: "set-bottom-bar", js: "setBottomBar", params: [{ k: "list", t: T_desktop_wimp_control }], result: null, names: ["controls"] },
         { name: "set-status", js: "setStatus", params: ["string"], result: null, names: ["text"] },
         { name: "set-document", js: "setDocument", params: ["string", "string", "string"], result: null, names: ["html", "base", "at"] },
         { name: "frame-url", js: "frameUrl", params: ["string"], result: null, names: ["url"] },
@@ -3786,7 +3824,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "grab-pointer", js: "grabPointer", params: ["bool"], result: "bool", names: ["grab"] },
         { name: "close", js: "close", params: [], result: null, names: [] },
       ] },
-      "icon": { key: "ossys:desktop/wimp@0.44.0#icon", methods: [
+      "icon": { key: "ossys:desktop/wimp@0.45.0#icon", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-name", js: "setName", params: ["string"], result: null, names: ["name"] },
         { name: "draw", js: "draw", params: ["string"], result: null, names: ["commands"] },
@@ -3797,13 +3835,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "take-back", js: "takeBack", params: [], result: null, names: [] },
         { name: "promise", js: "promise", params: ["u32"], result: null, names: ["batch"] },
       ] },
-      "bar-edit": { key: "ossys:desktop/wimp@0.44.0#bar-edit", methods: [] },
-      "option-watch": { key: "ossys:desktop/wimp@0.44.0#option-watch", methods: [] },
-      "claim": { key: "ossys:desktop/wimp@0.44.0#claim", methods: [] },
-      "help-watch": { key: "ossys:desktop/wimp@0.44.0#help-watch", methods: [] },
-      "clipboard-watch": { key: "ossys:desktop/wimp@0.44.0#clipboard-watch", methods: [] },
-      "transfers": { key: "ossys:desktop/wimp@0.44.0#transfers", methods: [] },
-      "file-choice": { key: "ossys:desktop/wimp@0.44.0#file-choice", methods: [
+      "bar-edit": { key: "ossys:desktop/wimp@0.45.0#bar-edit", methods: [] },
+      "option-watch": { key: "ossys:desktop/wimp@0.45.0#option-watch", methods: [] },
+      "claim": { key: "ossys:desktop/wimp@0.45.0#claim", methods: [] },
+      "help-watch": { key: "ossys:desktop/wimp@0.45.0#help-watch", methods: [] },
+      "clipboard-watch": { key: "ossys:desktop/wimp@0.45.0#clipboard-watch", methods: [] },
+      "transfers": { key: "ossys:desktop/wimp@0.45.0#transfers", methods: [] },
+      "file-choice": { key: "ossys:desktop/wimp@0.45.0#file-choice", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "answer", js: "answer", params: [], result: { k: "result", ok: T_desktop_wimp_file_answer, err: T_desktop_wimp_error }, names: [] },
       ] },
@@ -4010,23 +4048,25 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.3.0": {
-    id: "ossys:model/types@0.3.0",
+  "ossys:model/types@0.4.0": {
+    id: "ossys:model/types@0.4.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.3.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.4.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
       ] },
     },
   },
-  "ossys:model/keeper@0.3.0": {
-    id: "ossys:model/keeper@0.3.0",
+  "ossys:model/keeper@0.4.0": {
+    id: "ossys:model/keeper@0.4.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
+      { name: "rules", js: "rules", params: [], result: { k: "list", t: T_model_types_rule }, names: [] },
+      { name: "set-rule", js: "setRule", params: ["string", T_model_types_asking], result: { k: "result", ok: null, err: "string" }, names: ["name", "asking"] },
       { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
       { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
@@ -4035,11 +4075,12 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/asker@0.3.0": {
-    id: "ossys:model/asker@0.3.0",
+  "ossys:model/asker@0.4.0": {
+    id: "ossys:model/asker@0.4.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
+      { name: "rules", js: "rules", params: [], result: { k: "list", t: T_model_types_rule }, names: [] },
       { name: "note", js: "note", params: ["string", "string", "string"], result: { k: "result", ok: null, err: "string" }, names: ["answer", "what", "sent"] },
       { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
       { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
@@ -4317,14 +4358,15 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.5.0": DesktopConsent;
+  "ossys:desktop/consent@0.6.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
   "ossys:desktop/consent@0.3": DesktopConsent;
   "ossys:desktop/consent@0.4": DesktopConsent;
   "ossys:desktop/consent@0.5": DesktopConsent;
-  "ossys:desktop/wimp@0.44.0": DesktopWimp;
+  "ossys:desktop/consent@0.6": DesktopConsent;
+  "ossys:desktop/wimp@0.45.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
   "ossys:desktop/wimp@0.2": DesktopWimp;
@@ -4370,6 +4412,7 @@ export interface InterfaceMap {
   "ossys:desktop/wimp@0.42": DesktopWimp;
   "ossys:desktop/wimp@0.43": DesktopWimp;
   "ossys:desktop/wimp@0.44": DesktopWimp;
+  "ossys:desktop/wimp@0.45": DesktopWimp;
   "ossys:fs/types@0.11.0": FsTypes;
   "ossys:fs/types@0.0": FsTypes;
   "ossys:fs/types@0.1": FsTypes;
@@ -4469,21 +4512,24 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
-  "ossys:model/types@0.3.0": ModelTypes;
+  "ossys:model/types@0.4.0": ModelTypes;
   "ossys:model/types@0.0": ModelTypes;
   "ossys:model/types@0.1": ModelTypes;
   "ossys:model/types@0.2": ModelTypes;
   "ossys:model/types@0.3": ModelTypes;
-  "ossys:model/keeper@0.3.0": ModelKeeper;
+  "ossys:model/types@0.4": ModelTypes;
+  "ossys:model/keeper@0.4.0": ModelKeeper;
   "ossys:model/keeper@0.0": ModelKeeper;
   "ossys:model/keeper@0.1": ModelKeeper;
   "ossys:model/keeper@0.2": ModelKeeper;
   "ossys:model/keeper@0.3": ModelKeeper;
-  "ossys:model/asker@0.3.0": ModelAsker;
+  "ossys:model/keeper@0.4": ModelKeeper;
+  "ossys:model/asker@0.4.0": ModelAsker;
   "ossys:model/asker@0.0": ModelAsker;
   "ossys:model/asker@0.1": ModelAsker;
   "ossys:model/asker@0.2": ModelAsker;
   "ossys:model/asker@0.3": ModelAsker;
+  "ossys:model/asker@0.4": ModelAsker;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -4583,8 +4629,8 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.5.0": DesktopConsentImpl;
-  "ossys:desktop/wimp@0.44.0": DesktopWimpImpl;
+  "ossys:desktop/consent@0.6.0": DesktopConsentImpl;
+  "ossys:desktop/wimp@0.45.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
   "ossys:fs/locks@0.11.0": FsLocksImpl;
@@ -4596,9 +4642,9 @@ export interface ImplMap {
   "ossys:kernel/process@0.7.0": KernelProcessImpl;
   "ossys:kernel/modules@0.7.0": KernelModulesImpl;
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
-  "ossys:model/types@0.3.0": ModelTypesImpl;
-  "ossys:model/keeper@0.3.0": ModelKeeperImpl;
-  "ossys:model/asker@0.3.0": ModelAskerImpl;
+  "ossys:model/types@0.4.0": ModelTypesImpl;
+  "ossys:model/keeper@0.4.0": ModelKeeperImpl;
+  "ossys:model/asker@0.4.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
   "ossys:system/personalities@0.4.0": SystemPersonalitiesImpl;

@@ -4,9 +4,10 @@ look at the list of windows, arrange them, read files, open things and change fi
 has said yes (ADR 0171: all of it, with its checks, is actions.py; what it changes, and Put back, changes.py; a longer request's plan, plan.py;
 the record of it all, record.py). The model inside OSSys only talks.
 
-One window: the conversation, with a field along the top to write in (Return or Send; Stop while an answer comes), Show a
+One window: the conversation, with a field of several lines below it to write in (Return or Send; Stop while an answer comes), Show a
 file (or drop one on the window, or write its path), New, and Conversations, a second window with those kept: a click on
-a title opens it to go on with, and each can be renamed or deleted, or all of them deleted.
+a title opens it to go on with, and each can be renamed or deleted, or all of them deleted. Closing the window stops nothing:
+the icon shows that Angus works, and its menu has Stop.
 
 The model is chosen in Configure (Angus), which alone can set the key. This program asks through the Net module, which adds
 the key and chooses the address: it cannot read the key. Or it is the model inside OSSys, which is held in memory while
@@ -66,7 +67,7 @@ class Work(threading.Thread):
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
         self.actions = actions.Actions(app.desk, app.record, app.mine, app.choices, self.halt.is_set, model.who, kept=app.kept,
-                                       allowed_in=app.allowed_in(talk), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or () if f["path"]},
+                                       session=app.session, private=actions.holds(talk.messages), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or () if f["path"]},
                                        changed=self.moved, waiting=self.waits) if isinstance(model, a.Provider) else None
 
     def did(self):
@@ -176,17 +177,17 @@ class Sent(Window):
 class Main(Window):
     def __init__(self, app):
         super().__init__(app, "Angus")
-        self.window.set_help("Angus: write in the field along the top and press Return.")
-        self.typed, self.answering, self.follow, self.at = "", None, True, 0
+        self.window.set_help("Angus: write in the field at the bottom and press Return.")
+        self.answering, self.follow, self.at = None, True, 0
 
-    def remember(self):
-        self.typed = dict(self.window.get_values()).get("message", self.typed)
-        return self.typed
+    def typed(self):
+        return dict(self.window.get_values()).get("message", "")
 
-    def toolbar(self):
+    def bar(self, empty=False):
+        """The field and the buttons. What is being written stays as it is, but once it was sent (`empty`)."""
         self.answering = self.app.work is not None
-        wimp.set_toolbar(self.window, [
-            {"kind": "field", "name": "message", "label": "", "value": self.typed, "options": ["focus"]},
+        wimp.set_bottom_bar(self.window, [
+            {"kind": "field", "name": "message", "label": "Write to Angus", "value": "", "options": ["lines", "focus", *([] if empty else ["keep"])]},
             {"kind": "button", "name": "stop" if self.answering else "send", "label": "Stop" if self.answering else "Send"},
             {"kind": "button", "name": "show", "label": "Show a file..."},
             {"kind": "button", "name": "window", "label": "Show a window..."},
@@ -216,9 +217,9 @@ class Main(Window):
             see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(a.named(f), f["text"])]))
             out = self.href("Take it out", lambda n=n: app.take_out(n))
             parts.append(f"<p><small>Goes with your next message{esc(app.to_whom())}: {esc(actions.file_words(f))} &nbsp; {see} &nbsp; {out}</small></p>")
-        for folder, minutes, uses in app.allowed_in(talk).now():
-            end = self.href("End this", lambda folder=folder: app.end_allowed(folder))
-            parts.append(f"<p><small>Angus may read the files in {esc(folder)} without asking, for {minutes} more minute{'' if minutes == 1 else 's'} and {uses} more file{'' if uses == 1 else 's'} &nbsp; {end}</small></p>")
+        if app.unread:
+            parts.append(f"<p><small><b>{esc(app.unread)}</b></small></p>")
+        parts.append(self.yeses())
         # (While an answer comes the end is kept in sight, until the user scrolls back up.)
         try:
             now = int(self.window.scroll_position())
@@ -231,9 +232,18 @@ class Main(Window):
         title = talk.title or "New conversation"
         self.window.set_title(f"{a.one_line(title)} - Angus")
         if self.answering != (app.work is not None):
-            self.remember()
-            self.toolbar()
+            self.bar()
         self.status()
+
+    def yeses(self):
+        """What the user has said yes to until Angus quits, each to be taken back."""
+        app, now = self.app, self.app.session.now()
+        if not now:
+            return ""
+        rows = [f"<li><small>{esc(a.one_line(words, 300))}{'' if left is None else f' ({left} more)'} &nbsp; {self.href('Take back', lambda key=key: app.take_back(key))}</small></li>"
+                for key, words, left in (now if app.all_yeses else now[-3:])]
+        more = "" if len(rows) == len(now) else f"{self.href(f'{len(now) - len(rows)} more...', app.show_yeses)} &nbsp; "
+        return f"<hr><p><small>By your yes, until Angus quits, it may:</small></p><ul>{''.join(rows)}</ul>{f"<p><small>{more}{self.href('Take back all', app.take_back)}</small></p>" if len(now) > 1 else ''}"
 
     def welcome(self):
         app = self.app
@@ -244,9 +254,9 @@ class Main(Window):
         if app.settings["provider"] == "inside":
             may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
         else:
-            may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. It reads or changes a file, "
-                   "changes a setting or runs a command, only if you say yes when OSSys asks (or show it the file), and is given what is in a window only if you point at it. Each thing it does is a line here: press the line to see exactly what was sent.")
-        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path. Show a window gives it the text of one you point at.</p>"
+            may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. For the rest OSSys asks you: "
+                   "a yes to a folder, a website or an application counts until Angus quits, and what may change your files is asked about each time. You choose when it asks in Configure. It is given what is in a window only if you point at it. Each thing it does is a line here: press the line to see exactly what was sent.")
+        return ("<h2>Angus</h2><p>Write in the field below and press Return; Shift and Return begin a new line. To show it a file, drop it on this window, press Show a file, or type its path. Show a window gives it the text of one you point at.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
     def done(self, did, undo=None, steps=()):
@@ -363,7 +373,7 @@ class Angus:
     def __init__(self):
         self.tb = toolbox.load(os.path.join(APP, "Res"))
         self.claim = wimp.claim_files([CLAIM])
-        self.asker = ossys.lookup("ossys:model/asker@0.3")
+        self.asker = ossys.lookup("ossys:model/asker@0.4")
         self.history, self.used = a.History(), a.Used()
         self.main = self.talks = self.work = self.inside = None
         self.talk, self.why, self.boxes, self.done = self.history.new(), {}, {}, queue.SimpleQueue()
@@ -371,7 +381,8 @@ class Angus:
         self.desk, self.record = actions.Desk(), record.Record(self.asker)
         self.recorded, self.cleared, self.windows = None, False, queue.SimpleQueue()
         self.showing, self.choosing, self.sheets, self.undos, self.agreed = [], None, {}, {}, set()
-        self.kept, self.allowed, self.changed = changes.Kept(), {}, None
+        self.kept, self.session, self.changed = changes.Kept(), actions.Session(), None
+        self.all_yeses, self.unread, self.busy = False, "", None
         self.kept.room(0)     # (those past their days go, though nothing is changed today)
         self.look()
 
@@ -410,7 +421,7 @@ class Angus:
     def show_files(self, paths):
         """Files the user dropped or chose: read now, sent with the next message. (Never called for what a program or a model says.)"""
         self.look()
-        refused = []
+        self.unread, refused = "", []
         for path in paths:
             try:
                 if len(self.showing) >= actions.FILES_MOST:
@@ -430,7 +441,7 @@ class Angus:
         self.show()
         self.look()
         if self.settings["provider"] == "none":
-            return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
+            return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
         most = min(self.room(), actions.POINTED_MOST)
         if len(self.showing) >= actions.FILES_MOST or most < 200:
             return self.box("There is no room left for it with this message.")
@@ -512,7 +523,7 @@ class Angus:
             return self.showing and not self.work and self.box("Write what Angus is to do with what you show it, then press Send.")
         self.look()
         if self.settings["provider"] == "none":
-            return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
+            return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
         if other := [f for f in self.showing if f.get("to", self.giving()) != self.giving()]:
             # (What was agreed to was that one is given it, and no other.)
             self.showing = [f for f in self.showing if f not in other]
@@ -528,9 +539,8 @@ class Angus:
                 self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
             except OSError as e:
                 return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
-            self.showing = []
-            self.main.typed = ""
-            self.main.toolbar()
+            self.showing, self.unread = [], ""
+            self.main.bar(empty=True)
             self.ask(ready=True)
 
     def ready(self, go):
@@ -559,7 +569,7 @@ class Angus:
             return False
         if limit and self.used.today() >= limit:
             self.box(f"Today's limit of {limit:,} tokens is reached ({self.used.today():,} used), so nothing was sent. It starts again at midnight. "
-                     "To go on today, raise the limit in Configure.", "Configure", self.configure)
+                     "To go on today, raise the limit in Configure.", "Open Configure", self.configure)
             return False
         return True
 
@@ -586,7 +596,7 @@ class Angus:
         if not ready:
             self.look()
             if self.settings["provider"] == "none":
-                return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
+                return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
             if not self.ready(self.ask):
                 return
         if self.settings["provider"] == "inside":
@@ -610,7 +620,7 @@ class Angus:
         self.show()
         self.look()
         if self.settings["provider"] != "inside":
-            return self.box("This tests the model inside OSSys, which is not the one chosen in Configure.", "Configure", self.configure)
+            return self.box("This tests the model inside OSSys, which is not the one chosen in Configure.", "Open Configure", self.configure)
         if self.work:
             return self.box("Angus is busy. Test the speed when it has finished, or press Stop first.")
         if not self.ready(self.test):
@@ -633,23 +643,27 @@ class Angus:
     def mine(self):
         """The number of Angus's window, or None if there is none or the user is writing in it. (Called by a Work's thread.)"""
         main = self.main
-        return None if main is None or dict(main.window.get_values()).get("message", "") else main.id
+        return None if main is None or main.typed() else main.id
 
     def choices(self):
-        """What the user chose in Configure that Angus may do, by name, as it is now. (Called by a Work's thread.)"""
-        return {c["name"]: c["on"] for c in self.asker.choices()}
+        """What the user chose in Configure that Angus may do, by name, as it is now: the ticks, and when each kind of action asks. (Called by a Work's thread.)"""
+        return {**{c["name"]: c["on"] for c in self.asker.choices()}, **{r["name"]: r["asking"] for r in self.asker.rules()}}
 
-    def allowed_in(self, talk):
-        """The folders whose files may be read without asking in one conversation: only the last one asked in has any."""
-        if talk.name not in self.allowed:
-            self.allowed = {talk.name: actions.Allowed()}
-        return self.allowed[talk.name]
-
-    def end_allowed(self, folder=None):
-        for allowed in self.allowed.values():
-            allowed.end(folder)
+    def take_back(self, key=None):
+        """A yes that was to count until Angus quits is taken back, or all of them: at once, whatever the record says."""
+        gone = [words for k, words, _ in self.session.now() if key in (None, k)]
+        self.session.end(key)
+        try:
+            for words in gone:
+                self.record.write("taken", a.one_line(words, 1000))
+        except OSError as e:
+            self.box(f"It was taken back, but the record of actions could not be written: {e.strerror or e}.")
         if self.main:
             self.main.render()
+
+    def show_yeses(self):
+        self.all_yeses = True
+        self.main.render()
 
     def put_back(self, key):
         """What the user pressed Put back on: not asked about again, and not done over what was changed since."""
@@ -699,12 +713,12 @@ class Angus:
     # -- The user elsewhere --
 
     def away(self):
-        """Whether the user is not looking at Angus: "hidden" (OSSys is not in view), "elsewhere" (in another window), or "". (Called by a Work's thread too.)"""
+        """Whether the user is not looking at Angus: "hidden" (OSSys is not in view), "elsewhere" (in another window), its window closed among them), or "". (Called by a Work's thread too.)"""
         main = self.main
         try:
             if not self.desk.room()["seen"]:
                 return "hidden"
-            return "" if main is None or any(w["id"] == main.id and w["focused"] for w in self.desk.windows()) else "elsewhere"
+            return "" if main is not None and any(w["id"] == main.id and w["focused"] for w in self.desk.windows()) else "elsewhere"
         except (LookupError, ossys.Error, ossys.CallError):
             return ""
 
@@ -717,13 +731,11 @@ class Angus:
 
     def ended(self, work, result, steps):
         """The end of a longer task is told to a user who is elsewhere: general words, nothing of what it was about."""
-        if (steps or time.monotonic() - work.begun >= LONG) and result["end"] != "stopped" and self.away():
+        if (steps or self.main is None or time.monotonic() - work.begun >= LONG) and result["end"] != "stopped" and self.away():
             self.notify("Angus has finished" if result["end"] == "stop" else "Angus has stopped", f"{plan.count(steps)}." if steps else "Its answer is in its window.")
 
     def stop(self):
         work = self.work
-        for allowed in self.allowed.values():
-            allowed.end()
         if work and not work.halt.is_set():
             work.halt.set()
             work.model.halt()
@@ -805,8 +817,7 @@ class Angus:
 
     def new(self):
         self.show()
-        self.main.remember()
-        self.talk, self.showing = self.history.new(), []
+        self.talk, self.showing, self.unread = self.history.new(), [], ""
         self.main.follow = True
         self.main.render("#end")
 
@@ -814,7 +825,7 @@ class Angus:
         try:
             # (One being answered is the very object the answer is added to.)
             self.talk = self.work.talk if self.work and self.work.talk.name == name else self.history.open(name)
-            self.showing = []
+            self.showing, self.unread = [], ""
         except (OSError, ValueError):
             return self.box("That conversation is no longer there.")
         self.show()
@@ -867,10 +878,27 @@ class Angus:
         if self.main is None:
             self.look()
             self.main = Main(self)
-            self.main.toolbar()
+            self.main.bar()
             self.main.render("#end")
         else:
             self.main.front()
+
+    def icon(self):
+        """The icon says that Angus works, and how far it is: its window may be closed. Its menu has Stop."""
+        steps = self.work.plan() if self.work else []
+        now = "" if not self.work else f"{sum(s['state'] == 'done' for s in steps)} of {len(steps)} done" if steps else "Working..."
+        if now != self.busy:
+            self.busy = now
+            self.tb.set("icon", "text", now or "Angus")
+            self.tb.entry("icon-menu", "stop", greyed=not self.work)
+
+    def dropped(self):
+        """Something was dragged here out of an application: only its name was offered, which any program can do, so it is not read; and the user is told what to do instead."""
+        self.show()
+        self.unread = ("What was dragged from an application here was not read: Angus reads only files that you show it. Save it in a folder first, then drop the file "
+                       "from that folder on this window, or press Show a file... For the text in a window, press Show a window...")
+        self.main.follow = True
+        self.main.render("#end")
 
     def show_talks(self):
         if self.talks is None:
@@ -925,7 +953,7 @@ class Angus:
 
     def button(self, name):
         if name in ("message", "send"):
-            text = self.main.remember()
+            text = self.main.typed()
             if self.work:
                 self.main.status()
             else:
@@ -939,7 +967,7 @@ class Angus:
         if e is None:
             return
         if e.name:
-            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
+            do = {"main": self.show, "new": self.new, "stop": self.stop, "talks": self.show_talks, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
         win = next((w for w in (self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
         if kind == "file-offered":
@@ -948,8 +976,10 @@ class Angus:
                 self.woken = False
             elif event["text"] == TEST:
                 self.test()
+            elif event["text"] == "/":
+                self.show()     # (Angus started again)
             else:
-                self.show()
+                self.dropped()
         elif kind == "item-drop" and event["index"] != -2 and target not in self.sheets:
             if paths := [line for line in event["text"].split("\n") if line.startswith("/")]:
                 self.show_files(paths)
@@ -961,7 +991,7 @@ class Angus:
             self.button(event["text"])
         elif kind == "key-press" and event["text"] == "Escape" and win is self.main and win:
             # (As Stop; not while something is written in the field, and the page keeps Escape for its own question and an open menu.)
-            if self.work and not self.main.remember():
+            if self.work and not self.main.typed():
                 self.stop()
         elif kind == "window-menu" and win:
             self.tb.show_menu("icon-menu", win.id)
@@ -991,15 +1021,15 @@ class Angus:
         elif win is self.recorded:
             self.recorded = None
         elif win is self.main:
+            # (A task goes on: the icon shows it, and its menu has Stop.)
             self.main = None
-            self.stop()
             if not self.work:
                 self.let_go()
 
     def loop(self):
         while True:
             wait = -1
-            if self.work and self.work.fresh and not self.work.note:
+            if self.work and self.main and self.work.fresh and not self.work.note:
                 wait = int(SHOW_EVERY * 1000)
             elif self.inside and not self.work:
                 wait = max(1000, int((self.last + IDLE - time.monotonic()) * 1000) + 100)
@@ -1007,6 +1037,7 @@ class Angus:
             if event["kind"] != "none":
                 self.handle(event)
             self.drain()
+            self.icon()
 
 
 def main():

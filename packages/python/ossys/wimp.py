@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "ask_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_bottom_bar", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "ask_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -463,6 +463,13 @@ def set_toolbar(window, controls):
     """Gives any window a row of controls above its contents, as dicts like create_form's (an
     empty list takes it away). A button whose value is "disabled" is greyed."""
     window.set_toolbar([_control(c) for c in controls])
+
+
+def set_bottom_bar(window, controls):
+    """The same along the window's bottom, above its status line. On either, a field with "lines" among its options is of
+    several lines (Return sends form-button, Shift-Return begins a line; the button after it stands beside it), and one
+    with "keep" keeps what the user has written in it when the row is given again."""
+    window.set_bottom_bar([_control(c) for c in controls])
 
 
 def get_option(name, default=""):

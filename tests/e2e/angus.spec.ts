@@ -65,7 +65,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/configure.png` });
   await form.locator(".close").first().click();
 
-  const field = main.locator('.toolbar input[data-name="message"]');
+  const field = main.locator('.toolbar.bottom textarea[data-name="message"]');
   await field.click();
   await field.fill("What is a Samoyed?");
   await field.press("Enter");
@@ -82,7 +82,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
 
   // Kept: found in the list after New, gone on with, and deleted.
   await button(main, "new").click();
-  await expect(reader(main)).toContainText("Write in the field along the top");
+  await expect(reader(main)).toContainText("Write in the field below");
   await button(main, "talks").click();
   const talks = titled(page, "document", /^Conversations - Angus$/);
   await reader(talks).locator("a", { hasText: "What is a Samoyed?" }).click();
@@ -160,7 +160,7 @@ async function ready(page: Page) {
   await front(viewer(page, "/apps"));
   await item(viewer(page, "/apps"), "Utilities").dblclick();
   await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
-  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar input[data-name="message"]');
+  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar.bottom textarea[data-name="message"]');
   await expect(reader(main)).toContainText("Angus can look at the list of your windows", { timeout: 60_000 });
 
   return { form, main, field, said: reader(main) };
@@ -334,7 +334,7 @@ test("A task of several steps shows its plan, ticked by what was done; windows a
 
   // The record: what no program can look up, and none can clear.
   await front(term);
-  await page.keyboard.type("clear; python -c \"import ossys; ossys.lookup('ossys:model/asker@0.3')\" 2>&1 | tail -1\n", { delay: 5 });
+  await page.keyboard.type("clear; python -c \"import ossys; ossys.lookup('ossys:model/asker@0.4')\" 2>&1 | tail -1\n", { delay: 5 });
   await expect(term).toContainText("denied", { timeout: 30_000 });
   await page.locator('#iconbar .icon[data-icon-name="Angus"]').click({ button: "right" });
   await page.locator('.menu .entry[data-text="Record of actions"]').click();
@@ -384,8 +384,9 @@ test("What Angus asks leave for is asked by the page, in a box nothing covers or
 
   await send(read);
   await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
-  for (const words of ["OSSys asks, for Angus", "/home/letter.txt", "27 characters", "What is in it will be sent to OpenAI."]) await expect(ask).toContainText(words);
+  for (const words of ["OSSys asks, for Angus", "/home/letter.txt", "27 characters", "What is in it will be sent to OpenAI.", "Until Angus quits, yes also lets it read this one file again."]) await expect(ask).toContainText(words);
   await expect(no).toBeFocused();
+  expect([await no.textContent(), await yes.textContent()]).toEqual(["No", "Yes"]);
   // A script's press is none, and nor is one on what the box covers: it is above a window raised after it.
   await yes.evaluate((b: HTMLElement) => b.click());
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
@@ -469,10 +470,10 @@ test("What Angus asks leave for is asked by the page, in a box nothing covers or
   // Configure: what it may do, each action's question; one turned off is not asked, and still said.
   await front(form);
   await button(form, "rights").click();
-  const reads = form.locator('input[data-name="ask-read"]');
-  await expect(reads).toBeChecked();
-  await expect(form.locator('input[data-name="ask-look"]')).not.toBeChecked();
-  await reads.uncheck();
+  const reads = form.locator('select[data-name="ask-read"]');
+  await expect(reads).toHaveValue("Ask once");
+  await expect(form.locator('select[data-name="ask-look"]')).toHaveValue("Don't ask");
+  await reads.selectOption("Don't ask");
   await shot("configure-rights");
   await button(form, "save").click();
   await expect(form.getByText("Saved.")).toBeInViewport();
@@ -570,7 +571,7 @@ test("The user points at a window and sees its text before Angus is given it, by
   } finally { helper.kill(); }
 });
 
-test("What Angus changes is shown whole in the question, and Put back undoes it; Escape stops it; a folder may be let be read for a while", async ({ page, context }) => {
+test("What Angus changes is shown whole in the question, and Put back undoes it; Escape stops it; a yes to a folder counts until it quits; a task goes on without its window", async ({ page, context }) => {
   test.setTimeout(240_000);
   const asked = await obeying(context), { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes");
   const send = async (text: string) => { await expect(button(main, "send")).toHaveCount(1, { timeout: 30_000 }); await front(main); await field.click(); await field.fill(text); await field.press("Enter"); };
@@ -580,11 +581,11 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 30_000); };
   await sh("mkdir work; printf 'one\\ntwo\\nthree\\n' > work/tale.txt; echo other > work/other.txt; echo 'alias ll=ls' > .bashrc");
 
-  // Read, then changed: both asked about, the change with all that goes and comes, the folder let be read as well.
+  // Read, then changed: both asked about, the change with all that goes and comes, the yes to the folder counting for the next file.
   await send('DO read_file {"path": "/home/work/tale.txt"} DO edit_file {"path": "/home/work/tale.txt", "find": "two", "replace": "zwei\u202e"} DO read_file {"path": "/home/work/other.txt"}');
   await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
-  await expect(ask.locator(".also")).toContainText("the other files in this folder without asking: /home/work");
-  await ask.locator(".also input").check();
+  await expect(ask.locator(".lasts")).toContainText("Until Angus quits, yes also lets it read everything in /home/work and the folders in it");
+  await shot("question-folder");
   await agree();
   await expect(ask).toContainText("Change this file?", { timeout: 30_000 });
   await expect(ask.locator(".line")).toHaveText(["@ line 1", "  one", "- two", "+ zwei[U+202E]", "  three"]);
@@ -592,16 +593,17 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   await shot("question-change");
   await agree();
   await expect(said).toContainText("Changed /home/work/tale.txt: 1 line went, 1 line came (you said yes)", { timeout: 30_000 });
-  await expect(said).toContainText("Read /home/work/other.txt, 6 characters (you allowed this folder), sent to OpenAI", { timeout: 30_000 });
-  await expect(said).toContainText("Angus may read the files in /home/work without asking, for 30 more minutes and 19 more files");
+  await expect(said).toContainText("Read /home/work/other.txt, 6 characters (by your earlier yes), sent to OpenAI", { timeout: 30_000 });
+  await expect(said.locator("li", { hasText: "read everything in /home/work and the folders in it" })).toBeVisible();
   await shot("changed");
   expect(await sh("cat work/tale.txt")).toContain("zwei");
   await said.locator("a", { hasText: "Put back" }).click();
   await expect(said).toContainText("(put back)");
   expect(await sh("cat work/tale.txt; ls -A work")).toBe("one\ntwo\nthree\nother.txt  tale.txt\n");
-  // Ended by its link: asked about again. Stop ends it too.
+  // Taken back: asked about again.
   await front(main);
-  await said.locator("a", { hasText: "End this" }).click();
+  await said.locator("li", { hasText: "read everything in /home/work" }).locator("a", { hasText: "Take back" }).click();
+  await expect(said).not.toContainText("until Angus quits, it may");
   await send('DO read_file {"path": "/home/work/other.txt"}');
   await expect(ask).toContainText("/home/work/other.txt", { timeout: 30_000 });
   await page.waitForTimeout(600);
@@ -612,6 +614,7 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 360, height: 600 });
   await front(main);
+  await expect(button(main, "send")).toHaveCount(1, { timeout: 30_000 });
   await field.fill(`DO edit_file {"path": "/home/.bashrc", "find": "", "replace": "echo hello ${"and more ".repeat(60)}"}`);
   await field.press("Enter");
   await expect(ask.locator(".warn")).toContainText("programs read this file as they start", { timeout: 30_000 });
@@ -658,11 +661,51 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   await expect(said).toContainText("This was not answered.", { timeout: 10_000 });
   expect(asked.length).toBeGreaterThan(5);
 
+  // The field: lines of its own, kept through an answer that comes, a third of the window at the most.
+  await field.click();
+  await field.press("Shift+Enter");
+  await field.pressSequentially("Slowly");
+  await field.press("Home");
+  const low = (await field.boundingBox())!.height, whole = (await main.boundingBox())!.height;
+  await field.press("End");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await expect(button(main, "stop")).toBeVisible();
+  await field.pressSequentially("one");
+  await field.press("Shift+Enter");
+  await field.pressSequentially("two");
+  await field.press("ArrowUp");
+  await expect(button(main, "send")).toBeVisible({ timeout: 30_000 });
+  await field.pressSequentially("X");
+  await expect(field).toHaveValue("oneX\ntwo");
+  await field.fill("line\n".repeat(60));
+  const high = (await field.boundingBox())!.height, now = (await main.boundingBox())!.height;
+  expect([high > low, high <= now / 3 + 2, Math.abs(now - whole) <= 2]).toEqual([true, true, true]);
+  await shot("field-full");
+  await field.fill("");
+  await expect.poll(async () => Math.abs((await field.boundingBox())!.height - low)).toBeLessThan(2);
+
+  // What a program offers by a save icon is not read, and the window says so.
+  await sh("python -c \"from ossys import wimp; print(wimp.offer_file('/home/work/tale.txt', 'angus-app'))\"");
+  await expect(said).toContainText("What was dragged from an application here was not read", { timeout: 30_000 });
+  await expect(said).not.toContainText("Goes with your next message");
+  await shot("dropped");
+  // Its window closed, a task goes on: the icon says so, and the answer is there when it is opened again.
+  const icon = page.locator('#iconbar .icon[data-icon-name^="Angus"], #iconbar .icon[data-icon-name="Working..."]');
+  await send("Slowly on");
+  await main.locator(".close").first().click();
+  await expect(main).toHaveCount(0);
+  await expect(page.locator("#iconbar")).toContainText("Working...");
+  await shot("icon-working");
+  await expect(page.locator(".notice", { hasText: "Angus has finished" })).toBeVisible({ timeout: 30_000 });
+  await icon.first().click();
+  await expect(said).toContainText(/Slowly on\s*Angus[^]*Answer \d+\./, { timeout: 30_000 });
+
   await front(form);
   await button(form, "rights").click();
-  await expect(form.locator('input[data-name="ask-write"]')).toBeChecked();
-  await expect(form.locator('input[data-name="ask-settings"]')).toBeChecked();
-  await form.locator('input[data-name="ask-settings"]').scrollIntoViewIfNeeded();
+  await expect(form.locator('select[data-name="ask-write"]')).toHaveValue("Ask every time");
+  await expect(form.locator('select[data-name="ask-settings"]')).toHaveValue("Ask once");
+  await form.locator('select[data-name="ask-settings"]').scrollIntoViewIfNeeded();
   await shot("configure-rights");
 });
 
@@ -721,7 +764,8 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   // Not confined, only if Configure says so; then it always asks, and says what that means.
   await front(form);
   await button(form, "rights").click();
-  for (const name of ["ask-commands", "confine-commands"]) await form.locator(`input[data-name="${name}"]`).uncheck();
+  await form.locator('select[data-name="ask-commands"]').selectOption("Don't ask");
+  await form.locator('input[data-name="confine-commands"]').uncheck();
   await shot("configure-commands");
   await button(form, "save").click();
   await expect(form).toContainText("Saved.");
@@ -780,9 +824,9 @@ test("The model inside OSSys is timed at the first question, by the processor an
 
     // The first question: tested by the processor; the card is not, as the tick is off, and that is said once.
     await sh("OSSYS_WEBGPU_SOFTWARE=1 /bin/python '/apps/Utilities/!Angus/!RunImage.py' >/dev/null 2>&1 &");
-    const main = titled(page, "document", /- Angus$/).first(), said = reader(main), field = main.locator('.toolbar input[data-name="message"]');
+    const main = titled(page, "document", /- Angus$/).first(), said = reader(main), field = main.locator('.toolbar.bottom textarea[data-name="message"]');
     const ask = async (words: string) => { await front(main); await field.click(); await field.fill(words); await field.press("Enter"); };
-    await expect(said).toContainText("Write in the field along the top", { timeout: 60_000 });
+    await expect(said).toContainText("Write in the field below", { timeout: 60_000 });
     await ask("Is it?");
     await expect(said).toContainText("Yes.", { timeout: 60_000 });
     await expect(said).toContainText("The graphics card was not tried: programs may not use it.");
