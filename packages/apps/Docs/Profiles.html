@@ -16,7 +16,11 @@ each keeps its look.</p>
 <li>Set things as you like them there. The computer stays in <b>Main</b>, which is the settings you had.</li>
 </ol>
 <p>To use a profile, choose it in the list and press <b>Use</b>. The look changes at once; your windows and programs stay
-as they are. Each browser remembers which profile it uses. A new one starts in Main.</p>
+as they are. Once there is a profile besides Main, <b>Profile</b> on the menu of the OSSys icon changes it too. Each
+browser remembers which profile it uses.</p>
+<p>A browser that has not used your home folder before asks once which profile it should use, and says what each was
+made on. If you close the question or leave it, the browser uses Main. A phone, if you have made no profile, is offered
+one of its own once; choose <b>Same everywhere</b> and you are not asked again on any phone.</p>
 
 <h2>What a profile holds</h2>
 <ul>
@@ -30,9 +34,18 @@ as they are. Each browser remembers which profile it uses. A new one starts in M
 do, and the settings of other applications. While you use a profile other than Main, Configure's windows say which one
 their settings are for.</p>
 
+<h2>Starting different programs</h2>
+<p><code>/home/!Boot/!Run</code> is your start-up file: what it says is done each time OSSys starts. A profile may have one
+of its own, which is run <b>instead</b>, so that a phone can start less than your computer, or nothing. Make it in Edit, as a file
+called <code>!Run</code> in the profile's folder in <code>/home/!Boot/Profiles</code>; an empty one starts nothing.
+<code>/home/!Boot/!Boot</code>, which sets the environment, is run first in every profile.</p>
+<p>A start-up file is run when OSSys starts, not when you change profile: after a change, the new profile's is run at the
+next start. Only you can write one: programs that are confined, and Angus, cannot.</p>
+
 <h2>Copying, renaming and deleting</h2>
-<p><b>Copy...</b> makes a copy of the one chosen in the list without using it. <b>Rename...</b> changes only the name.
-<b>Delete...</b> asks first; Main, and the one in use in this browser, cannot be deleted. If another device was using the
+<p><b>Copy...</b> makes a copy of the one chosen in the list without using it. A start-up file is not copied with it: copy
+<code>!Run</code> yourself if you want it. <b>Rename...</b> changes only the name.
+<b>Delete...</b> asks first, and deletes the profile's start-up file too; Main, and the one in use in this browser, cannot be deleted. If another device was using the
 one you deleted, it says so and goes back to Main.</p>
 <p>In the Terminal, <code>filer profile list</code> shows them, and <code>filer --help</code> the other commands.</p>
 </body>

@@ -16,9 +16,9 @@ DEVICES = {"phone": "a phone", "tablet": "a tablet", "computer": "a computer"}
 
 
 def profiles():
-    """The profiles there are, Main first: dicts of id, name, device and used. OSError if the Filer cannot say."""
+    """The profiles there are, Main first: dicts of id, name, device, used and run (whether it has a !Run of its own). OSError if the Filer cannot say."""
     lines = [line.split("\t") for line in filer.ask("profile", "list")]
-    return [{"id": f[0], "name": f[1], "device": f[2], "used": f[3] == "used"} for f in lines if len(f) == 4]
+    return [{"id": f[0], "name": f[1], "device": f[2], "used": f[3] == "used", "run": f[4] == "run"} for f in lines if len(f) == 5]
 
 
 def holds(names):
@@ -79,6 +79,10 @@ class Form:
         made = f", made on {DEVICES[p['device']]}" if p["device"] in DEVICES else ""
         return p["name"] + made + (" (in use here)" if p["used"] else "")
 
+    @staticmethod
+    def not_copied(p):
+        return f"The start-up file of {p['name']}, its !Run, is not copied. " if p["run"] else ""
+
     def attach(self, pane):
         self.pane = pane
 
@@ -126,13 +130,13 @@ class Form:
         if what == "use":
             self.ask("use", row["id"])
         elif what == "new":
-            self.named("A new profile, a copy of the one in use, for this browser to use. Its name:", "Make", "", "new")
+            self.named(f"{self.not_copied(next(p for p in self.rows if p['used']))}A new profile, a copy of the one in use, for this browser to use. Its name:", "Make", "", "new")
         elif what == "copy":
-            self.named(f"A copy of {row['name']}. Its name:", "Copy", f"{row['name']} copy", "copy", row["id"])
+            self.named(f"{self.not_copied(row)}A copy of {row['name']}. Its name:", "Copy", f"{row['name']} copy", "copy", row["id"])
         elif what == "rename":
             self.named(f"The new name for {row['name']}:", "Rename", row["name"], "rename", row["id"])
         elif what == "delete":
-            box = wimp.create_box("Message from Configure", f"Delete the profile {row['name']}? A browser that uses it goes to Main.", None, ["Delete", "Cancel"])
+            box = wimp.create_box("Message from Configure", f"Delete the profile {row['name']}{' and its own start-up file, !Run' if row['run'] else ''}? A browser that uses it goes to Main.", None, ["Delete", "Cancel"])
 
             def done(index, _text):
                 if index == 0:

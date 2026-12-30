@@ -279,7 +279,7 @@ describe("a confined caller's reach", () => {
     const linux = { confined: { name: "l", files: [["/home", true], ["/tmp", true]] as [string, boolean][] } } as never;
     const riscos = { confined: { name: "r", files: [["/home", true], ["/home/!Boot/Choices/emulators/RISCOS", true]] as [string, boolean][] } } as never;
     const at = (caller: never, path: string) => reachOf(caller, splitAbsolute(path)!);
-    expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/Profiles/phone/Profile.json"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
+    expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/Profiles/phone/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
       .toEqual(["rw", "ro", "ro", "ro", "ro", "ro", "ro"]);
     expect([at(linux, "/home/!Boot/snapshots"), at(linux, "/home/!boot/SNAPSHOTS/s/session.json"), at(linux, "/home/!Boot/Recovery/doc"), at(linux, "/etc/passwd")]).toEqual([null, null, null, null]);
     // (Angus's conversations too, which its unconfined owner reads; and what leads to them cannot be renamed away: ADR 0170.)

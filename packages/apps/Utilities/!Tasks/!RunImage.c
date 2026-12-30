@@ -19,7 +19,7 @@
    its own from what the kernel knows of it), and RMKill, or RMReinit for one unplugged. The
    icon's menu has Info, System info (with links to What's new, the Source code page and the page's notices), What's new (the release notes, the page's
    changelog.html, in a new tab of the browser, at this version's release), Check for updates (the page looks for a new version now, and a box
-   says what it found), Show log, New task, the Supervisor's console, Configure, Welcome, Notifications (the page's list of this session's),
+   says what it found), Show log, New task, the Supervisor's console, Configure, Profile (which profile this browser uses, where there is one besides Main: asked of the Filer as the menu is opened), Welcome, Notifications (the page's list of this session's),
    Restart (which asks first), Suspend... (the session kept in /home/!Boot/snapshots under a name, to
    be resumed at a later start, wherever /home is connected) and Log out (behind the site's sign-in gate: programs are asked, every one ends, and
    this browser is signed out and forgets the storage's connection, the copy of the files kept here and what waits to be sent; which asks first,
@@ -99,7 +99,7 @@ static char row_module[MAX_ROWS][NAME];
 static uint32_t row_count;
 
 /* What each entry of the menu that is up does. */
-enum action { NOTHING, BRING_TO_FRONT, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
+enum action { NOTHING, BRING_TO_FRONT, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, PROFILE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
 #define MENU 40
 static struct { enum action what; uint32_t pid; char name[NAME]; } menu[MENU];
 
@@ -799,6 +799,61 @@ static void whats_new(void) {
   if (ossys_desktop_wimp_open_url(ossys_wimp(), text("%s/changelog.html%s%s", origin, *minor() ? "#" : "", minor()), NULL) != 0) complain("open-url");
 }
 
+/* The Filer's answer to a `filer profile` command over its socket ("ok" or "error <why>", then what it prints), or NULL if it
+   gives none in the time. */
+static const char *filer_profile(const char *words, int ms) {
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return NULL;
+  struct sockaddr_un addr = { .sun_family = AF_UNIX };
+  memcpy(addr.sun_path + 1, "ossys-filer", 11);
+  const char *line = text("-\tprofile\t%s\n", words);
+  size_t cap = 16384, n = 0;
+  char *got = ossys_alloc(cap);
+  bool ended = false;
+  if (connect(fd, (struct sockaddr *)&addr, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 12)) == 0 && write(fd, line, strlen(line)) == (ssize_t)strlen(line)) {
+    double until = now_ms() + ms;
+    while (!ended && n + 1 < cap) {
+      struct pollfd p = { fd, POLLIN, 0 };
+      double left = until - now_ms();
+      if (left <= 0 || poll(&p, 1, (int)left + 1) == 0) break;
+      ssize_t r = read(fd, got + n, cap - n - 1);
+      if (r < 0 && errno == EINTR) continue;
+      if (r <= 0) ended = true; else n += (size_t)r;
+    }
+  }
+  close(fd);
+  got[n] = 0;
+  return ended && n ? got : NULL;
+}
+
+/* Profile ▸ : the profiles, the one in use ticked, as entries under `parent`; how many (0: none to choose from). A look at one
+   directory where there are none, which is all it costs those who have made none. */
+#define PROFILES_MOST 20
+static uint32_t profile_entries(ossys_desktop_menu_entry_t *e, uint32_t at, int32_t parent) {
+  if (access("/home/!Boot/Profiles", F_OK) != 0) return 0;
+  char *list_ = (char *)filer_profile("list", 1500), *rest = NULL;
+  uint32_t n = 0;
+  if (!list_ || strncmp(list_, "ok\n", 3)) return 0;
+  for (char *line = strtok_r(list_ + 3, "\n", &rest); line && n < PROFILES_MOST; line = strtok_r(NULL, "\n", &rest)) {
+    /* "<id>\t<name>\t<device>\t<"used" or "">\t..." */
+    char *name = strchr(line, '\t'), *device = name ? strchr(name + 1, '\t') : NULL, *used = device ? strchr(device + 1, '\t') : NULL;
+    if (!used) continue;
+    *name++ = *device++ = *used++ = 0;
+    e[at + n] = ossys_menu_entry(name);
+    e[at + n].parent = parent;
+    e[at + n].ticked = !strncmp(used, "used", 4);
+    menu[at + n].what = PROFILE;
+    snprintf(menu[at + n++].name, NAME, "%s", line);
+  }
+  return n > 1 ? n : 0;
+}
+
+static void use_profile(const char *id) {
+  const char *said = filer_profile(text("use\t%s", id), 20000);
+  if (!said) box("The Filer did not answer: the profile was not changed, or is still being changed.", false);
+  else if (!strncmp(said, "error ", 6)) box(text("%c%s.", said[6] - (said[6] >= 'a' && said[6] <= 'z' ? 32 : 0), text("%.*s", (int)strcspn(said + 7, "\n"), said + 7)), false);
+}
+
 static void icon_menu(void) {
   /* (An info box: its title and perhaps a sprite, then a row to a line, "Label: value"; a value
      followed by a tab and a sprite's name is shown as that picture.) */
@@ -845,8 +900,8 @@ static void icon_menu(void) {
   const char *update = "";
   ossys_desktop_wimp_get_option(ossys_wimp(), "system.update", &update);
   bool ready = update && !strcmp(update, "ready");
-  ossys_desktop_menu_entry_t e[15];
-  static const enum action does[15] = { NOTHING, NOTHING, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
+  ossys_desktop_menu_entry_t e[16 + PROFILES_MOST];
+  static const enum action does[16] = { NOTHING, NOTHING, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, NOTHING, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
   e[0] = ossys_menu_entry("Info");
   e[0].info = (ossys_string_list_t){ about, COUNT(about) };
   e[1] = ossys_menu_entry("System info");
@@ -863,22 +918,25 @@ static void icon_menu(void) {
   e[7].keys = "F12";
   e[8] = ossys_menu_entry("Configure...");
   e[8].separator = true;
+  e[9] = ossys_menu_entry("Profile");
   /* (The few words for someone new that the first start showed: !Welcome.) */
-  e[9] = ossys_menu_entry("Welcome...");
+  e[10] = ossys_menu_entry("Welcome...");
   /* (This session's notifications, which the page keeps and lists: asked for by an option it does not store.) */
-  e[10] = ossys_menu_entry("Notifications...");
-  e[11] = ossys_menu_entry("An update is ready: Restart to use it");
-  e[12] = ossys_menu_entry("Restart");
-  e[13] = ossys_menu_entry("Suspend...");
-  e[14] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
-  e[14].keys = "^⇑F12";
-  /* (Without an update the entry is not there, and those after it move up.) */
-  uint32_t n = 0;
-  for (uint32_t i = 0; i < 15; i++) {
-    if (i == 11 && !ready) continue;
+  e[11] = ossys_menu_entry("Notifications...");
+  e[12] = ossys_menu_entry("An update is ready: Restart to use it");
+  e[13] = ossys_menu_entry("Restart");
+  e[14] = ossys_menu_entry("Suspend...");
+  e[15] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
+  e[15].keys = "^⇑F12";
+  /* (Without an update, or without profiles, that entry is not there, and those after it move up.) */
+  uint32_t n = 0, profiles = profile_entries(e, 16, 9);
+  for (uint32_t i = 0; i < 16; i++) {
+    if ((i == 12 && !ready) || (i == 9 && !profiles)) continue;
     e[n] = e[i];
     menu[n++].what = does[i];
   }
+  /* (Profile's own entries last, beneath it: it is the tenth whenever it is there.) */
+  for (uint32_t i = 0; i < profiles; i++, n++) { e[n] = e[16 + i]; menu[n] = menu[16 + i]; }
   menu_len = n;
   show_menu("OSSys", e, n);
 }
@@ -1002,6 +1060,7 @@ static void act(uint32_t index, const char *typed) {
     case NEW_TASK: new_task(typed); break;
     case CONSOLE: ossys_desktop_wimp_show(ossys_wimp(), false, NULL); break;
     case CONFIGURE: new_task("/bin/python /apps/!Configure/!RunImage.py"); break; /* (what its plain !Run starts, without sh) */
+    case PROFILE: use_profile(name); return;
     case WELCOME: new_task("/apps/Utilities/!Welcome/!RunImage"); break;
     case NOTIFICATIONS: ossys_desktop_wimp_set_option(ossys_wimp(), "system.notifications", "show"); break;
     case RESTART: power(true); break;

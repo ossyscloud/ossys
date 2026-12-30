@@ -6,7 +6,8 @@
      Choices/  ($CHOICES) Boot.json, the options the system needs without a desktop (time.*, network.*,
                storage.*, personalities.*, sessions.*), applied once !Boot has run; Desktop.json, every other, applied once !Run has run;
                and whatever applications keep there ($CHOICES/<App>.json or $CHOICES/<App>/).
-     Profiles/ a directory for each profile but Main (ADR 0182; below, "Profiles").
+     Profiles/ a directory for each profile but Main (ADR 0182; below, "Profiles"): its Profile.json and, if the user
+               puts one there, its own !Run, run in place of the one above at a start in that profile (not at a change to it).
    A script of the plain form (plain.h, plain_boot) is acted on here with nothing started: its `filer` lines as an
    application's !Boot's are, its variables through the Env module, so every program started afterwards has them.
    Any other is run by sh (APP=/home/!Boot, no FILER_TOKEN: `filer service` and `filer grant` stay refused, as from
@@ -76,7 +77,7 @@ enum stage { IDLE, BOOTING, RUNNING, DONE };
 static enum stage stage = IDLE;
 /* A script being run by sh: its process, what it was given, where it writes what it ends with, and when the next step stops waiting for it. */
 struct pair { char *name, *value; };
-struct running { uint32_t pid; enum stage stage; struct pair *given; int ngiven; char *out; double until; bool waited; };
+struct running { uint32_t pid; enum stage stage; struct pair *given; int ngiven; char *path, *out; double until; bool waited; };
 static struct running scripts[4];
 static int nscripts;
 /* The writer: on once this connection's !Run has been applied; when it next writes (-1: nothing waits); whether each file (Boot.json, Desktop.json, the profile in use's) has been read and applied (or was not there). */
@@ -87,8 +88,11 @@ static bool applied[3];
 static bool write_failed, damage_told;
 /* Whether this browser had never read or written the Choices when /home was connected: then nothing it stores has been saved. */
 static bool new_here;
+/* Whether there was a Desktop.json when /home was connected: this user has settings from an earlier start, here or elsewhere. */
+static bool desk_there;
 
 static void next_stage(void);
+static void profile_ask(void);
 static bool kept(void);
 
 /* ---- The environment ----------------------------------------------------------------------------------------- */
@@ -557,6 +561,7 @@ static void apply_desktop(const char *why[3]) {
   why[1] = why[2] = NULL;
   if (!own_due && !desk_due) goto out;
   why[1] = read_choices(path, &raw, &there);
+  if (!writing) desk_there = there;
   struct pairs desk = strings(&raw), p = { 0 };
   if (own_due && !(why[2] = read_profile(file, &whole, &own_raw, &own_there)) && !own_there && !why[1]) {
     profile_gone(id, &desk, there);
@@ -645,7 +650,7 @@ static void write_choices(void) {
   free(dir);
 }
 
-struct profile { char *id, *name, *device; };
+struct profile { char *id, *name, *device; bool run; };
 struct profiles { struct profile *items; int n; };
 
 static void profiles_free(struct profiles *l) {
@@ -664,7 +669,7 @@ static bool name_good(const char *name) {
 /* Main, then the others by name. One whose file cannot be read is there under its directory's name. */
 static struct profiles profiles_all(void) {
   struct profiles l = { grab(sizeof(struct profile)), 1 };
-  l.items[0] = (struct profile){ keep(""), keep("Main"), keep("") };
+  l.items[0] = (struct profile){ keep(""), keep("Main"), keep(""), false };
   struct entries dirs;
   if (!kept() || !list_shown(PROFILES, &dirs)) return l;
   for (int i = 0; i < dirs.len; i++) {
@@ -676,7 +681,7 @@ static struct profiles profiles_all(void) {
     if (there || why) {
       struct pairs said = strings(&whole);
       const struct pair *name = member(&said, "name"), *device = member(&said, "device");
-      struct profile p = { keep(id), keep(name && name_good(name->value) ? name->value : id), keep(device && name_good(device->value) ? device->value : "") };
+      struct profile p = { keep(id), keep(name && name_good(name->value) ? name->value : id), keep(device && name_good(device->value) ? device->value : ""), exists(text(PROFILES "/%s/!Run", id)) };
       int at = l.n;
       while (at > 1 && strcasecmp(l.items[at - 1].name, p.name) > 0) at--;
       l.items = regrab(l.items, (size_t)(l.n + 1) * sizeof *l.items);
@@ -778,7 +783,7 @@ static const char *profile_new(const struct profiles *l, const char *from, const
   if (why) return why;
   free(now.id);
   free(now.name);
-  now = (struct profile){ keep(id), keep(name), NULL };
+  now = (struct profile){ keep(id), keep(name), NULL, false };
   *made = &now;
   return NULL;
 }
@@ -802,16 +807,17 @@ static const char *profile_rename(const struct profile *p, const char *name) {
   return why ? text("'%s' could not be renamed: %s", p->name, why) : NULL;
 }
 
-/* (Its own file goes last, so that one half gone is still listed and can be deleted again. What else the user put there stays.) */
+/* (Its own file goes last, so that one half gone is still listed and can be deleted again. Its !Run goes with it, first; what else the user put there stays.) */
 static const char *profile_delete(const struct profile *p) {
   unlink(text(PROFILES "/%s/.Profile.json.new", p->id));
+  if (unlink(text(PROFILES "/%s/!Run", p->id)) != 0 && errno != ENOENT) return text("'%s' could not be deleted: %s", p->name, strerror(errno));
   if (unlink(text(PROFILES "/%s/Profile.json", p->id)) != 0 && errno != ENOENT) return text("'%s' could not be deleted: %s", p->name, strerror(errno));
   rmdir(text(PROFILES "/%s", p->id));
   rmdir(PROFILES);
   return NULL;
 }
 
-/* `filer profile ...`: NULL, or what was wrong. `list` prints a line each: "<id>\t<name>\t<device>\t<"used" for the one in use>". */
+/* `filer profile ...`: NULL, or what was wrong. `list` prints a line each: "<id>\t<name>\t<device>\t<"used" for the one in use>\t<"run" if it has a !Run of its own>". */
 const char *profile_command(char *const words[], int n, struct buf *out) {
   const char *verb = n ? words[0] : "list", *why = NULL;
   struct profiles l = profiles_all();
@@ -819,7 +825,7 @@ const char *profile_command(char *const words[], int n, struct buf *out) {
   const struct profile *p = n > 1 && strcmp(verb, "new") ? profile_called(&l, words[1]) : NULL;
   const char *name = !strcmp(verb, "new") && n == 2 ? words[1] : (!strcmp(verb, "copy") || !strcmp(verb, "rename")) && n == 3 ? words[2] : NULL;
   if (!strcmp(verb, "list") && n < 2) {
-    for (int i = 0; i < l.n; i++) buf_addf(out, "%s\t%s\t%s\t%s\n", *l.items[i].id ? l.items[i].id : "main", l.items[i].name, l.items[i].device, strcmp(l.items[i].id, used) ? "" : "used");
+    for (int i = 0; i < l.n; i++) buf_addf(out, "%s\t%s\t%s\t%s\t%s\n", *l.items[i].id ? l.items[i].id : "main", l.items[i].name, l.items[i].device, strcmp(l.items[i].id, used) ? "" : "used", l.items[i].run ? "run" : "");
   } else if (!name && !((!strcmp(verb, "use") || !strcmp(verb, "delete")) && n == 2)) why = "filer profile list | use <profile> | new <name> | copy <profile> <name> | rename <profile> <name> | delete <profile>";
   else if (!kept()) why = "profiles are kept in your home folder, which is in memory: connect your storage first (Configure, Storage)";
   else if (!writing) why = option_on("system.noboot") ? "this session leaves /home/!Boot alone (?noboot), its profiles too" : "your settings are still being read from your home folder: try again in a moment";
@@ -833,6 +839,9 @@ const char *profile_command(char *const words[], int n, struct buf *out) {
   else if (!strcmp(verb, "rename")) why = profile_rename(p, name);
   else if (!strcmp(p->id, used)) why = text("'%s' is the profile in use here: use another first", p->name);
   else why = profile_delete(p);
+  /* (A copy is of the settings alone: what is run at a start is only ever put there by the user.) */
+  const struct profile *from = !strcmp(verb, "copy") ? profile_called(&l, words[1]) : !strcmp(verb, "new") ? profile_called(&l, *used ? used : "main") : NULL;
+  if (!why && from && from->run) buf_addf(out, "The !Run of '%s' was not copied: put one in " PROFILES "/%s if it is to have one.\n", from->name, p->id);
   profiles_free(&l);
   free(used);
   return why;
@@ -867,23 +876,22 @@ static void take_back(struct running *r) {
         after.items = regrab(after.items, (size_t)(after.n + 1) * sizeof *after.items);
         after.items[after.n++] = (struct pair){ keepf("%.*s", (int)(equals - (body + at)), body + at), keep(equals + 1) };
       }
-      const char *script = r->stage == BOOTING ? BOOT_DIR "/!Boot" : BOOT_DIR "/!Run";
       static const char *const SHELLS[] = { "PWD", "OLDPWD", "SHLVL", "_" };
       for (int i = 0; i < after.n; i++) {
         bool own = false;
         for (size_t k = 0; k < COUNT(SHELLS); k++) if (!strcmp(SHELLS[k], after.items[i].name)) own = true;
         const char *was = NULL;
         for (int k = 0; k < r->ngiven; k++) if (!strcmp(r->given[k].name, after.items[i].name)) was = r->given[k].value;
-        if (!own && (!was || strcmp(was, after.items[i].value))) env_set(script, after.items[i].name, after.items[i].value);
+        if (!own && (!was || strcmp(was, after.items[i].value))) env_set(r->path, after.items[i].name, after.items[i].value);
       }
       for (int k = 0; k < r->ngiven; k++) {
         bool kept = false;
         for (int i = 0; i < after.n; i++) if (!strcmp(r->given[k].name, after.items[i].name)) kept = true;
-        if (!kept) env_set(script, r->given[k].name, NULL);
+        if (!kept) env_set(r->path, r->given[k].name, NULL);
       }
       pairs_free(&after);
     }
-  } else say("%s: what the script set was not taken (it ended by exec, or was killed)", r->stage == BOOTING ? "!Boot" : "!Run");
+  } else say("%s: what the script set was not taken (it ended by exec, or was killed)", r->path);
   free(body);
   unlink(r->out);
 }
@@ -891,28 +899,33 @@ static void take_back(struct running *r) {
 static void running_free(struct running *r) {
   for (int k = 0; k < r->ngiven; k++) { free(r->given[k].name); free(r->given[k].value); }
   free(r->given);
+  free(r->path);
   free(r->out);
   *r = scripts[--nscripts];
 }
 
 /* Runs the stage's script; next_stage follows at once, or when it ends (or has had SCRIPT_WAIT_MS). */
 static void run_stage(void) {
-  const char *name = stage == BOOTING ? "!Boot" : "!Run";
-  char *path = keepf("%s/%s", BOOT_DIR, name), *script = read_text(path, SCRIPT_MOST);
+  const char *name = stage == BOOTING ? "!Boot" : "!Run", *id = stage == RUNNING ? option("system.profile") : "";
+  /* (A profile's own !Run in place of the shared one; not that of one deleted elsewhere, which has no Profile.json. In Main nothing is looked for.) */
+  char *dir = keepf(*id ? PROFILES "/%s" : "%s", *id ? id : BOOT_DIR);
+  if (*id && !(exists(text("%s/!Run", dir)) && exists(text("%s/Profile.json", dir)))) { free(dir); dir = keep(BOOT_DIR); }
+  char *path = keepf("%s/%s", dir, name), *script = read_text(path, SCRIPT_MOST);
   if (!script) {
     if (exists(path)) say("%s is not a text file of at most 64 KiB: not run", path);
     free(path);
+    free(dir);
     next_stage();
     return;
   }
   struct envs now = env_now();
   struct plain_step *steps;
-  int n = plain_boot(script, BOOT_DIR, env_lookup, &now, &steps);
+  int n = plain_boot(script, dir, env_lookup, &now, &steps);
   if (n >= 0) {
     for (int i = 0; i < n; i++) {
       if (steps[i].kind != PLAIN_FILER) { env_set(path, steps[i].name, steps[i].kind == PLAIN_SET ? steps[i].value : NULL); continue; }
       struct buf printed = { 0 };
-      const char *wrong = steps[i].n > 1 ? filer_do(steps[i].words + 1, steps[i].n - 1, NULL, BOOT_DIR, &printed) : NULL;
+      const char *wrong = steps[i].n > 1 ? filer_do(steps[i].words + 1, steps[i].n - 1, NULL, dir, &printed) : NULL;
       if (wrong) say("%s: filer %s: %s", path, steps[i].words[1], wrong);
       free(printed.data);
     }
@@ -920,6 +933,7 @@ static void run_stage(void) {
     envs_free(&now);
     free(script);
     free(path);
+    free(dir);
     next_stage();
     return;
   }
@@ -927,18 +941,18 @@ static void run_stage(void) {
   const char *shell = !strncmp(script, "#!/bin/bash", 11) ? "/bin/bash" : "/bin/sh";
   free(script);
   struct running *r = nscripts < (int)COUNT(scripts) ? &scripts[nscripts] : NULL;
-  if (!r) { envs_free(&now); free(path); next_stage(); return; }
-  *r = (struct running){ .stage = stage, .out = keepf("%s/home-boot-%d-%s", scratch(), (int)getpid(), stage == BOOTING ? "boot" : "run") };
+  if (!r) { envs_free(&now); free(path); free(dir); next_stage(); return; }
+  *r = (struct running){ .stage = stage, .path = path, .out = keepf("%s/home-boot-%d-%s", scratch(), (int)getpid(), stage == BOOTING ? "boot" : "run") };
   unlink(r->out);
   r->given = now.items;
   r->ngiven = now.n;
   /* (What it is given beside the Env's: APP, which take_back must not see as the script's.) */
   r->given = regrab(r->given, (size_t)(r->ngiven + 1) * sizeof *r->given);
-  r->given[r->ngiven++] = (struct pair){ keep("APP"), keep(BOOT_DIR) };
+  r->given[r->ngiven++] = (struct pair){ keep("APP"), keep(dir) };
   const char *argv[] = { shell, "-c", WRAP, "sh", path, r->out };
-  const char *set[][2] = { { "APP", BOOT_DIR } };
+  const char *set[][2] = { { "APP", dir } };
   r->pid = run_with(argv, COUNT(argv), text("home %s", name), HOME, set, 1);
-  free(path);
+  free(dir);
   nscripts++;
   if (!r->pid) { running_free(r); next_stage(); return; }
   r->until = now_ms() + SCRIPT_WAIT_MS;
@@ -981,6 +995,7 @@ static void next_stage(void) {
     /* (What the system is as boot and /home/!Boot left it; a resumed session's configuration and programs.) */
     session_booted();
     home_comforts();
+    profile_ask();
   }
 }
 
@@ -1004,7 +1019,7 @@ void home_tick(void) {
     if (r->waited || r->until > now) continue;
     /* (Not waited for longer: what it exports is still taken when it ends.) */
     r->waited = true;
-    say("%s/%s is still running after %d s: going on without waiting for it", BOOT_DIR, r->stage == BOOTING ? "!Boot" : "!Run", SCRIPT_WAIT_MS / 1000);
+    say("%s is still running after %d s: going on without waiting for it", r->path, SCRIPT_WAIT_MS / 1000);
     if (stage == r->stage) next_stage();
   }
   if (write_at >= 0 && write_at <= now) write_choices();
@@ -1157,6 +1172,92 @@ void home_gone(void) {
 
 /* /home is back online (it was offline): what waited to be written is written. */
 void home_online(void) { if (writing && write_failed) write_choices(); }
+
+/* ---- Which profile: asked once ------------------------------------------------------------------------------- */
+
+/* A browser new to a /home that has profiles is asked which to use, that made on such a device suggested; a phone, where there
+   is none, is offered one of its own, once for a user (the stored option profiles.offered, set as it is shown). Either is an
+   ordinary window over a desktop that is up and goes on, in Main until it is answered; closed, or never answered, Main
+   stays and it does not come back. The last button, which Return presses, is the one that changes nothing. Any other
+   start costs a look at one option and at what kind of device this is, once the settings are applied. */
+static ossys_handle asking;
+static uint32_t asking_id;
+static struct profiles asked_of;
+
+static const char *made_on(const char *device) {
+  return !strcmp(device, "phone") ? ", made on a phone" : !strcmp(device, "tablet") ? ", made on a tablet" : !strcmp(device, "computer") ? ", made on a computer" : "";
+}
+static const char *asked_row(const struct profile *p) { return *p->id ? text("%s%s", p->name, made_on(p->device)) : "Main, the settings this home folder began with"; }
+
+static void ask_done(void) {
+  if (!asking) return;
+  ossys_drop(asking);
+  asking = 0;
+  profiles_free(&asked_of);
+}
+
+static void profile_ask(void) {
+  static const char *wrap[] = { "wrap" };
+  const ossys_string_list_t wraps = { wrap, 1 }, none = { NULL, 0 };
+  ossys_desktop_control_t c[4];
+  uint32_t n = 0;
+  if (asking || option_on("system.shell") || *option("system.profile")) return;
+  bool offered = option_on("profiles.offered");
+  if (!new_here && (offered || !desk_there)) return;
+  char *device = keep(option("system.device"));
+  if (!new_here && strcmp(device, "phone")) { free(device); return; }
+  struct profiles l = profiles_all();
+  const char **rows = grab((size_t)l.n * sizeof *rows), *title = "Profile";
+  if (l.n > 1 && new_here) {
+    int suggested = 0;
+    for (int i = l.n - 1; i > 0; i--) if (!strcmp(l.items[i].device, device)) suggested = i;
+    for (int i = 0; i < l.n; i++) rows[i] = asked_row(&l.items[i]);
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_LABEL, "what", "Your home folder has profiles: each keeps a look of its own (theme, zoom, icon bar, pinboard) over the same files. Which should this "
+                                        "browser use? It can be changed at any time in Configure's Profiles section.", "", wraps };
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_RADIO, "profile", "Profile", rows[suggested], { rows, (uint32_t)l.n } };
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "use", "Use", "", none };
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "main", "Stay in Main", "", none };
+  } else if (l.n == 1 && !offered && desk_there && !strcmp(device, "phone")) {
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_LABEL, "what", "Keep this phone's look apart from your other devices? Its zoom, theme, icon bar and pinboard are then its own, in a profile called "
+                                        "Phone. Files and all other settings stay the same everywhere. Profiles are in Configure.", "", wraps };
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "make", "Make one", "", none };
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "main", "Same everywhere", "", none };
+  }
+  if (n && ossys_desktop_wimp_create_form(ossys_wimp(), title, (ossys_desktop_control_list_t){ c, n }, &asking, NULL) == 0) {
+    ossys_desktop_window_id(asking, &asking_id);
+    asked_of = l;
+    l = (struct profiles){ 0 };
+    if (asked_of.n == 1) set_option("profiles.offered", "on");
+  } else asking = 0;
+  profiles_free(&l);
+  free(rows);
+  free(device);
+}
+
+/* The answer (or its window closed). */
+bool home_handle(const event_t *e) {
+  if (!asking || e->target != asking_id) return false;
+  if (e->kind == EVENT(FORM_BUTTON)) {
+    char *words[2] = { NULL, NULL };
+    ossys_string_string_tuple_list_t values = { NULL, 0 };
+    if (!strcmp(e->text, "make")) { words[0] = keep("new"); words[1] = keep("Phone"); }
+    else if (!strcmp(e->text, "use") && ossys_desktop_window_get_values(asking, &values) == 0)
+      for (uint32_t i = 0; i < values.len; i++)
+        for (int k = 1; k < asked_of.n && !words[0]; k++)
+          if (!strcmp(values.items[i].f0, "profile") && !strcmp(values.items[i].f1, asked_row(&asked_of.items[k]))) { words[0] = keep("use"); words[1] = keep(asked_of.items[k].id); }
+    ossys_desktop_window_close(asking);
+    ask_done();
+    if (words[0]) {
+      struct buf out = { 0 };
+      const char *why = profile_command(words, 2, &out);
+      if (why) message(text("%c%s.", toupper((unsigned char)*why), why + 1));
+      free(out.data);
+      free(words[0]);
+      free(words[1]);
+    }
+  } else if (e->kind == EVENT(WINDOW_CLOSED)) ask_done();
+  return true;
+}
 
 /* ---- Once a start: the Welcome window, and documents Edit kept ------------------------------------------- */
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 import { FakeGDrive, FakeOneDrive } from "../../packages/modules/test/fake-clouds.ts";
 import { FakeS3 } from "../../packages/modules/test/fake-s3.ts";
@@ -382,6 +382,25 @@ test("Two browsers with one /home keep each other's settings, pins and icon bar;
   }
 });
 
+/** The desktop in this page with the stand-in for Dropbox connected as /home, by Configure. */
+async function dropboxDesk(page: Page, dropbox: FakeDropbox) {
+  await page.addInitScript((url) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${url}/oauth2/authorize`, api: url, content: url })), dropbox.url);
+  await page.goto("http://localhost:5173/");
+  const { sh, pane, open } = await storageDesk(page);
+  await open();
+  await expect(pane.locator('select[data-name="provider"] option', { hasText: "Dropbox" })).toHaveCount(1, { timeout: 30_000 });
+  await pickFrom(pane.locator('select[data-name="provider"]'), "Dropbox");
+  const popup = page.waitForEvent("popup");
+  await pane.locator('button[data-name="connect"]').click();
+  await popup;
+  await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
+  await pane.locator(".close").click();
+  const set = (name: string, value: string) => sh(`python3 -c "from ossys import wimp; wimp.set_option('${name}', '${value}')"`);
+  const get = async (name: string) => (await sh(`python3 -c "from ossys import wimp; print(wimp.get_option('stored.${name}'))"`)).trim();
+  const colour = () => page.evaluate(() => (document.querySelector("#desktop") as HTMLElement).style.getPropertyValue("--backdrop"));
+  return { sh, set, get, colour };
+}
+
 // Profiles (ADR 0182), against the stand-in for Dropbox: made and chosen in Configure; two browsers on one /home in different
 // ones, then in the same one; a change of profile is live and clears what the other had; one deleted on another device.
 test("Two browsers on one /home use a profile each, or the same one, and a change of profile is live", async ({ page, browser, baseURL }, info) => {
@@ -389,23 +408,7 @@ test("Two browsers on one /home use a profile each, or the same one, and a chang
   const dropbox = new FakeDropbox(), server = await dropbox.listen(), PHONE = "/!Boot/Profiles/phone/Profile.json";
   const main = () => JSON.parse(dropbox.text("/!Boot/Choices/Desktop.json") ?? "{}") as Record<string, string>;
   const phone = () => (JSON.parse(dropbox.text(PHONE) ?? '{"options": {}}') as { options: Record<string, string> }).options;
-  const at = async (page: Page) => {
-    await page.addInitScript((url) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${url}/oauth2/authorize`, api: url, content: url })), dropbox.url);
-    await page.goto("http://localhost:5173/");
-    const { sh, pane, open } = await storageDesk(page);
-    await open();
-    await expect(pane.locator('select[data-name="provider"] option', { hasText: "Dropbox" })).toHaveCount(1, { timeout: 30_000 });
-    await pickFrom(pane.locator('select[data-name="provider"]'), "Dropbox");
-    const popup = page.waitForEvent("popup");
-    await pane.locator('button[data-name="connect"]').click();
-    await popup;
-    await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
-    await pane.locator(".close").click();
-    const set = (name: string, value: string) => sh(`python3 -c "from ossys import wimp; wimp.set_option('${name}', '${value}')"`);
-    const get = async (name: string) => (await sh(`python3 -c "from ossys import wimp; print(wimp.get_option('stored.${name}'))"`)).trim();
-    const colour = () => page.evaluate(() => (document.querySelector("#desktop") as HTMLElement).style.getPropertyValue("--backdrop"));
-    return { sh, set, get, colour };
-  };
+  const at = (page: Page) => dropboxDesk(page, dropbox);
   try {
     const a = await at(page);
     await a.set("pinboard.colour", "#203060");
@@ -436,7 +439,7 @@ test("Two browsers on one /home use a profile each, or the same one, and a chang
     await expect.poll(main, { timeout: 30_000 }).toMatchObject({ "pinboard.colour": "#000000", "windows.iconise": "off", "edit.syntax": "off" });
     expect(phone()).toMatchObject({ "pinboard.colour": "#2f7f7f", "windows.iconise": "" });
     // It goes to Phone: at once, what Main had and Phone has not cleared. Each keeps the other's changes there.
-    expect(await b.sh("filer profile use Phone; filer profile list | tr '\\t' ,")).toBe("main,Main,,\nphone,Phone,computer,used\n");
+    expect(await b.sh("filer profile use Phone; filer profile list | tr '\\t' ,")).toBe("main,Main,,,\nphone,Phone,computer,used,\n");
     await expect.poll(b.colour).toBe("#2f7f7f");
     expect([await b.get("windows.iconise"), await b.get("edit.syntax")]).toEqual(["", "off"]);
     await b.set("filer.sort", "Date");
@@ -463,6 +466,69 @@ test("Two browsers on one /home use a profile each, or the same one, and a chang
     await expect(pane).toContainText("Main (in use here)");
     await page.waitForTimeout(2000);
     expect([dropbox.text(PHONE), main()["pinboard.colour"]]).toEqual([undefined, "#000000"]);
+  } finally {
+    server.close();
+  }
+});
+
+// Which profile (ADR 0182, stage 3): a browser new to the /home is asked once and stays in Main unanswered; the OSSys icon's
+// menu; a profile's own !Run, in place of the shared one, at a start and not at a change; a phone offered one of its own once.
+test("Two browsers new to a /home: with profiles, one is asked which, once; a profile's own !Run; a phone is offered one of its own", async ({ page, browser, browserName }, info) => {
+  test.setTimeout(240_000);
+  const dropbox = new FakeDropbox(), server = await dropbox.listen(), DIR = "/!Boot/Profiles";
+  const profile = (name: string, device: string, colour: string) => JSON.stringify({ name, device, options: { "pinboard.colour": colour } });
+  const asked = (page: Page) => page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Profile$/ }) });
+  dropbox.touch("/!Boot/Choices/Desktop.json", JSON.stringify({ "pinboard.colour": "#203060", "welcome.seen": "on" }));
+  dropbox.touch("/!Boot/!Run", "echo shared >> /tmp/ran\n");
+  dropbox.touch(`${DIR}/desk/Profile.json`, profile("Desk", "computer", "#6f7f8f"));
+  dropbox.touch(`${DIR}/phone/Profile.json`, profile("Phone", "phone", "#2f7f7f"));
+  dropbox.touch(`${DIR}/phone/!Run`, 'echo "phone $APP" >> /tmp/ran\n');
+  try {
+    const a = await dropboxDesk(page, dropbox);
+    await expect(asked(page).locator("label")).toHaveText(["Main, the settings this home folder began with", "Desk, made on a computer", "Phone, made on a phone"], { timeout: 30_000 });
+    await expect(asked(page).locator("input:checked")).toHaveCount(1);
+    expect(await asked(page).locator("label", { has: page.locator("input:checked") }).textContent()).toContain("Desk");
+    // The desktop goes on beneath it, in Main; closed, it stays Main, and is not asked again.
+    expect(await a.sh("cat /tmp/ran; filer profile list | grep used | cut -f1")).toMatch(/^shared\n[^]*main\n$/);
+    await asked(page).locator(".close").dispatchEvent("click");
+    await expect(asked(page)).toHaveCount(0);
+    expect(await a.colour()).toBe("#203060");
+    await page.waitForTimeout(2500);
+    await page.reload();
+    let { sh } = await storageDesk(page);
+    await expect.poll(() => sh("cat /tmp/ran"), { timeout: 30_000 }).toBe("shared\n");
+    // (Refused until the settings are read, a moment after !Run.)
+    await expect.poll(() => sh("filer profile copy phone Other 2>&1"), { timeout: 30_000 }).toContain("The !Run of 'Phone' was not copied");
+    expect(await sh("ls /home/!Boot/Profiles/other; cat /tmp/ran")).toBe("Profile.json\nshared\n");
+    await expect(asked(page)).toHaveCount(0);
+    // The menu, the one in use ticked. A change runs no !Run.
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    const entry = (name: string) => page.locator(`.menu .entry[data-text="${name}"]`);
+    await entry("Profile").hover();
+    await expect(entry("Main")).toHaveClass(/ticked/);
+    await entry("Phone").click();
+    await expect.poll(a.colour, { timeout: 20_000 }).toBe("#2f7f7f");
+    expect(await sh("cat /tmp/ran; filer profile list | grep used | cut -f1,5 | tr '\\t' ,")).toBe("shared\nphone,run\n");
+    await page.reload();
+    ({ sh } = await storageDesk(page));
+    await expect.poll(() => sh("cat /tmp/ran"), { timeout: 30_000 }).toBe(`phone /home${DIR}/phone\n`);
+    await sh("filer profile use Main; filer profile delete phone; filer profile delete desk; filer profile delete other");
+    await expect.poll(() => [...dropbox.files.keys()].filter((f) => f.includes("profiles")), { timeout: 30_000 }).toEqual([]);
+
+    // A phone new to it, now that there are none: offered one; declined, never again, there or on another. (Chromium's emulation.)
+    if (browserName !== "chromium") return;
+    const { viewport, screen, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices["Pixel 7"] as typeof devices[string] & { screen: { width: number; height: number } };
+    const other = await (await browser.newContext({ viewport, screen, userAgent, deviceScaleFactor, isMobile, hasTouch, storageState: info.project.use.storageState! })).newPage();
+    const b = await dropboxDesk(other, dropbox);
+    await expect(asked(other)).toContainText("Keep this phone's look apart", { timeout: 30_000 });
+    await asked(other).locator("button", { hasText: "Same everywhere" }).dispatchEvent("click");
+    await expect(asked(other)).toHaveCount(0);
+    expect(await b.sh("filer profile list | cut -f1")).toMatch(/^main\n(\[|$)/);
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json"), { timeout: 30_000 }).toContain('"profiles.offered": "on"');
+    await other.reload();
+    const again = await storageDesk(other);
+    await expect.poll(() => again.sh("filer profile new Mine; filer profile list | grep used | cut -f1,3 | tr '\\t' ,"), { timeout: 30_000 }).toContain("mine,phone");
+    await expect(asked(other)).toHaveCount(0);
   } finally {
     server.close();
   }

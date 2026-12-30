@@ -101,7 +101,7 @@ static void dispatch(const event_t *got) {
   else {
     if (e.kind == EVENT(WINDOW_CLOSED)) { view_closed(e.target); desk_closed(e.target); }
     /* Whatever the desktop's own windows and the operations own, then the viewers. */
-    if (!chooser_handle(&e) && !desk_handle(&e) && !ops_handle(&e)) view_handle(&e);
+    if (!chooser_handle(&e) && !desk_handle(&e) && !home_handle(&e) && !ops_handle(&e)) view_handle(&e);
   }
   free(words);
 }

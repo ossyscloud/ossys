@@ -268,6 +268,7 @@ const char *profile_command(char *const words[], int n, struct buf *out);
 /* What a start offers once, when the set-up is done and /home has settled (home.c): the Welcome window, at the first start
    (until the option welcome.seen is "on"), and a message that Edit kept recovery copies of documents not saved. */
 void home_comforts(void);
+bool home_handle(const event_t *e);
 void desk_serve(void);
 bool desk_handle(const event_t *e);
 void desk_closed(uint32_t id);
