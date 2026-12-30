@@ -34,6 +34,18 @@ repository.</p>
 <p>If you say no to a filter that a repository marks as required (Git LFS and git-crypt do), Git stops with an error at the
 files that need it, rather than store them wrongly.</p>
 
+<h2>A paused rebase</h2>
+<p>A rebase that stops, at a conflict for instance, keeps its list of steps in the repository's <code>.git</code> folder, where
+another program could add a command to it. So Git asks before it runs that list's <code>exec</code> lines too.</p>
+<ul>
+<li>What you give with <code>git rebase -x "make test"</code> is not asked about.</li>
+<li><code>exec</code> lines you type in the editor are asked about once, all together, when you leave it: Git cannot tell who wrote
+them. Check that they are yours, and answer <b>y</b>.</li>
+<li>If you say no, or Git has no terminal to ask on, the rebase stops at that line. <code>git rebase --edit-todo</code> lets you take
+it out, <code>git ossys-trust</code> lets you approve it, and <code>git rebase --abort</code> gives the rebase up.</li>
+</ul>
+<p>Your yes to these lines ends with the rebase.</p>
+
 <h2>What it does not cover</h2>
 <p>Your yes is for the hook and the files beside it, not for other files of the project that it runs. Makefiles, scripts and
 npm's packages in a project are not Git's, and nobody asks about those.</p>

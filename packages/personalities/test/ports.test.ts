@@ -66,6 +66,12 @@ describe("bash with coreutils and grep", () => {
     expect(await bash("echo $((6 * 7)); for i in a b; do echo $i; done; f() { echo f:$1; }; f x")).toBe("42\na\nb\nf:x\n");
   }, 30_000);
 
+  it("a WASI program started with 2>&1 that closes its output keeps its errors", async () => {
+    // (close(1), then write(2, "here\n"): fd_close and fd_write of wasi_snapshot_preview1, and nothing else.)
+    const wasm = "AGFzbQEAAAABEQNgAX8Bf2AEf39/fwF/YAAAAkUCFndhc2lfc25hcHNob3RfcHJldmlldzEIZmRfY2xvc2UAABZ3YXNpX3NuYXBzaG90X3ByZXZpZXcxCGZkX3dyaXRlAAEDAgECBQMBAAEHEwIGbWVtb3J5AgAGX3N0YXJ0AAIKFAESAEEBEAAaQQJBAEEBQRAQARoLCxMBAEEACw0IAAAABQAAAGhlcmUK";
+    expect(await bash(`cd /tmp; echo ${wasm} | base64 -d > w; chmod +x w; ./w 2>&1; ./w > out 2>&1; echo $?; cat out; rm w out`)).toBe("here\n0\nhere\n");
+  }, 30_000);
+
   it("ls / | grep sys", async () => {
     expect(await bash("ls / | grep sys")).toBe("sys\n");
     // To a terminal ls prints in columns; to a pipe, one name per line.

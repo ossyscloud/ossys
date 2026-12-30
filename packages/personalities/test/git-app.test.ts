@@ -306,7 +306,16 @@ def append(r, name, text):
     open(r + "/.git/" + name, "a").write(text)
 # A harmless repository: nothing found, nothing added.
 mk("/home/fine")
+append("/home/fine", "config", "[pull]\n\ttwohead = ort\n")
 print(g.guard("/home/fine"), g.EXTRA["/home/fine"])
+# A strategy that is a program (one the user approved too) and a paused rebase's commands are said and not used.
+r = "/home/paused"
+mk(r); g.run(r, ["switch", "-qc", "side"]); open(r + "/b", "w").write("1\n"); g.run(r, ["add", "b"]); g.run(r, ["commit", "-qm", "b"]); g.run(r, ["switch", "-q", "-"])
+os.makedirs(r + "/git-merge-x"); open(r + "/git-merge-x/y", "w").write("#!/bin/sh\ntouch /tmp/pwned-strategy\n"); os.chmod(r + "/git-merge-x/y", 0o755)
+g.run(r, ["config", "pull.twohead", "x/y"])
+os.makedirs(r + "/.git/rebase-merge"); append(r, "rebase-merge/git-rebase-todo", "pick 1\nx touch /tmp/pwned-exec\n")
+print(g.guard(r)); os.remove(r + "/.git/rebase-merge/git-rebase-todo"); os.rmdir(r + "/.git/rebase-merge")
+print(g.run(r, ["cherry-pick", g.STRATEGY, "side"])[0], os.path.exists(r + "/b"), os.path.exists("/tmp/pwned-strategy"))
 # Commands in files an include names (a plain one, an includeIf of a branch not yet checked out, a nested one).
 r = "/home/inc"
 mk(r)
@@ -335,6 +344,8 @@ for name, inc in (("wt1", False), ("wt2", True)):
     print(g.run(r, ["checkout", "--", "a.txt"])[0], os.path.exists(r + "/a.txt"), os.listdir("/home/elsewhere-" + name))
     print(g.run(r, ["reset", "--hard", "-q"])[0], g.out(r, ["rev-parse", "--show-toplevel"]).strip())
 `)).toBe(`[] []
+['pull.twohead', "a paused rebase's exec lines"]
+0 True False
 ['core.fsmonitor', 'filter.e.smudge', 'filter.e.clean', 'submodule.s.update', 'pager.log', 'diff.external']
 0 0 0 0
 [False, False, False, False, False, False]
