@@ -745,8 +745,8 @@ test("a hostile repository: names and messages are text, nothing runs, a link st
   const row = reader(win).locator("div").filter({ has: link(win, NAME) }).first();
   await row.locator("a[data-href]", { hasText: "[stage]" }).click();
   await expect(headings(win)).toHaveText(["Unstaged changes (1)", "Staged changes (1)", "Untracked files (3)"]);
-  // (Plain git in the Terminal would run the repository's commands itself: it is told not to.)
-  const safe = "git -c core.fsmonitor=false -c filter.evil.clean=";
+  // (Plain git in the Terminal would run what was set with `git config`, and ask about the rest (ADR 0177): it is told to do neither.)
+  const safe = "GIT_OSSYS_TRUST=quiet git -c core.fsmonitor=false -c filter.evil.clean=";
   const gone = async () => expect(await sh(page, "ls /home/pwned-fsmonitor /home/pwned-filter 2>&1")).not.toMatch(/^\/home\/pwned-\w+/m);
   await gone();
   expect(await sh(page, `${safe} diff --cached --name-only; ${safe} status --short | grep -c '^??'; ${safe} diff --name-only`)).toBe(`${NAME}\n3\nvictim.txt\n`);

@@ -22,7 +22,9 @@ COMMAND_KEYS = re.compile(r"^(filter\..+\.(clean|smudge|process)|diff\..+\.(comm
                           r"remote\..+\.(uploadpack|receivepack|vcs|proxy)|core\.(fsmonitor|hookspath|sshcommand|gitproxy|askpass|editor|pager|alternaterefscommand)|"
                           r"credential\..*helper|gpg\..*program|gpg\.ssh\.defaultkeycommand|sequence\.editor|pager\..+|interactive\.difffilter|"
                           r"(difftool|mergetool)\..+\.(cmd|path)|(browser|man)\..+\.(cmd|path)|trailer\..+\.cmd|uploadpack\.packobjectshook|"
-                          r"sendemail\.(.+\.)?(smtpserver|tocmd|cccmd))$", re.I)
+                          r"sendemail\.(.+\.)?(smtpserver|tocmd|cccmd)|gc\.recentobjectshook|tar\..+\.command)$", re.I)
+# A hook named in the configuration (`hook.<name>.command`) is switched off by its own setting: git takes no empty command.
+HOOK_COMMAND = re.compile(r"^hook\.(.+)\.command$", re.I | re.S)
 # A submodule's update of the form `!command` runs it: that key is set to "checkout" (an empty value is not one git takes).
 SUBMODULE_UPDATE = re.compile(r"^submodule\..+\.update$", re.I)
 # An include in the repository's own configuration: the file it names is read whatever its condition says (see guard).
@@ -40,7 +42,9 @@ RECHECK = frozenset(("fetch", "pull", "push", "checkout", "switch", "restore", "
 UPLOAD, RECEIVE = "--upload-pack=git-upload-pack", "--receive-pack=git-receive-pack"
 LIMIT_LINES, LIMIT_BYTES = 3000, 300_000
 
-_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_EDITOR="true", GIT_PAGER="cat", GIT_MERGE_AUTOEDIT="no", GIT_ASKPASS="/bin/true")
+_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_EDITOR="true", GIT_PAGER="cat", GIT_MERGE_AUTOEDIT="no", GIT_ASKPASS="/bin/true",
+            # OSSys's git leaves out what a repository names and the user has not approved (ADR 0177); !Git leaves out the rest too, and says so itself.
+            GIT_OSSYS_TRUST="quiet")
 for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR"):
     _ENV.pop(_name, None)
 
@@ -53,15 +57,14 @@ def argv(*args, repo=None):
     return [GIT, "--no-pager", *SAFE, *EXTRA.get(repo, []), *args]
 
 
-def _entries(data, scoped):
-    """(scope, origin, key, value) of `git config --list -z --show-origin [--show-scope]`'s output."""
-    parts = data.split(b"\0")
-    step = 3 if scoped else 2
-    for i in range(0, len(parts) - step + 1, step):
-        scope = parts[i].decode("utf-8", "surrogateescape") if scoped else "local"
-        origin = parts[i + step - 2].decode("utf-8", "surrogateescape")
-        key, _, value = parts[i + step - 1].decode("utf-8", "surrogateescape").partition("\n")
-        yield scope, origin, key, value
+def _entries(repo, *where):
+    """(key, value, origin) of the settings in one place, `--local`, `--worktree` or `--file <path>`, with what they include.
+    (Asked by place, git shows a file as it is; without one it leaves out what the user has not approved, ADR 0177.)"""
+    data = subprocess.run(argv("config", *where, "--list", "-z", "--includes", "--show-origin"), cwd=repo, capture_output=True, env=_ENV).stdout
+    parts = data.decode("utf-8", "surrogateescape").split("\0")
+    for origin, setting in zip(parts[::2], parts[1::2]):
+        key, _, value = setting.partition("\n")
+        yield key, value, origin
 
 
 def _work_root(repo):
@@ -101,14 +104,16 @@ def guard(repo):
     remote's upload-pack, ...) or move the work tree (`core.worktree`), and has every later command of !Git's in `repo`
     set them empty, or (the work tree) put back to the folder it is in. Returns the keys found.
 
-    It lists with includes (`--includes`), as git itself resolves them, at every scope: the repository's (local and
-    worktree) is judged; system and global are the user's own and are left alone (the `-c` options of `SAFE` still win over
+    It lists the repository's own scopes with includes (`--includes`), as git itself resolves them: local, and worktree where
+    the repository has one; system and global are the user's own and are left alone (the `-c` options of `SAFE` still win over
     them). An include in the repository's own configuration is followed like any other setting, and each file it names, at
     any depth, is also listed whatever the include's condition says (an `includeIf "onbranch:..."` is true after a checkout
-    that has not been made yet), so a command in a file that may be included later is switched off now. Two calls of git
-    at most, and one more for each such file."""
-    o = subprocess.run(argv("config", "--list", "-z", "--includes", "--show-origin", "--show-scope"), cwd=repo, capture_output=True, env=_ENV).stdout
-    found = [(k, v, org) for scope, org, k, v in _entries(o, True) if scope in ("local", "worktree")]
+    that has not been made yet), so a command in a file that may be included later is switched off now. One call of git,
+    one more where a worktree has settings of its own, and one for each such file."""
+    found = list(_entries(repo, "--local"))
+    if any(k.lower() == "extensions.worktreeconfig" for k, _, _ in found):
+        found += _entries(repo, "--worktree")
+    origins = {org for _, _, org in found}
     todo, seen, n = [(k, v, org) for k, v, org in found if INCLUDE_KEYS.match(k)], set(), 0
     while todo and n < 20:
         key, value, origin = todo.pop(0)
@@ -120,8 +125,7 @@ def guard(repo):
             continue
         seen.add(path)
         n += 1
-        more = subprocess.run(argv("config", "--file", path, "--list", "-z", "--includes", "--show-origin"), cwd=repo, capture_output=True, env=_ENV).stdout
-        for _, org, k, v in _entries(more, False):
+        for k, v, org in _entries(repo, "--file", path):
             found.append((k, v, org))
             if INCLUDE_KEYS.match(k):
                 todo.append((k, v, org))
@@ -137,6 +141,9 @@ def guard(repo):
         elif key.lower() == "core.worktree":
             keys.append(key)
             WORK_TREE[repo] = _work_root(repo)
+        elif hook := HOOK_COMMAND.match(key):
+            keys.append(key)
+            extra += ["-c", f"hook.{hook[1]}.enabled=false"]
         elif COMMAND_KEYS.match(key):
             keys.append(key)
             # (A remote's upload-pack and receive-pack cannot be overridden by setting them again: git keeps the first, the
@@ -146,7 +153,7 @@ def guard(repo):
     EXTRA[repo] = extra
     root = _work_root(repo)
     files = {os.path.join(root, ".git", name) for name in ("config", "config.worktree")} | seen
-    files |= {os.path.normpath(os.path.join(repo, org[5:])) for scope, org, _, _ in _entries(o, True) if scope in ("local", "worktree") and org.startswith("file:")}
+    files |= {os.path.normpath(os.path.join(repo, org[5:])) for org in origins if org.startswith("file:")}
     STAMPS[repo] = {path: _stamp(path) for path in files}
     return keys
 
