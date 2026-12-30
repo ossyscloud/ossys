@@ -19,6 +19,9 @@ drop on it;</li>
 (<code>.bashrc</code>, <code>.config</code>, <code>.ssh</code>), any application's <code>!Boot</code>, and
 <code>/home/!Boot</code>;</li>
 <li>does not find OSSys's own working files, or the packages <code>npm</code> keeps in <code>/tmp/.npm</code>;</li>
+<li>cannot have your other programs write there for it by a link. A link that it makes to such a place can be read through
+but not written through: your programs say &ldquo;Permission denied&rdquo;. <code>ls -l</code> shows a confined program's
+links with a <code>t</code> at the end of <code>lrwxrwxrwt</code>. If you want one, delete it and make it yourself;</li>
 <li>cannot take the keyboard of a Terminal from your shell, or stop your shell's programs from it;</li>
 <li>does not reach your other programs' servers on this machine's own address.</li>
 </ul>

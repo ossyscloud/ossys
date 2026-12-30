@@ -943,6 +943,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
     expect(await sh(page, term, "mkdir '!Wait' && printf '#!/bin/sh\\necho ran >> /tmp/proj/ran\\nexec sleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run'")).toBe("");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
+    expect(await sh(page, term, "ln -s $'\\001\\002notes.txt' guest")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
     // kept of its window, the picture among it, makes it again at the resume.)
@@ -1230,6 +1231,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(textOf(again)).toContainText(`done-go pid-${pid}`, { timeout: 20_000 });
     await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
     expect(await sh(page, again, "pwd; readlink link")).toBe("/tmp/proj\nnotes.txt\n");
+    // (A link marked as a confined program's is one again: ADR 0180.)
+    expect(await sh(page, again, "readlink guest; stat -c '%a %s' guest link")).toBe("notes.txt\n1777 9\n777 9\n");
     // (A terabyte's holes were kept by their sizes alone, not read through, and are holes again round the four bytes written.)
     expect(await sh(page, again, "stat -c '%s %b' sparse; dd if=sparse bs=1M skip=500000 count=1 2>/dev/null | head -c 4; echo")).toBe("1099511627776 128\ndeep\n");
     // /run's files are kept as /tmp's are.

@@ -389,7 +389,10 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
     ssize_t n = readlink(path, target, sizeof target - 1);
     if (n < 0) { w.unread++; return 0; }
     target[n] = 0;
-    header('l', st, 0, rel, target);
+    /* One that a confined program made (its mode says so) is made again as such: the mark FileSwitch knows them by goes before the
+       target (guestlinks.ts; ADR 0180). */
+    if ((st->st_mode & S_ISVTX) && n > 4094) { w.unread++; return 0; }
+    header('l', st, 0, rel, st->st_mode & S_ISVTX ? text("\x01\x02%s", target) : target);
   } else if (S_ISREG(st->st_mode)) {
     if (st->st_nlink > 1) {
       for (int i = 0; i < w.nlinks; i++) {

@@ -9,6 +9,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 Not yet released. This section is not shown on the public page.
 
 - What GIMP, PDF and NeoMutt keep in temporary files (pictures, documents being printed, mail) is out of reach of confined programs. If NeoMutt starts a confined Linux editor or viewer for you, put `set tmp_dir=/tmp` in `~/.neomuttrc`.
+- A link that a confined program makes no longer leads your other programs to write where that program could not, such as `~/.bashrc` at your next `git commit`. They are told "Permission denied" (see "Confining other systems' programs" in Apps ▸ Docs).
 - Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
 - A plain program started with `2>&1` keeps both its streams when it closes one of them.
 
