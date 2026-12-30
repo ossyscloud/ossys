@@ -2386,12 +2386,13 @@ void look_supply(const char *what, const char *dir) {
 
 /* Reads a picture whole and hands it to the page under its path. NULL, or what was wrong. With `path` NULL, the one the
    options name, if it is a file outside the image (the start of a session, or /home come back): nothing said. */
-const char *backdrop_supply(const char *path) {
+bool picture_outside(const char *backdrop, const char *path) {
   struct stat st, image;
-  if (!path) {
-    path = option("pinboard.picture");
-    if (strcmp(option("pinboard.backdrop"), "Picture file") || *path != '/' || stat(path, &st) != 0 || stat("/", &image) != 0 || st.st_dev == image.st_dev) return NULL;
-  }
+  return !strcmp(backdrop, "Picture file") && *path == '/' && stat(path, &st) == 0 && stat("/", &image) == 0 && st.st_dev != image.st_dev;
+}
+const char *backdrop_supply(const char *path) {
+  struct stat st;
+  if (!path && !picture_outside(option("pinboard.backdrop"), path = option("pinboard.picture"))) return NULL;
   char ext[16];
   ext_of(leaf(path), ext);
   if (strcmp(ext, "png") && strcmp(ext, "jpg") && strcmp(ext, "jpeg") && strcmp(ext, "gif") && strcmp(ext, "webp") && strcmp(ext, "svg"))

@@ -1,0 +1,9 @@
+{
+  "title": "Profiles",
+  "sprite": "profiles",
+  "order": 60,
+  "style": "both",
+  "live": false,
+  "form": "profiles",
+  "controls": []
+}

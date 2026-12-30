@@ -189,6 +189,8 @@ void pins_list(struct buf *out);
 const char *backdrop_command(char *const words[], int n, struct buf *out);
 /* A picture handed to the page as the backdrop under its path (NULL: the one the options name, if it is outside the image). */
 const char *backdrop_supply(const char *path);
+/* Whether a backdrop chosen is a picture of the user's: a file outside the image, which the page is to be handed. */
+bool picture_outside(const char *backdrop, const char *path);
 /* A theme ("theme") or an icon set ("iconset") of the user's own handed to the page, if `dir` is a directory outside the image. */
 void look_supply(const char *what, const char *dir);
 void free_space(void);
@@ -261,6 +263,8 @@ double home_due(void);
 void home_tick(void);
 /* The stage after !Boot (!Run, then Desktop.json), once the sessions offered have been answered. */
 void home_carry_on(void);
+/* `filer profile` (words after the verb): NULL, or what was wrong. */
+const char *profile_command(char *const words[], int n, struct buf *out);
 /* What a start offers once, when the set-up is done and /home has settled (home.c): the Welcome window, at the first start
    (until the option welcome.seen is "on"), and a message that Edit kept recovery copies of documents not saved. */
 void home_comforts(void);

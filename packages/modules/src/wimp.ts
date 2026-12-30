@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.57.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.58.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1151,7 +1151,7 @@ export default {
           return;
         }
         if (e.type === "system") {
-          if (e.name === "system.graphics" || e.name === "system.power") {
+          if (e.name === "system.graphics" || e.name === "system.power" || e.name === DEVICE_OPTION) {
             pageFound.set(e.name, e.value);
             pageHeard.get(e.name)?.(e.value);
           }
@@ -1544,6 +1544,21 @@ export default {
       if (!display || !windows.get(id)?.listed) return false;
       display.send({ type: "window-act", id, act: what });
       return true;
+    };
+
+    /** Options have been set, all of them stored by now: what follows here from some of them, and their watchers told. `counted` and `was`: the workspaces and the style before. */
+    const optionsTold = (names: string[], counted: number, was: ReturnType<typeof styleOf>) => {
+      // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
+      if (workspaces() !== counted) {
+        workspace = Math.min(workspace, workspaces() - 1);
+        tellWorkspace();
+      }
+      placeIconised();
+      for (const name of names) if (name !== "desktop.style") optionSet(name);
+      if (!names.includes("desktop.style")) return;
+      // (Presets and the bar's layout are never set by a style, but while one is unset it reads as the style's.)
+      if (styleOf(options.get("desktop.style") ?? "") !== was) for (const unset of [...Object.keys(STYLE_DEFAULTS[was]!), BAR_LAYOUT]) if (!options.get(unset) && !names.includes(unset)) optionSet(unset);
+      optionSet("desktop.style");
     };
 
     /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
@@ -2464,14 +2479,15 @@ export default {
             : name === "system.update" ? (updateReady ? "ready" : updateCheck)
             // (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.)
             // (And whether it is on battery: "mains", "battery", or "unknown" where the browser does not say.)
-            : name === "system.graphics" || name === "system.power" ? fromPage(name)
+            : name === "system.graphics" || name === "system.power" || name === DEVICE_OPTION ? fromPage(name)
             : name === "system.reduced-motion" ? reducedMotion()
             : name === "display.density" ? density
             : name === "system.account" ? account
             // (The system's version and build: a suspended session's processes resume exactly only on the same.)
             : name === "system.version" ? OSSYS_VERSION
             // (Every stored option, as the two files of $CHOICES keep them.)
-            : name === CHOICES_OPTION ? JSON.stringify(choicesOf(options))
+            : name === CHOICES_OPTION ? JSON.stringify(choicesOf(options, options.has(PROFILE_OPTION)))
+            : name === PROFILE_OPTIONS_OPTION ? JSON.stringify(Object.fromEntries(PROFILE_OPTIONS.map((n) => [n, options.get(n) ?? ""])))
             : name === UNSAVED_OPTION ? [...unsaved].join("\n")
             // (What the style in use sets an option to, for Configure's Default.)
             : name.startsWith("style.") ? STYLES[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? STYLE_DEFAULTS[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? ""
@@ -2540,10 +2556,29 @@ export default {
             // Not an option to keep either: the Filer has written the Choices files, with what this part of system.choices holds.
             // What it holds as it is now is saved; the page is told which names, and forgets them too.
             if (name === SAVED_OPTION) {
-              const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "");
+              const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "", options.has(PROFILE_OPTION));
               if (saved.length === 0) return;
               for (const n of saved) unsaved.delete(n);
               display?.send({ type: "option", name, value: saved.join("\n") });
+              return;
+            }
+            // (And another profile, chosen: the Filer's alone to say, once what was changed here is in the file of the one
+            // left. Nothing changes while some of it is not, unless that profile is gone. It reads system.profile to know.)
+            if (name === PROFILE_USE_OPTION) {
+              const use = profileUseOf(value);
+              if (!use || !(await isFiler(caller))) return;
+              const waiting = [...unsaved].filter(isProfileOption);
+              if (waiting.length > 0 && !use.dropped) return;
+              for (const n of waiting) unsaved.delete(n);
+              const counted = workspaces(), was = styleOf(options.get("desktop.style") ?? "");
+              const changed = [...use.options].filter(([n, v]) => (options.get(n) ?? "") !== v);
+              for (const [n, v] of use.options) if (v) options.set(n, v); else options.delete(n);
+              if (use.profile) options.set(PROFILE_OPTION, use.profile); else options.delete(PROFILE_OPTION);
+              if (display) display.options = [...options];
+              screen({ type: "profile", profile: use.profile, values: changed });
+              optionsTold(changed.map(([n]) => n), counted, was);
+              for (const heard of display?.optionListeners ?? []) for (const [n, v] of changed) heard(n, v);
+              optionSet(PROFILE_OPTION);
               return;
             }
             // Read-only names: what modules and the page say, and what reads differently, are never stored,
@@ -2572,16 +2607,7 @@ export default {
             // (A program started as soon as this returns has the new zone: the page answers with its rule.)
             if (name === "time.zone" && display) await new Promise<void>((heard) => { zoneHeard = heard; setTimeout(heard, 1000); });
             if (name === "video.browser-decoder") await setVideoDecoder();
-            // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
-            if (workspaces() !== counted) {
-              workspace = Math.min(workspace, workspaces() - 1);
-              tellWorkspace();
-            }
-            placeIconised();
-            for (const [preset] of presets) optionSet(preset);
-            // (Presets and the bar's layout are never set by a style, but while one is unset it reads as the style's.)
-            if (name === "desktop.style" && styleOf(value) !== was) for (const unset of [...Object.keys(STYLE_DEFAULTS[was]!), BAR_LAYOUT]) if (!options.get(unset)) optionSet(unset);
-            optionSet(name);
+            optionsTold([...presets.map(([preset]) => preset), name], counted, was);
             if (reducedMotion() !== motion) optionSet("system.reduced-motion");
             for (const heard of display?.optionListeners ?? []) heard(name, value);
           },

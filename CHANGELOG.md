@@ -14,6 +14,7 @@ Not yet released. This section is not shown on the public page.
 - A folder's window opens at the size you last gave it. The sizes are remembered in this browser.
 - What you have confined or turned off in Configure's Personalities stays so when a browser new to your home folder is connected to it.
 - A settings file that is damaged is left as it is, and you are told, where before it was written over.
+- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
 
 ## 1.6 (30 December 2026)
 

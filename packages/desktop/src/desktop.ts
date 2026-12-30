@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isProfileOption, isStoredOption, openBlobCache, parseBarLayout, PROFILE_OPTION, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -1267,7 +1267,7 @@ export class Desktop {
     // window took them, and Back (an entry of the page's own put under the history once the user has pressed
     // something: browsers pass over one put there before) are asked about with no question of the browser's.
     // (Unset, it is on once a finger has pressed: a phone's Back and its gestures leave a page too easily.)
-    const guarded = () => (this.#options.get("desktop.ask-leaving") ?? (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
+    const guarded = () => (this.#options.get("desktop.ask-leaving") || (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
     const leaving = (how: string) => { this.#leaving = `${how} ${Date.now()}`; this.#send({ type: "hotkey", name: `leaving ${this.#leaving}` }); };
     window.addEventListener("beforeunload", (event) => { if (guarded()) { event.preventDefault(); setTimeout(() => leaving("close"), 300); } });
     window.addEventListener("keydown", (event) => {
@@ -1631,7 +1631,7 @@ export class Desktop {
         // (Nor this: whether a start the user waits for is under way.)
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
-        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.device" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
         // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
         if (command.name === "system.leave") {
           if (command.value !== this.#leaving || !command.value) return;
@@ -1695,6 +1695,7 @@ export class Desktop {
         return;
       }
       case "sprites": return this.#addSprites(command.sprites, command.system ? "system" : "applied");
+      case "profile": return this.#useProfile(command.profile, command.values);
       case "supply": {
         // Files a program hands over, a piece at a time (a call carries at most a mebibyte): taken when the last has come.
         const set = this.#supplying.get(command.what) ?? { files: new Map<string, Uint8Array[]>(), bytes: 0 };
@@ -2283,6 +2284,29 @@ export class Desktop {
 
   /** The stored options changed since the Filer last wrote the Choices files, for the Wimp module to be told at the start (UNSAVED_OPTION). */
   unsavedOption(): [string, string] { return [UNSAVED_OPTION, [...this.#unsaved].join("\n")]; }
+
+  /**
+   * Another profile is in use (ADR 0182): its options and its name kept in one write, so that a tab lost at any moment has
+   * one profile or the other whole; then the look, once. (Nothing changed here in the profile left waits by now: the Wimp
+   * module sees to that, or the profile is gone and what waited goes with it.)
+   */
+  #useProfile(profile: string, values: [string, string][]): void {
+    const waited = [...this.#unsaved].filter(isProfileOption);
+    for (const name of waited) this.#unsaved.delete(name);
+    for (const [name, value] of values) if (value) this.#options.set(name, value); else this.#options.delete(name);
+    if (profile) this.#options.set(PROFILE_OPTION, profile); else this.#options.delete(PROFILE_OPTION);
+    try {
+      localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options]));
+      if (waited.length) localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved]));
+    } catch { /* kept for this session only */ }
+    this.onOptionsStored?.([...this.#options]);
+    // (First what several of them go by together, so that no window leaves its frame or its workspace on the way.)
+    this.#modern = this.#options.get("desktop.style") === "Modern";
+    this.#tabsOption = this.#options.get("windows.tabs") ?? "";
+    this.#workspacesOption = this.#options.get("desktop.workspaces") ?? "";
+    for (const [name, value] of values) this.#applyOption(name, value);
+    void this.#look();
+  }
 
   /** The options kept from earlier sessions, for the Wimp module to be told at the start. */
   storedOptions(): [string, string][] {

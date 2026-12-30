@@ -289,6 +289,12 @@ static const char HELP[] =
   "  filer pin <path> [<x> <y>]          pin a file, directory or application on the pinboard (at x, y)\n"
   "  filer unpin <path>                  take its pins off the pinboard\n"
   "  filer pins                          list the pins: x, y and path, a tab between (and \"(not found now)\")\n"
+  "  filer profile list                  list the profiles (sets of the settings of how things look): each one's directory\n"
+  "                                      in /home/!Boot/Profiles, name, kind of device made on, and \"used\" if in use here\n"
+  "  filer profile use <profile>         have this browser use it (its directory's name or its name; Main is the first)\n"
+  "  filer profile new <name>            make one, a copy of the one in use, and use it\n"
+  "  filer profile copy <profile> <name> make a copy, without using it\n"
+  "  filer profile rename <profile> <name>  ;  filer profile delete <profile>\n"
   "  filer served <mount> <title> <@socket>\n"
   "                                      a tree a program serves in /tmp/served: its viewers titled <title>, and the\n"
   "                                      program told on its socket when its first viewer opens and its last closes\n"
@@ -401,6 +407,7 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
   if (!strcmp(verb, "session") && n == 3 && !strcmp(words[1], "delete")) return session_delete(words[2]);
   /* (A checkpoint now, if anything has been done since the last: by hand, or from a scheduled task.) */
   if (!strcmp(verb, "session") && (n == 2 || n == 3) && !strcmp(words[1], "checkpoint")) return session_checkpoint(n == 3 ? words[2] : NULL);
+  if (!strcmp(verb, "profile")) return profile_command(words + 1, n - 1, out);
   if (!strcmp(verb, "backdrop")) return backdrop_command(words + 1, n - 1, out);
   if (!strcmp(verb, "pin") && (n == 2 || n == 4)) {
     char *end1 = NULL, *end2 = NULL;
