@@ -1,7 +1,7 @@
 // What the Wimp module tells the screen beyond the kernel's DisplayCommand (desktop 0.29.0): kept here, beside the
 // module that sends it, so that the kernel is not touched for the screen's protocol. The page takes either.
 // Copyright (c) 2026, the OSSys authors. BSD-3-Clause.
-import type { DisplayCommand, DisplayEvent } from "@ossys/kernel";
+import type { DisplayCommand, DisplayEvent, FormControl } from "@ossys/kernel";
 
 /** What the page tells the Wimp module beyond the kernel's DisplayEvent. */
 export type ScreenEvent =
@@ -55,8 +55,10 @@ export type ScreenCommand =
    * secret (a field that shows nothing of what is typed), and `who`, the Wimp's number for the owner (menu-from's).
    */
   | { type: "window-owner"; id: number; task: string; personality: string; confined: boolean; system: boolean; secret: boolean; who: number }
-  /** A question of the page's own (consent.wit, ADR 0171): what it is about, and whether its asker's window has the keyboard, else the page takes it from the window that has. */
-  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; keyboard: boolean }
+  /** A row of controls along the bottom of a window (set-bottom-bar, desktop 0.45.0). */
+  | { type: "window-bottom-bar"; id: number; controls: FormControl[] }
+  /** A question of the page's own (consent.wit, ADR 0171): what it is about, what else its yes is to cover (ask-lasting), and whether its asker's window has the keyboard, else the page takes it from the window that has. */
+  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; keyboard: boolean }
   | { type: "consent-withdraw"; id: number }
   /** The user is asked to point at a window (consent.wit, `point`): never one of `own`, the asker's. */
   | { type: "consent-point"; id: number; task: string; to: string; most: number; own: number[] }

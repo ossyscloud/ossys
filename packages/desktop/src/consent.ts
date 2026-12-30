@@ -12,8 +12,8 @@
 //    count only half a second after the last key, so that what was being typed answers nothing.
 import { element } from "./dom.ts";
 
-/** A question as the Wimp module gives it. `task` "": one of the system's modules asks. */
-export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; keyboard: boolean }
+/** A question as the Wimp module gives it. `task` "": one of the system's modules asks. `covers`: a yes is to count for this until its asker ends (`lasting`). */
+export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; keyboard: boolean }
 
 /** Presses in the first of these milliseconds count for nothing: they were meant for what was there before. */
 const SETTLE_MS = 500;
@@ -21,10 +21,8 @@ const SETTLE_MS = 500;
 const MOST = 20_000;
 
 interface Words {
-  /** The question; the details it must have, each with the label it is shown under ("": none); what is said below them; and the button that says yes. */
-  ask: string; details: [name: string, label: string][]; note(d: Record<string, string>): string; yes: string;
-  /** What the box's tick says, for a kind that has one. */
-  also?(d: Record<string, string>): string | null;
+  /** The question, which Yes and No answer; the details it must have, each with the label it is shown under ("": none); and what is said below them. */
+  ask: string; details: [name: string, label: string][]; note(d: Record<string, string>): string;
   /** Said above the change or the command, where a long one does not hide it. */
   warn?: (details: Record<string, string>) => string;
   /** A word shown in others. (Never what a real value could be.) */
@@ -49,46 +47,65 @@ const KEPT: Record<string, string> = {
   session: "Put back, in the conversation, undoes this until OSSys's page is closed: your home folder is only in memory.",
 };
 const CHANGES = { details: [["path", "File"], ["change", "What goes (-) and what comes (+)"], ["later", ""], ["kept", ""]] as [string, string][], warn: (d: Record<string, string>) => LATER[d.later!]!, note: (d: Record<string, string>) => KEPT[d.kept!]!, only: { later: Object.keys(LATER), kept: Object.keys(KEPT) } };
-/** The folder a file is in, where it is one whose other files may be let be read too: never the home folder, nor one above it. */
-export function folderOf(path: string): string | null {
-  const folder = path.slice(0, path.lastIndexOf("/"));
-  return /^\/[^/]+\/[^/]/.test(folder) ? folder : null;
-}
 const NO_FOLDER = { none: "none of yours" };
 const KINDS: Record<string, Words> = {
-  "look-at-windows": { ask: "Let Angus look at the list of your windows?", details: [["to", ""]], note: SENT("Their titles, unless you turned titles off, and the names of the programs running"), yes: "Let it look" },
-  "arrange-windows": { ask: "Let Angus arrange your windows?", details: [["steps", ""]], note: () => "", yes: "Arrange" },
-  "close-window": { ask: "Close this window?", details: [["title", "Window"], ["program", "Program"]], note: () => "What is not saved in it may be lost, and a terminal's command ends.", yes: "Close it" },
-  "read-file": { ask: "Let Angus read this file?", details: [["path", "File"], ["size", "Size"], ["to", ""]], note: SENT("What is in it"), yes: "Let it read",
-    also: (d) => { const folder = folderOf(d.path!); return folder && `For 30 minutes, let it read the other files in this folder without asking: ${folder}`; } },
-  "list-folder": { ask: "Let Angus see what is in this folder?", details: [["path", "Folder"], ["to", ""]], note: SENT("The names in it, not the files,"), yes: "Let it see" },
-  "open-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => "", yes: "Open" },
-  "start-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => ACTS, yes: "Open" },
-  "run-program": { ask: "Run this program?", details: [["path", "Program"]], note: () => "It is a program in your files, and can do anything you can.", yes: "Run" },
-  "open-document": { ask: "Open this document?", details: [["path", "File"], ["program", "With"]], note: () => "", yes: "Open" },
-  "open-file": { ask: "Open this file?", details: [["path", "File"], ["program", "With"]], note: () => "A file of this kind may act when it is opened: run what is in it, or reach the network.", yes: "Open" },
-  "show-folder": { ask: "Show this folder?", details: [["path", "Folder"]], note: () => "Showing a folder acts on the set-up files (!Boot) of the applications in it, which may change what opens your files.", yes: "Show" },
-  "open-address": { ask: "Open this address in your browser?", details: [["address", "Address"]], note: () => "Whatever is in the address is sent to that site.", yes: "Open" },
-  "change-file": { ask: "Change this file?", ...CHANGES, yes: "Change it" },
-  "make-file": { ask: "Make this file?", ...CHANGES, yes: "Make it" },
-  "run-command": { ask: "Run this command?", details: [["command", "Command"], ["folder", "Folder it can read"], ["to", ""]], shows: { folder: NO_FOLDER }, yes: "Run it",
+  "look-at-windows": { ask: "Let Angus look at the list of your windows?", details: [["to", ""]], note: SENT("Their titles, unless you turned titles off, and the names of the programs running") },
+  "arrange-windows": { ask: "Let Angus arrange your windows?", details: [["steps", ""]], note: () => "" },
+  "close-window": { ask: "Close this window?", details: [["title", "Window"], ["program", "Program"]], note: () => "What is not saved in it may be lost, and a terminal's command ends." },
+  "read-file": { ask: "Let Angus read this file?", details: [["path", "File"], ["size", "Size"], ["to", ""]], note: SENT("What is in it") },
+  "list-folder": { ask: "Let Angus see what is in this folder?", details: [["path", "Folder"], ["to", ""]], note: SENT("The names in it, not the files,") },
+  "open-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => "" },
+  "start-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => ACTS },
+  "run-program": { ask: "Run this program?", details: [["path", "Program"]], note: () => "It is a program in your files, and can do anything you can." },
+  "open-document": { ask: "Open this document?", details: [["path", "File"], ["program", "With"]], note: () => "" },
+  "open-file": { ask: "Open this file?", details: [["path", "File"], ["program", "With"]], note: () => "A file of this kind may act when it is opened: run what is in it, or reach the network." },
+  "show-folder": { ask: "Show this folder?", details: [["path", "Folder"]], note: () => "Showing a folder acts on the set-up files (!Boot) of the applications in it, which may change what opens your files." },
+  "open-address": { ask: "Open this address in your browser?", details: [["address", "Address"]], note: () => "Whatever is in the address is sent to that site." },
+  "change-file": { ask: "Change this file?", ...CHANGES },
+  "make-file": { ask: "Make this file?", ...CHANGES },
+  "run-command": { ask: "Run this command?", details: [["command", "Command"], ["folder", "Folder it can read"], ["to", ""]], shows: { folder: NO_FOLDER },
     note: (d) => `It is confined: it reaches nothing else of yours and no network, and changes nothing. What it prints will be sent to ${d.to}.` },
-  "run-command-writing": { ask: "Run this command, and let it change files?", details: [["command", "Command"], ["folder", "Folder it can read and change"], ["kept", ""], ["to", ""]], only: { kept: ["days", "session", "none"] }, yes: "Run it",
+  "run-command-writing": { ask: "Run this command, and let it change files?", details: [["command", "Command"], ["folder", "Folder it can read and change"], ["kept", ""], ["to", ""]], only: { kept: ["days", "session", "none"] },
     warn: () => "Be careful: it can change or delete anything in this folder, and leave something there that runs later.",
     note: (d) => `It is confined: it reaches nothing else of yours and no network. What it prints will be sent to ${d.to}.\n${KEPT[d.kept!] ?? "What it changes cannot be put back: the folder is too large for a copy."}` },
-  "run-command-free": { ask: "Run this command, not confined?", details: [["command", "Command"], ["folder", "Started in"], ["to", ""]], yes: "Run it",
+  "run-command-free": { ask: "Run this command, not confined?", details: [["command", "Command"], ["folder", "Started in"], ["to", ""]],
     warn: () => "Be careful: it can read, change and delete everything you can, keys and passwords among them, and use the network. Nothing it does can be put back.",
     note: (d) => `You turned confinement off in Configure. What it prints will be sent to ${d.to}.` },
-  "go-on": { ask: "Let Angus go on?", details: [["done", "Things it has done for this request"]], yes: "Go on",
-    note: () => "What needs your yes will still ask for it, each time. Stop, in Angus's window, ends it at any moment." },
-  "read-page": { ask: "Let Angus read this web page?", details: [["address", "Address, as it is sent"], ["to", ""]], yes: "Let it read",
+  "go-on": { ask: "Let Angus go on?", details: [["done", "Things it has done for this request"]],
+    note: () => "This allows none of what asks for your yes. Stop, in Angus's window, ends it at any moment." },
+  "read-page": { ask: "Let Angus read this web page?", details: [["address", "Address, as it is sent"], ["to", ""]],
     warn: () => "Look at all of the address: every word of it is sent to that site, and it could carry something of yours there.",
     note: (d) => `OSSys fetches the page without your cookies, so as nobody signed in. The words on it will be given to ${d.to}.` },
   // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
-  "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]], yes: "Show it",
+  "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]],
     note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
-  "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when.", yes: "Clear it" },
-  "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this.", yes: "Change it" },
+  "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when." },
+  "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this." },
+};
+
+/** What a yes covers beyond this once, where its asker is to keep it until it ends (ask-lasting, ADR 0179): the name of that, which the asker must have given, and the line that says it. */
+interface Lasts { covers: string; says: string }
+const path = (says: string) => (d: Record<string, string>): Lasts => ({ covers: d.path!, says });
+const beneath = (folder: string): Lasts => ({ covers: `${folder}/`, says: `read everything in ${folder === "/home" ? "your home folder, /home," : folder} and the folders in it, which is then sent too. Never keys, nor names that begin with a dot` });
+const site = (says: string) => (d: Record<string, string>): Lasts | null => {
+  const at = addressOf(d.address!) ? new URL(d.address!) : null;
+  return at && { covers: at.origin, says: `${says} of this site, ${at.host}. A long or unusual address there is asked about again` };
+};
+const kept = (d: Record<string, string>): Lasts | null => (d.later === "no" ? { covers: d.path!, says: "change this one file again. It is shown in the conversation each time" } : null);
+const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
+  "read-file": (d) => {
+    const folder = d.path!.slice(0, d.path!.lastIndexOf("/"));
+    return /^\/[^/]+\/[^/]/.test(folder) && !d.path!.includes("/.") ? beneath(folder) : { covers: d.path!, says: "read this one file again" };
+  },
+  "list-folder": (d) => (d.path === "/" ? null : d.path!.includes("/.") ? { covers: d.path!, says: "see the names in this one folder again" } : beneath(d.path!)),
+  "read-page": site("read 20 more pages"), "open-address": site("open 20 more pages"),
+  "look-at-windows": () => ({ covers: "all", says: "look at the list again" }), "arrange-windows": () => ({ covers: "all", says: "arrange your windows again, in any way" }),
+  "close-window": (d) => ({ covers: d.program!, says: `close other windows of ${d.program}` }),
+  "open-application": path("open this application again"), "start-application": path("open this application again"), "run-program": path("run this program again"),
+  "open-document": path("open this document again"), "open-file": path("open this file with this program again"), "show-folder": path("show this folder again"),
+  "change-file": kept, "make-file": kept,
+  "change-setting": (d) => ({ covers: d.setting!, says: "change this one setting again, to any value" }),
+  "run-command": (d) => ({ covers: d.command!, says: "run this very command in this folder again" }),
 };
 
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
@@ -117,8 +134,8 @@ export function addressOf(value: string): string | null {
   } catch { return null; }
 }
 
-/** The words of a question, or null for one that cannot be asked: a kind or a detail not known, one missing, empty or too long. */
-export function wordsOf(q: Question): { words: Words; details: Record<string, string> } | null {
+/** The words of a question, or null for one that cannot be asked: a kind or a detail not known, one missing, empty or too long, or a yes that is to cover other than what its line would say. `lasts`: that line. */
+export function wordsOf(q: Question): { words: Words; details: Record<string, string>; lasts?: string } | null {
   const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
   if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name] || (Object.hasOwn(words.only ?? {}, name) && !words.only![name]!.includes(details[name]))) || q.details.some(([, v]) => v.length > MOST)) return null;
   if (q.kind === "open-address") {
@@ -128,7 +145,9 @@ export function wordsOf(q: Question): { words: Words; details: Record<string, st
   }
   // (Fetched by the asker, and so only if what it will send is what is shown.)
   if (q.kind === "read-page" && addressOf(details.address!) !== details.address) return null;
-  return { words, details };
+  if (q.covers === undefined) return { words, details };
+  const lasts = Object.hasOwn(LASTING, q.kind) ? LASTING[q.kind]!(details) : null;
+  return lasts?.covers === q.covers ? { words, details, lasts: `Until Angus quits, yes also lets it ${lasts.says}.` } : null;
 }
 
 const SHEET = `
@@ -146,8 +165,7 @@ h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
 .goes { background: #ffdcd7; }
 .comes { background: #d3f3d3; }
 .where { color: #555; border-top: 1px solid #bbb; }
-.also { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 10px; overflow-wrap: anywhere; }
-.also input { flex: none; width: 20px; height: 20px; margin: 0; }
+.lasts { margin: 0 0 10px; padding: 6px 8px; border-left: 4px solid #b00020; background: #fdeeee; font-weight: 600; overflow-wrap: anywhere; }
 .code { background: #ffd54a; border-radius: 2px; }
 .note { margin: 0 0 10px; white-space: pre-line; }
 .warn { font-weight: 600; color: #b00020; }
@@ -184,7 +202,7 @@ export class Consent {
   ask(q: Question, scale: number, take: () => () => void, answer = this.#answer): void {
     const what = wordsOf(q);
     if (this.#host || !what) return answer(q.id, false, false);
-    const { words, details } = what;
+    const { words, details, lasts } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
     for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command || details.text ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
@@ -197,8 +215,8 @@ export class Consent {
     sheet.replaceSync(SHEET);
     shadow.adoptedStyleSheets = [sheet];
 
-    const cross = element("button", "", { type: "button", "aria-label": "Don't" }, "\u00d7");
-    const no = element("button", "no", { type: "button" }, "Don't"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, words.yes);
+    const cross = element("button", "", { type: "button", "aria-label": "No" }, "\u00d7");
+    const no = element("button", "no", { type: "button" }, "No"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, "Yes");
     const body = element("div", "body", { tabindex: "0" }, element("h2", "", {}, words.ask));
     for (const [name, label] of words.details) {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
@@ -221,11 +239,10 @@ export class Consent {
     }
     const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
     if (note) body.append(element("p", "note", {}, note));
-    const more = q.also ? words.also?.(details) : null, tick = more ? element("input", "", { type: "checkbox" }) : null;
-    if (tick) body.append(element("label", "also", {}, tick, element("span", "", {}, shown(more!).map((p) => p.text).join(""))));
-    // A change, a command, a window's text or an address to be read is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
+    if (lasts) body.append(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
+    // A change, a command, a window's text, an address to be read or what else a yes covers is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !details.change && !details.command && !details.text && q.kind !== "read-page";
+    let live = Infinity, seen = !details.change && !details.command && !details.text && !lasts && q.kind !== "read-page";
     const look = () => {
       if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
       rest.hidden = seen;
@@ -235,7 +252,7 @@ export class Consent {
     // (The asker by the kernel's name for it, as a window's mark says it.)
     shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), body, element("footer", "", {}, rest, no, yes)));
 
-    const end = (said: boolean) => { const { id } = q; this.#close(); answer(id, said, said && tick?.checked === true); };
+    const end = (said: boolean) => { const { id } = q; this.#close(); answer(id, said, false); };
     let down = false;
     // (A browser's timer may end a little before its clock says so, as Firefox's does: Yes would then stay grey.)
     const awake = () => { const early = live - performance.now(); if (early > 0 && early < Infinity) setTimeout(awake, early + 1); else look(); };
@@ -267,7 +284,7 @@ export class Consent {
       if (e.key === "Enter" && !quiet) e.preventDefault();
       else if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); if (e.isTrusted && !e.repeat && performance.now() >= live) end(false); }
       else if (e.key === "Tab") {
-        const ring = [no, yes, cross, body, ...(tick ? [tick] : [])], i = ring.indexOf(shadow.activeElement as HTMLButtonElement & HTMLInputElement);
+        const ring = [no, yes, cross, body], i = ring.indexOf(shadow.activeElement as HTMLButtonElement);
         e.preventDefault();
         ring[(i + (e.shiftKey ? ring.length - 1 : 1)) % ring.length]!.focus();
       } else if (e.key === " " && shadow.activeElement !== body) { if (!quiet || e.repeat || performance.now() < live) { e.preventDefault(); held = "early"; } else held = ""; }

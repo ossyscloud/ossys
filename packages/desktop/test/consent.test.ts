@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { addressOf, folderOf, shown, wordsOf } from "../src/consent.ts";
+import { addressOf, shown, wordsOf } from "../src/consent.ts";
 import { putIn } from "../src/pasted.ts";
 
 // The words of the page's question (consent.ts, ADR 0171); its box is tried in a browser (tests/e2e/angus.spec.ts).
@@ -27,8 +27,21 @@ it("has words for every kind of the interface, and asks only with the details ea
   // What may come of a file is one of the page's own sentences, and nothing the asker writes.
   const change = (later: string, kept = "days") => ask("change-file", [["path", "/home/x"], ["change", "+ y"], ["later", later], ["kept", kept]]);
   expect([change("script") !== null, change("It is quite safe."), change("constructor"), change("no", "for ever")]).toEqual([true, null, null, null]);
-  // A folder may be let be read, but never the home folder.
-  expect(["/home/a.txt", "/home/work/a.txt", "/a.txt", "/work/x/a.txt"].map(folderOf)).toEqual([null, "/home/work", null, "/work/x"]);
+});
+
+it("says what a yes covers until its asker ends, and asks nothing where that is not what was given (ADR 0179)", () => {
+  const lasts = (kind: string, covers: string, ...details: [string, string][]) => wordsOf({ id: 1, task: "Angus", kind, details, also: false, covers, keyboard: true })?.lasts;
+  const file = (path: string, covers: string) => lasts("read-file", covers, ["path", path], ["size", "1"], ["to", "x"]) !== undefined, folder = (path: string, covers: string) => lasts("list-folder", covers, ["path", path], ["to", "x"]) !== undefined;
+  expect(lasts("read-file", "/home/work/", ["path", "/home/work/a.txt"], ["size", "1"], ["to", "x"])).toMatch(/^Until Angus quits, yes also lets it read everything in \/home\/work and the folders in it/);
+  expect([file("/home/work/a.txt", "/home/"), file("/home/work/a.txt", "/home/work"), file("/home/a.txt", "/home/"), file("/home/a.txt", "/home/a.txt"), file("/home/work/.git/config", "/home/work/.git/"), file("/home/work/.git/config", "/home/work/.git/config")]).toEqual([false, false, false, true, false, true]);
+  expect([folder("/home", "/home/"), folder("/home/work", "/home/"), folder("/", "/"), folder("/home/.x", "/home/.x/")]).toEqual([true, false, false, false]);
+  const page = (address: string, covers: string) => lasts("read-page", covers, ["address", address], ["to", "x"]);
+  expect(page("https://a.example/x", "https://a.example")).toContain("20 more pages of this site, a.example.");
+  expect([page("https://a.example/x", "https://example"), page("https://a.example/x", "http://a.example")]).toEqual([undefined, undefined]);
+  const change = (later: string) => lasts("change-file", "/home/x", ["path", "/home/x"], ["change", "+ y"], ["later", later], ["kept", "days"]);
+  expect([change("no") !== undefined, change("script")]).toEqual([true, undefined]);
+  for (const kind of ["run-command-writing", "run-command-free"]) expect(lasts(kind, "rm x", ["command", "rm x"], ["folder", "/home/work"], ["to", "x"])).toBeUndefined();
+  expect(lasts("go-on", "1", ["done", "1"])).toBeUndefined();
 });
 
 it("opens web addresses alone, shown as the browser reads them", () => {

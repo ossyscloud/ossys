@@ -142,14 +142,24 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect(m.kept.choices).toBeUndefined();
   for (const bad of ["broken", "text", [], { "window-titles": "on" }, { "window-titles": null }]) { m.kept.choices = bad; expect(await titles()).toBe(false); }
   expect((await m.it.setChoice("constructor", true)).ok).toBe(false);
-  // Each action's question: on where what is kept cannot be read, whatever was shipped.
-  const asks = async () => (await m.again().choices()).filter((c) => c.name.startsWith("ask-") && !c.on).map((c) => c.name);
+  // When each kind of action asks: always where what is kept cannot be read, whatever was shipped.
+  const asks = async (when: string) => (await m.again().rules()).filter((r) => r.asking === when).map((r) => r.name);
+  const never = ["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"], always = ["ask-close", "ask-write", "ask-open-addresses"];
   m.kept.choices = undefined;
-  expect(await asks()).toEqual(["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  expect([await asks("never"), await asks("always"), (await asks("once")).length]).toEqual([never, always, 6]);
   m.kept.choices = { "ask-look": 0, "ask-read": "off" };
-  expect(await asks()).toEqual(["ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  expect([await asks("never"), await asks("always")]).toEqual([never.slice(1), ["ask-look", "ask-close", "ask-read", ...always.slice(1)]]);
   m.kept.choices = "broken";
-  expect(await asks()).toEqual([]);
+  expect([await asks("never"), await asks("once")]).toEqual([[], []]);
+  // Ticks from before ADR 0179: one taken away is Don't ask, one that was set is as shipped now; and the old call still sets them.
+  m.kept.choices = { "ask-read": false, "ask-write": false, "ask-close": true, "ask-look": true };
+  expect([await asks("never"), await asks("always")]).toEqual([["ask-look", "ask-arrange", "ask-read", "ask-write", "ask-open-reviewed", "ask-open-documents"], ["ask-close", "ask-open-addresses"]]);
+  expect((await m.it.setRule("ask-read", "always")).ok && (await m.it.setRule("ask-close", "once")).ok && (await m.it.setRule("ask-write", "always")).ok).toBe(true);
+  expect(m.kept.choices).toEqual({ "ask-close": "once", "ask-read": "always" });
+  await m.it.setChoice("ask-read", false);
+  await m.it.setChoice("ask-look", true);
+  expect(m.kept.choices).toEqual({ "ask-close": "once", "ask-read": "never", "ask-look": "once" });
+  expect([(await m.it.setRule("window-titles", "never")).ok, (await m.it.setRule("constructor", "never")).ok]).toEqual([false, false]);
 });
 
 it("keeps the record of what Angus did: added to and never altered, the oldest let go, cleared only by the page's yes and saying so (ADR 0175)", async () => {

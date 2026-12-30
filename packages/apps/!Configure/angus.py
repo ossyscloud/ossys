@@ -2,8 +2,8 @@
 
 Nothing here is an option: options may be set by any program. The Net module keeps all of it, behind an interface granted to
 Configure alone (ossys:model/keeper): the key goes in and never comes back, so the pane can only say that there is one.
-What Angus may do is kept there too (`choices`, ADR 0171), for the same reason: whether windows' titles are sent, and
-whether each action asks first. Those are the pane's second page (`rights`), with a button for the record of what it did, which is kept there too (ADR 0175).
+What Angus may do is kept there too (`choices` and `rules`, ADR 0171, 0179), for the same reason: whether windows' titles are sent, and
+when each kind of action asks. Those are the pane's second page (`rights`), with a button for the record of what it did, which is kept there too (ADR 0175).
 """
 
 import json
@@ -14,38 +14,41 @@ import threading
 
 import ossys
 from ossys import localmodel, wimp
+from wrapped import wrapped
 
 sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
 import record  # noqa: E402
 
 TITLES, CONFINE = "window-titles", "confine-commands"
-# What it may do: each choice of the keeper's, its tick, and what turning the question off risks. As the owner shipped them: SHIPPED.
+# What it may do: each kind of action, and what a yes covers under "Ask once", or what "Don't ask" risks. As shipped: SHIPPED (net-model.ts, ADR 0179).
+ASKING = [("never", "Don't ask"), ("once", "Ask once"), ("always", "Ask every time")]
 RIGHTS = [
     "Windows",
-    ("ask-look", "look at the list of your windows", "Titles are sent to the company whose model answers, unless you turn them off below."),
-    ("ask-arrange", "arrange your windows", "Windows may move about while Angus answers. You can undo it."),
-    ("ask-close", "close a window", "If you turn this off, work not saved in a window may be lost."),
+    ("ask-look", "Look at the list of your windows", "Titles are sent to the company whose model answers, unless you turn them off below."),
+    ("ask-arrange", "Arrange your windows", "You can undo it."),
+    ("ask-close", "Close a window", "Work not saved in it may be lost. A yes is for that program's windows."),
     "Files",
-    ("ask-read", "read a file or folder you did not show it", "If you turn this off, a text that misleads the model could have any of your files sent to the company, but for those that hold keys."),
-    ("ask-write", "make or change a plain text file (txt, md, csv, log)", "If you turn this off, your files may be changed without your knowing until you look. The old one is kept for 30 days. "
-     "Any other kind, and any file that something may run later, is always asked about."),
+    ("ask-read", "Read files and folders you did not show it", "A yes is for that folder and those in it, never for keys. With Don't ask, a text that misleads the model could have any other file of yours sent to the company."),
+    ("ask-write", "Make or change a plain text file (txt, md, csv, log)", "A yes is for that one file. The old one is kept for 30 days. With Don't ask, files may change without your knowing until you look."),
+    "The web",
+    ("ask-pages", "Read a web page", "A yes is for 20 pages of that site. With Don't ask, a text that misleads the model could have what it has read sent to any site, inside an address."),
+    ("ask-open-addresses", "Open a web address in your browser", "It opens with your sign-ins, and an address can carry your words. A yes is for 20 pages of that site."),
     "Opening things",
-    ("ask-open-reviewed", "open OSSys's simple applications (Edit, Clock, Paint...)", "They only open."),
-    ("ask-open-others", "open any other application, or a program of yours", "If you turn this off, programs in your files may run without your knowing, and can do anything you can."),
-    ("ask-open-documents", "open plain documents (text, pictures, sound, PDF)", "They only open."),
-    ("ask-open-files", "open any other file, or show a folder", "If you turn this off, a file that acts when it is opened may do so without your knowing."),
-    ("ask-open-addresses", "open a web address", "If you turn this off, an address can carry your words to any site."),
+    ("ask-open-reviewed", "Open OSSys's simple applications (Edit, Clock, Paint...)", "They only open."),
+    ("ask-open-others", "Open any other application, or a program of yours", "A yes is for that one. With Don't ask, programs in your files may run without your knowing, and can do anything you can."),
+    ("ask-open-documents", "Open plain documents (text, pictures, sound, PDF)", "They only open."),
+    ("ask-open-files", "Open any other file, or show a folder", "A yes is for that one. With Don't ask, a file that acts when it is opened may do so without your knowing."),
     "Commands",
-    ("ask-commands", "run a command that reads no folder, or only reads one", "If you turn this off, such commands run without your knowing, and what they print is sent to the company. "
-     "Reading a folder still asks, unless reading does not. A command that may change files, or is not confined, is always asked about."),
-    (CONFINE, "confine commands: one folder that you see in the question, no network, nothing else of yours", "If you turn this off, a command can do all that you can: read your keys and "
+    ("ask-commands", "Run a command that can only read", "A yes is for that very command. What it prints is sent to the company. One that reads a folder also goes by your choice for reading files."),
+    (CONFINE, "Confine commands: one folder that you see in the question, no network, nothing else of yours", "If you turn this off, a command can do all that you can: read your keys and "
      "passwords, change or delete any file, use the network. Each is then asked about."),
     "Settings",
-    ("ask-settings", "change a setting (theme, zoom, backdrop, tabs, workspaces, sound)", "If you turn this off, your desktop may change while Angus answers. You can put it back."),
+    ("ask-settings", "Change a setting (theme, zoom, backdrop, tabs, workspaces, sound)", "A yes is for that one setting. You can put it back."),
 ]
-SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
-           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True, "ask-commands": True, CONFINE: True}
+SHIPPED = {TITLES: True, CONFINE: True, "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once",
+           "ask-open-addresses": "always", "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once",
+           "ask-settings": "once"}
 CLAIM, WAKE, TEST, CLEARED = "angus-configure", "angus:asked", "angus:test", "angus:cleared"
 BY = [("", "Automatic"), ("processor", "The processor"), ("card", "The graphics card")]     # (the model inside OSSys)
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
@@ -81,7 +84,7 @@ class Form:
 
     def __init__(self):
         self.pane, self.said, self.found, self.busy, self.rights, self.record = None, "", [], False, False, None
-        self.keeper = ossys.lookup("ossys:model/keeper@0.3")
+        self.keeper = ossys.lookup("ossys:model/keeper@0.4")
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
 
@@ -96,12 +99,15 @@ class Form:
 
     def kept_choices(self):
         # (One this pane does not know of, or that is not told of, is not shown.)
-        self.choices = {c["name"]: c["on"] for c in self.keeper.choices() if c["name"] in SHIPPED}
+        self.choices = {**{c["name"]: c["on"] for c in self.keeper.choices() if c["name"] in (TITLES, CONFINE)},
+                        **{r["name"]: r["asking"] for r in self.keeper.rules() if r["name"] in SHIPPED}}
         self.ticks = dict(self.choices)
 
     def rights_controls(self):
         """The second page: what Angus may do."""
-        out = lines("heading", ["Angus asks you first before it does what is ticked. (But for Confine commands, and the last.)"])
+        out = lines("heading", ["When Angus is about to do one of these things, does OSSys ask you first?",
+                                "Ask once: your first yes counts until Angus quits or you log out. The question says for what.",
+                                "Always asked: a command that may change files or is not confined, and a file that something may run later."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
         for row in RIGHTS:
@@ -110,23 +116,24 @@ class Form:
                 continue
             name, what, risk = row
             if name in self.ticks:
-                out.append({"kind": "tick", "name": name, "label": what[:1].upper() + what[1:], "value": "on" if self.ticks[name] else "off"})
-                out += lines(name + "-note", textwrap.wrap(risk, 95))
+                out.append({"kind": "tick", "name": name, "label": what, "value": "on" if self.ticks[name] else "off"} if name == CONFINE else
+                           {"kind": "choice", "name": name, "label": what, "value": dict(ASKING).get(self.ticks[name], "Ask every time"), "options": [w for _, w in ASKING]})
+                out += lines(name + "-note", [risk])
         out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
         out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
         out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is sent only if you point at it and say yes."])
-        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation, and in a record that no program can change."])
-        return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "record", "label": "Record of actions..."}, {"kind": "button", "name": "shipped", "label": "As shipped"},
+        out += lines("never", ["Whatever you choose: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation, and in a record that no program can change."])
+        return wrapped(out) + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "record", "label": "Record of actions..."}, {"kind": "button", "name": "shipped", "label": "As shipped"},
                       {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
 
     def save_rights(self):
-        """Keeps the second page's ticks: those changed, one by one. Then the first page, where what is said can be seen (the second is longer than most screens)."""
+        """Keeps the second page's choices: those changed, one by one. Then the first page, where what is said can be seen (the second is longer than most screens)."""
         self.read_rights()
         self.rights = False
         try:
             for name, on in self.ticks.items():
                 if on != self.choices[name]:
-                    self.keeper.set_choice(name, on)
+                    (self.keeper.set_choice if name in (TITLES, CONFINE) else self.keeper.set_rule)(name, on)
         except ossys.Error as e:
             self.kept_choices()
             return self.say(str(e.code))
@@ -136,7 +143,7 @@ class Form:
     def read_rights(self):
         for k, v in self.pane.get_values():
             if k in self.ticks:
-                self.ticks[k] = v == "on"
+                self.ticks[k] = v == "on" if k in (TITLES, CONFINE) else next((r for r, w in ASKING if w == v), "always")
 
     def controls(self):
         if self.rights:

@@ -1,4 +1,4 @@
-package ossys:desktop@0.5.0;
+package ossys:desktop@0.6.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -66,8 +66,7 @@ interface consent {
 
   record answer {
     yes: bool,
-    /// The box's tick, where the kind has one and it was asked for: with read-file, that the other files of the same
-    /// folder may be read for a while without asking (0.2). Never offered for the home folder itself.
+    /// The box's tick, where the kind has one and it was asked for. None has one since 0.6: ask-lasting took its place.
     also: bool,
   }
 
@@ -82,6 +81,19 @@ interface consent {
   /// Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known
   /// or too long): the thing is then not to be done.
   ask: func(kind: kind, details: list<detail>, also: bool) -> result<question, string>;
+
+  /// Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the
+  /// asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the
+  /// answer is no:
+  /// - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of
+  ///   the tree, or a name on the way begins with a dot;
+  /// - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/";
+  /// - read-page, open-address: the site, "https://<host>";
+  /// - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path`
+  ///   (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`;
+  /// - look-at-windows, arrange-windows: "all".
+  /// No other kind may be asked so. The asker keeps to what was said, in memory alone.
+  ask-lasting: func(kind: kind, details: list<detail>, covers: string) -> result<question, string>;
 
   /// The text of a window, as the user has seen it in the page's question and let it be given.
   record window-text {

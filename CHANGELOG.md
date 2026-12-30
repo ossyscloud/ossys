@@ -11,6 +11,11 @@ Not yet released. This section is not shown on the public page.
 - Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
 - A plain program started with `2>&1` keeps both its streams when it closes one of them.
 
+- Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
+- OSSys's questions about Angus always have the buttons No and Yes.
+- Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
+- Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.
+
 ## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)

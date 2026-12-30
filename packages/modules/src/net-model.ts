@@ -16,7 +16,7 @@
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
-import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
+import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
 import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
@@ -43,8 +43,8 @@ export interface Kept {
 }
 export interface Store {
   load(): Promise<Kept | null>; save(k: Kept | null): Promise<void>;
-  /** What the user changed of CHOICES (undefined: nothing), as it was found. */
-  loadChoices(): Promise<unknown>; saveChoices(c: Record<string, boolean> | null): Promise<void>;
+  /** What the user changed of TICKS and RULES (undefined: nothing), as it was found. */
+  loadChoices(): Promise<unknown>; saveChoices(c: Record<string, boolean | ModelAsking> | null): Promise<void>;
   /** The record: its lines below `before`, the newest first; one added, and those numbered up to `gone` let go. */
   lines(before: number, most: number): Promise<ModelEntry[]>; add(line: ModelEntry, gone: number): Promise<void>;
 }
@@ -54,14 +54,13 @@ const RECORD_GIVEN = 200, WHAT_MOST = 1200, SENT_MOST = 200;
 const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0, key: null };
 
 /** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
-const CHOICES: Record<string, { shipped: boolean; safe: boolean }> = {
-  "window-titles": { shipped: true, safe: false },
-  // Whether each action asks first. Shipped as the owner's table has it; the safe choice is always to ask.
-  ...Object.fromEntries(Object.entries({
-    "ask-look": false, "ask-arrange": false, "ask-close": true, "ask-read": true, "ask-open-reviewed": false, "ask-open-others": true,
-    "ask-open-documents": false, "ask-open-files": true, "ask-open-addresses": true, "ask-write": true, "ask-settings": true, "ask-commands": true, "confine-commands": true,
-  }).map(([name, shipped]) => [name, { shipped, safe: true }])),
+const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-titles": { shipped: true, safe: false }, "confine-commands": { shipped: true, safe: true } };
+/** When each kind of action asks first, as shipped (ADR 0179 has the reasons). What cannot be read is `always`. */
+const RULES: Record<string, ModelAsking> = {
+  "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once", "ask-open-addresses": "always",
+  "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once", "ask-settings": "once",
 };
+const ASKINGS: readonly unknown[] = ["never", "once", "always"] satisfies ModelAsking[];
 
 /** This browser's IndexedDB; in Node, which has none, nothing is kept beyond the module. */
 export const browserStore: Store = {
@@ -404,17 +403,28 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     return { provider, address, model, hasKey: !!key, dailyLimit };
   };
   /** What was last set here, as it was kept. */
-  let changed: { to: Record<string, boolean> | null } | null = null;
+  let changed: { to: Record<string, boolean | ModelAsking> | null } | null = null;
   /** The user's choices, all of them: each the safe one where what is kept could not be read. */
-  const chosen = async (): Promise<ModelChoice[]> => {
+  const chosen = async (): Promise<{ ticks: ModelChoice[]; rules: ModelRule[] }> => {
     let kept: unknown, readable = true;
     try { kept = changed ? changed.to : await store.loadChoices(); } catch { readable = false; }
     if (kept !== undefined && kept !== null && (typeof kept !== "object" || Array.isArray(kept))) readable = false;
     const own = (readable && kept ? kept : {}) as Record<string, unknown>;
-    return Object.entries(CHOICES).map(([name, c]) => {
-      const v = Object.hasOwn(own, name) ? own[name] : c.shipped;
-      return { name, on: readable && typeof v === "boolean" ? v : c.safe };
-    });
+    const at = (name: string, shipped: unknown) => (!readable ? undefined : Object.hasOwn(own, name) ? own[name] : shipped);
+    return {
+      ticks: Object.entries(TICKS).map(([name, c]) => { const v = at(name, c.shipped); return { name, on: typeof v === "boolean" ? v : c.safe }; }),
+      // (Before ADR 0179 a rule was a tick, "ask me before": one taken away stays away, and one that was set is as shipped now.)
+      rules: Object.entries(RULES).map(([name, shipped]) => { const v = at(name, shipped); return { name, asking: v === false ? "never" : v === true ? shipped : ASKINGS.includes(v) ? (v as ModelAsking) : "always" }; }),
+    };
+  };
+  /** Keeps one of them, and of all only what is not as shipped. */
+  const choose = async (name: string, to: boolean | ModelAsking): Promise<Result<void, string>> => {
+    const { ticks, rules } = await chosen();
+    const all = [...ticks.map((c): [string, boolean | ModelAsking] => [c.name, c.on]), ...rules.map((r): [string, boolean | ModelAsking] => [r.name, r.asking])]
+      .map(([n, v]): [string, boolean | ModelAsking] => [n, n === name ? to : v]).filter(([n, v]) => v !== (TICKS[n]?.shipped ?? RULES[n]));
+    const kept = all.length ? Object.fromEntries(all) : null;
+    try { await store.saveChoices(kept); changed = { to: kept }; } catch { return err("This browser would not keep it (its storage may be full or turned off)."); }
+    return ok(undefined);
   };
   // The record. One line at a time, each with the number after the last's.
   const UNKEPT = "This browser would not keep the record (its storage may be full or turned off).";
@@ -461,14 +471,13 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     },
     // (The choices stay: turning Angus off and on again does not make it freer than the user left it.)
     forget: () => keep(null),
-    choices: chosen,
+    choices: async (): Promise<ModelChoice[]> => { const { ticks, rules } = await chosen(); return [...ticks, ...rules.map((r) => ({ name: r.name, on: r.asking !== "never" }))]; },
     async setChoice(name: string, on: boolean): Promise<Result<void, string>> {
-      if (!Object.hasOwn(CHOICES, name)) return err("There is no such choice.");
-      const all = (await chosen()).map((c) => (c.name === name ? { name, on } : c)).filter((c) => c.on !== CHOICES[c.name]!.shipped);
-      const to = all.length ? Object.fromEntries(all.map((c) => [c.name, c.on])) : null;
-      try { await store.saveChoices(to); changed = { to }; } catch { return err("This browser would not keep it (its storage may be full or turned off)."); }
-      return ok(undefined);
+      if (Object.hasOwn(TICKS, name)) return choose(name, on);
+      return Object.hasOwn(RULES, name) ? choose(name, !on ? "never" : RULES[name] === "never" ? "once" : RULES[name]!) : err("There is no such choice.");
     },
+    rules: async (): Promise<ModelRule[]> => (await chosen()).rules,
+    setRule: async (name: string, asking: ModelAsking): Promise<Result<void, string>> => (Object.hasOwn(RULES, name) ? choose(name, asking) : err("There is no such choice.")),
     // (The module's own word is not the caller's to use.)
     note: async (answer: string, what: string, sent: string) => (/^[a-z]{1,12}$/.test(answer) && answer !== "cleared" ? add(answer, what, sent) : err("That is not a word of the record's.")),
     async recorded(before: number, most: number): Promise<Result<ModelEntry[], string>> {
