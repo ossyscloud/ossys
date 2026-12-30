@@ -12,6 +12,10 @@ Not yet released. This section is not shown on the public page.
 - A link that a confined program makes no longer leads your other programs to write where that program could not, such as `~/.bashrc` at your next `git commit`. They are told "Permission denied" (see "Confining other systems' programs" in Apps ▸ Docs).
 - Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
 - A plain program started with `2>&1` keeps both its streams when it closes one of them.
+- Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.
+- Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
+- In a browser new to your home folder, your pins and a theme or icon set of your own appear as soon as the folder is connected, and what you pinned there before is added to them.
+- A settings file that is damaged is left as it is, and you are told, where before it was written over.
 
 ## 1.6 (30 December 2026)
 

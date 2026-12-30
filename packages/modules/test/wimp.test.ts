@@ -1428,6 +1428,12 @@ describe("Wimp", () => {
     const left = (await wimp.getOptionAsync("system.choices-unsaved")).split("\n");
     expect(left).toContain("clock.style");
     expect(left).not.toContain("time.zone");
+    // Set again to what it is: no change. A file left out of the report was not written: what is unsaved of it stays so.
+    await wimp.setOptionAsync("time.zone", "UTC");
+    expect((await wimp.getOptionAsync("system.choices-unsaved")).split("\n")).not.toContain("time.zone");
+    await wimp.setOptionAsync("clock.style", "");
+    await wimp.setOptionAsync("system.choices-saved", '{"boot": {}}');
+    expect((await wimp.getOptionAsync("system.choices-unsaved")).split("\n")).toContain("clock.style");
   });
 
   it("*desktop shows the desktop, and killing the module clears it away", async () => {

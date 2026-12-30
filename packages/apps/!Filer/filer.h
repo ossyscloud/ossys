@@ -172,6 +172,14 @@ void terminal_here(const char *dir);
 uint32_t start_program(const char *const argv[], uint32_t argc, const char *cwd);
 void started_as(uint32_t pid, const char *const argv[], uint32_t argc);
 void start_pinboard(void);
+/* The stored option the pins are kept in. It is read again when something else has set it (the Choices of /home applied);
+   the pins' files are looked for again when /home or a folder comes or goes. */
+#define PINS "pinboard.pins"
+void pins_read(void);
+void pins_look(void);
+/* This browser's list and the file's joined (kept: the caller frees it), by what each changed since pins_based was last given the file's. */
+char *pins_merged(const char *mine, const char *theirs);
+void pins_based(const char *file);
 /* Whether a directory is open may have changed (NULL: any): the pinboard's icons of it drawn again. */
 void pins_open_changed(const char *path);
 /* The `filer` commands of the pinboard and the backdrop (desk.c parses them): NULL, or what was wrong. */
@@ -181,6 +189,8 @@ void pins_list(struct buf *out);
 const char *backdrop_command(char *const words[], int n, struct buf *out);
 /* A picture handed to the page as the backdrop under its path (NULL: the one the options name, if it is outside the image). */
 const char *backdrop_supply(const char *path);
+/* A theme ("theme") or an icon set ("iconset") of the user's own handed to the page, if `dir` is a directory outside the image. */
+void look_supply(const char *what, const char *dir);
 void free_space(void);
 /* Copies (with `move`, moves) what the lines of `from` name into a directory, as a Filer Action. */
 void transfer(const char *from, const char *dir, bool move);
@@ -242,6 +252,8 @@ const char *home_make(void);
 void home_gone(void);
 void home_online(void);
 void home_ended(uint32_t pid);
+/* Whether a name is a line of `lines`, as system.choices-unsaved gives them. */
+bool line_in(const char *lines, const char *name);
 /* A stored option changed (the Choices are written a moment later); the session ends (written now); when next due (-1: nothing), and doing what is due. */
 void home_option_changed(const char *name);
 void home_quitting(void);

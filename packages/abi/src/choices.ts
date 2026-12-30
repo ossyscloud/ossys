@@ -14,20 +14,20 @@ export const CHOICES_OPTION = "system.choices";
  * it current). At a connection the Filer applies the files but for these, whose stored value is newer, then writes them. */
 export const UNSAVED_OPTION = "system.choices-unsaved";
 
-/** Not an option to keep: the Filer sets it to the system.choices text it has just written whole to both files; the Wimp
- * takes out of the unsaved set each name whose value now is the one written (one changed since stays), and tells the page
+/** Not an option to keep: the Filer sets it to the parts of the system.choices text ("boot", "desktop") whose files now hold
+ * what was changed here; the Wimp takes out of the unsaved set each name whose value now is the one written (one changed since stays), and tells the page
  * those names under the same name. */
 export const SAVED_OPTION = "system.choices-saved";
 
 /** Where the page keeps the unsaved set (a JSON list of names) between sessions. */
 export const UNSAVED_KEY = "ossys-choices-unsaved";
 
-/** The names of `unsaved` that `written` (the text of system.choices as written) holds with the value they have now. */
+/** The names of `unsaved` that `written` (system.choices as written, a file that was not left out) holds with the value they have now. */
 export function savedOf(unsaved: Iterable<string>, written: string, now: (name: string) => string): string[] {
   let files: { boot?: Record<string, unknown>; desktop?: Record<string, unknown> };
   try { files = JSON.parse(written) as typeof files; } catch { return []; }
   if (!files || typeof files !== "object") return [];
-  const held = (name: string) => { const v = (files[choicesFileOf(name)] ?? {})[name]; return typeof v === "string" ? v : ""; };
+  const held = (name: string) => { const file = files[choicesFileOf(name)], v = file?.[name]; return typeof v === "string" ? v : file ? "" : null; };
   return [...unsaved].filter((name) => held(name) === now(name));
 }
 

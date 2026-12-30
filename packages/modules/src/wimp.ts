@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.57.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.57.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -2537,7 +2537,7 @@ export default {
             if (name === "system.notifications") return display?.send({ type: "option", name, value });
             // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
             if (name === "system.sessions-kept") return display?.send({ type: "option", name, value });
-            // Not an option to keep either: the Filer has written the Choices files whole, holding this text of system.choices.
+            // Not an option to keep either: the Filer has written the Choices files, with what this part of system.choices holds.
             // What it holds as it is now is saved; the page is told which names, and forgets them too.
             if (name === SAVED_OPTION) {
               const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "");
@@ -2552,8 +2552,9 @@ export default {
             const counted = workspaces();
             const motion = reducedMotion();
             const was = styleOf(options.get("desktop.style") ?? "");
+            // (Set to what it was is no change: another browser's newer value in the file is not written over for it.)
+            if (!options.has(name) || options.get(name) !== value) unsaved.add(name);
             options.set(name, value);
-            unsaved.add(name);
             // The host's copy is what modules without a desktop read (the Net module reads network.*).
             if (display) display.options = [...options];
             // A style sets its own theme and nothing else: its presets are only what is read while they are unset, so
@@ -2561,8 +2562,8 @@ export default {
             const presets = name === "desktop.style" ? Object.entries(STYLES[styleOf(value)]!) : [];
             if (name === "desktop.style") {
               for (const [preset, to] of presets) {
+                if (options.get(preset) !== to) unsaved.add(preset);
                 options.set(preset, to);
-                unsaved.add(preset);
                 display?.send({ type: "option", name: preset, value: to });
               }
               if (display) display.options = [...options];

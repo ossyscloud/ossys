@@ -1095,7 +1095,7 @@ export class Desktop {
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
     // (A browser told that it has seen the Welcome window, as the tests' configuration tells theirs, has: !Welcome.)
     if (!this.#options.has("welcome.seen") && localStorage.getItem("ossys-welcome") === "seen") this.#options.set("welcome.seen", "on");
-    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (typeof name === "string") this.#unsaved.add(name); } catch { /* none kept */ }
+    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (this.#options.has(name)) this.#unsaved.add(name); } catch { /* none kept */ }
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
     window.addEventListener("keydown", (event) => {
@@ -1647,12 +1647,13 @@ export class Desktop {
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
           return;
         }
-        this.#options.set(command.name, command.value);
         // (Marked unsaved first: a tab that ends between the two writes then has the name marked, never the value unmarked.)
-        if (isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
+        // (Not one set to what it was, as the Wimp module has it too.)
+        if (this.#options.get(command.name) !== command.value && isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
           this.#unsaved.add(command.name);
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
         }
+        this.#options.set(command.name, command.value);
         try { localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options])); } catch { /* kept for this session only */ }
         this.onOptionsStored?.([...this.#options]);
         this.#applyOption(command.name, command.value);
