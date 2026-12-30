@@ -48,11 +48,12 @@ echo "$sha  $file" | sha256sum -c - >/dev/null
 src="$ports/xossys-src"
 rm -rf "$src"; mkdir -p "$src"
 tar -xf "$file" -C "$src" --strip-components=1
-apply_patches "$src" "$server/xkb-builtin-keymap.patch" "$server/function-casts.patch" "$here/kdrive-function-casts.patch"
+apply_patches "$src" "$server/xkb-builtin-keymap.patch" "$server/function-casts.patch" "$here/kdrive-function-casts.patch" "$here/xkb-state-events.patch"
 mkdir -p "$src/hw/kdrive/ossys"
 cp "$here"/src/* "$src/hw/kdrive/ossys/"
 cd "$src"
 
+# (XACE: the hooks by which src/xossys.c holds confined clients, ADR 0116; none is set until one connects.)
 # (X.Org's MIT-SHM, which maps segments with shmat, is left out: src/shm.c is the extension, ADR 0137.)
 quietly configure.log env ac_cv_func_epoll_create1=no ./configure "${host_args[@]}" --prefix=/usr \
   --enable-static --disable-shared --disable-docs --disable-devel-docs --disable-unit-tests \
@@ -60,7 +61,7 @@ quietly configure.log env ac_cv_func_epoll_create1=no ./configure "${host_args[@
   --enable-kdrive --disable-xephyr --disable-xvfb --disable-xorg --disable-xnest --disable-xquartz --disable-xwin \
   --disable-glamor --disable-glx --disable-dri --disable-dri2 --disable-dri3 \
   --disable-xv --disable-xvmc --disable-dga --disable-screensaver --disable-xdmcp --disable-xdm-auth-1 \
-  --disable-xinerama --disable-xf86vidmode --disable-xace --disable-dpms --disable-record --disable-xres \
+  --disable-xinerama --disable-xf86vidmode --enable-xace --disable-dpms --disable-record --disable-xres \
   --disable-mitshm --disable-xshmfence --disable-xtrans-send-fds --disable-config-udev --disable-config-udev-kms \
   --disable-config-hal --disable-config-wscons --disable-libdrm --disable-pciaccess --disable-systemd-logind \
   --without-systemd-daemon --disable-linux-acpi --disable-linux-apm --disable-libunwind --disable-input-thread \

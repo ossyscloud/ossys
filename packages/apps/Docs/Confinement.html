@@ -26,7 +26,9 @@ every project. So run a confined <code>npm install</code> in a folder of its own
 but not written through: your programs say &ldquo;Permission denied&rdquo;. <code>ls -l</code> shows a confined program's
 links with a <code>t</code> at the end of <code>lrwxrwxrwt</code>. If you want one, delete it and make it yourself;</li>
 <li>cannot take the keyboard of a Terminal from your shell, or stop your shell's programs from it;</li>
-<li>does not reach your other programs' servers on this machine's own address.</li>
+<li>does not reach your other programs' servers on this machine's own address;</li>
+<li>cannot read, draw on, move, close or type into your other programs' windows (Linux programs with windows). Copying,
+pasting and dragging between programs work as before.</li>
 </ul>
 
 <h2>What it does not do</h2>
@@ -63,6 +65,10 @@ you).</li>
 <li>Programs that <code>apt</code> installed run by name at a bash prompt. If you once added
 <code>~/linux/usr/bin</code> to <code>PATH</code> in <code>~/.bashrc</code>, take that line out: a script found that way
 is not confined.</li>
+<li>Confined, tools that act on other programs' windows, such as <code>xdotool</code>, <code>wmctrl</code> and programs that
+take pictures of the screen, work on their own windows only.</li>
+<li>A confined program can still open a window that looks like another program's. Think before you type a password
+into a window you did not expect.</li>
 </ul>
 </body>
 </html>
