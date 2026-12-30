@@ -40,6 +40,7 @@ import ossys
 from ossys import wimp
 
 import helppage
+from wrapped import wrapped
 
 HOME, OFFERS = "system.home", "system.home-offers"
 # A bucket's settings but its secret key (JSON), so that the window asks only for the key again; a stored option, so in
@@ -635,7 +636,7 @@ class Form:
 
     def made(self):
         s = self.status()
-        return self.home_part(s) + self.later_part(s) + self.folders_part()
+        return wrapped(self.home_part(s) + self.later_part(s) + self.folders_part())
 
     def later_providers(self, s):
         """The cloud providers connected here, for /home or for folders: each has its choice and Sync now."""

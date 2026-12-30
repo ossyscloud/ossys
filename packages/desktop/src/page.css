@@ -355,7 +355,11 @@ fieldset.label-box legend { padding: 0 4px; }
 .form-body:not(.placed) .control.display > .display-field { min-width: 138px; box-sizing: border-box; }
 .control.drag, .control.centred { justify-content: center; }
 .control.centred input { text-align: center; }
-.form-body p.wrap { width: 36em; min-height: 2.6em; line-height: 1.3; }
+.form-body p.wrap { width: 36em; min-height: 2.6em; line-height: 1.3; overflow-wrap: break-word; }
+/* Buttons "here" beside a label that wraps go under it, the row no wider than the label: else its pane is that much wider. */
+.form-body .with-button:has(p.wrap) { flex-wrap: wrap; width: 36em; }
+.form-body .with-button:has(p.wrap) .with-button { display: contents; }
+.form-body .with-button p.wrap { flex-basis: 100%; }
 .form-body .with-sprite { display: flex; gap: 10px; align-items: flex-start; }
 .form-body .with-sprite > img.sprite { flex: none; width: 34px; height: 34px; }
 .window[data-kind="save"] input { font: var(--font-size) var(--font, var(--desktop-font)), sans-serif; width: 180px; padding: 2px 4px; border: 1px solid var(--edge-colour); }
@@ -721,7 +725,7 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] .window:is([data-kind="box"], [data-kind="save"], [data-kind="form"], .fixed, [data-transient]):not(.popup) > .content { max-width: 100%; box-sizing: border-box; min-width: 0; min-height: 0; overflow: auto; }
 #desktop[data-small] .window.fixed canvas { touch-action: pan-x pan-y; }
 #desktop[data-small] .form-body:not(.placed) { grid-template-columns: minmax(0, 1fr); }
-#desktop[data-small] .form-body:not(.placed) p.wrap { width: auto; }
+#desktop[data-small] .form-body:not(.placed) :is(p.wrap, .with-button:has(p.wrap)) { width: auto; }
 #desktop[data-small] .form-body:not(.placed) :is(.control, input[type="text"], input[type="password"]) { min-width: 0; }
 /* Close, the title, and the tool that shows the window switcher (at the other end from close): nowhere to go back or be
    iconised to, no size to toggle. */

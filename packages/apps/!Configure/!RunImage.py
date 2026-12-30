@@ -107,6 +107,7 @@ import sys
 import zlib
 
 from ossys import wimp
+from wrapped import wrapped
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLACES = [os.path.join(HERE, "Sections"), "/sys/configure"]
@@ -538,7 +539,7 @@ def controls(section, defaults=False, over=None):
         out += part_of(section).controls(defaults)
     out += [{"kind": "button", "name": "default", "label": "Default"}, {"kind": "button", "name": "cancel", "label": "Cancel"},
             {"kind": "button", "name": "set", "label": "Set"}]
-    return out
+    return wrapped(out)
 
 
 def part_of(section):

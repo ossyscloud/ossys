@@ -608,7 +608,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
       await keptBox.locator("button", { hasText: "OK" }).click();
     };
     await waitingOne("echo discard me > /home/gone.txt");
-    await pane.locator(".titlebar .title").click();
+    await toFront(pane); // (the Terminal may lie over all of it)
     await pane.locator('button[data-name="discard-s3"]').click();
     const sure = page.locator('.window[data-kind="box"]', { hasText: "Discard the 1 change waiting for S3-compatible bucket? It is lost" });
     await sure.locator("button", { hasText: "Discard" }).click();

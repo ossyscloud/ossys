@@ -266,6 +266,8 @@ test("Configure has a Network pane: mode, relay, token, and what carries traffic
   await expect(pane.locator('input[data-name="network.relay"]')).toHaveValue("ws://127.0.0.1:7677/ossys-net/1");
   await expect(pane.locator('input[data-name="network.token"]')).toHaveValue("");
   await expect(pane).toContainText("Now: Browser only: names by DNS over HTTPS");
+  // (Its long labels wrap: a pane is as wide as the longest line that does not.)
+  expect((await pane.boundingBox())!.width).toBeLessThan(600);
   // Test puts what the pane shows into effect and asks again.
   await pane.locator('input[data-name="network.mode"][value="Off"]').check();
   await pane.locator('button[data-name="test"]').click();

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { listing, openTerminal, pickFrom, typeCommand } from "./shell";
+import { toFront } from "@ossys/test-kit/e2e";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 
 // OSSys boots to the desktop. The icon bar holds the Terminal app; each click on it
@@ -3289,12 +3290,8 @@ test("scheduled tasks: Configure's section and crontab keep one file, each showi
   const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Scheduled tasks configuration$/ }) });
   await expect(pane).toContainText("Every 5 minutes: echo five", { timeout: 60_000 });
   await moveBy(page, pane, 0, 260);
-  /** Brings the pane in front of the terminal by a click on its title bar beside the terminal (which still covers part of it:
-      the terminal's height follows the browser's monospace font, taller in Firefox). */
   const toPane = async () => {
-    const t = (await term.boundingBox())!;
-    const bar = (await pane.locator(".titlebar").boundingBox())!;
-    await page.mouse.click(t.x + t.width + 20, bar.y + bar.height / 2);
+    await toFront(pane);
     await expect(pane).toHaveClass(/\bfocused\b/);
   };
   // One added in the terminal while the pane is open shows at once.

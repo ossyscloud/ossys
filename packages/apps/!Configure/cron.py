@@ -22,6 +22,7 @@ import socket
 import time
 
 from ossys import wimp
+from wrapped import wrapped
 
 HOME_OPTION = "system.home"
 HOME = os.environ.get("HOME") or "/home"
@@ -375,7 +376,7 @@ class Editor:
             out.append({"kind": "label", "name": "problem", "label": f"Not done: {self.problem}."})
         out.append({"kind": "button", "name": "cancel", "label": "Cancel"})
         out.append({"kind": "button", "name": "ok", "label": "OK"})
-        return out
+        return wrapped(out)
 
     def take(self):
         """What the window holds now, into self.values."""
@@ -525,7 +526,7 @@ class Form:
             out.append({"kind": "button", "name": "run", "label": "Run now"})
             out.append({"kind": "button", "name": "edit", "label": "Edit..."})
         out.append({"kind": "button", "name": "add", "label": "Add..."})
-        return out
+        return wrapped(out)
 
     def controls(self):
         self.shown = self.made()
