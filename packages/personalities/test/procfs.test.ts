@@ -248,6 +248,8 @@ print(out.decode().strip())'`, "rm -f /home/.untickedrc2",
       ].join("\n"))).toBe("all\nhello\ntook\n");
     } finally { s.host.display.options = chosen; }
     expect(await bash("/bin/cbash -c 'cat /etc/secret' 2>&1; true")).toBe("cat: /etc/secret: No such file or directory\n");
+    // Output and errors handed over as one: closing one of them, as bash does after a command's own 2>&1, leaves the other.
+    expect(await bash("/bin/cbash -c 'cat /none 2>&1; echo on' 2>&1 | cat")).toBe("cat: /none: No such file or directory\non\n");
   }, 60_000);
 
   it("may not change /home/!Boot by any spelling, link or rename, nor see its sessions and Recovery; sees and signals only its own tree; opens no other terminal", async () => {

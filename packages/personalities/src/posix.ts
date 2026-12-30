@@ -1236,7 +1236,21 @@ export class Posix {
     if (saved?.undumpable) this.#dumpable = false;
     if (saved?.frozen && saved.parentSignal) Atomics.store(options.signals, PARENT_SIGNAL_WORD, saved.parentSignal);
     if (!saved) {
-      options.stdio.forEach((desc, i) => this.#fds.set(i, { cloexec: false, file: this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null) }));
+      // One handle may be several of them: `2>&1` before an exec that enters a confinement, where the kernel passes on no
+      // state. They are then one open file, so that closing one leaves the others. And the root stands for a stream that
+      // was closed: it is the process's own, never dropped with a descriptor.
+      const handleOf = (d: FsDescriptor) => (d as unknown as { handle: number }).handle;
+      const given = new Map<number, OpenFile>();
+      options.stdio.forEach((desc, i) => {
+        const h = handleOf(desc), same = given.get(h);
+        const file = same ?? this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null);
+        if (same) {
+          same.refs++;
+          if (same.flags === 0) same.flags = O.RDWR;
+        } else if (h === handleOf(options.root)) file.borrowed = true;
+        given.set(h, file);
+        this.#fds.set(i, { cloexec: false, file });
+      });
       options.listening?.forEach((l, i) => {
         const file = this.#open(l.desc, O.RDWR, "fifo", null);
         // (A datagram socket handed over is the Net module's receiver, bound already: the system log's /dev/log.)
