@@ -342,7 +342,7 @@ describe("Wimp", () => {
   });
 
   it("gives a terminal window's input to one that hears it, with where it came from, only in front and only in a window of the Terminal's; asks no second question for a command just told no (ADR 0183)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.8.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.9.0"]!;
     const as = { id: 890, kind: "process", name: "angus", onInterrupt: () => () => {} }, user = host.user as (e: unknown) => void;
     type Typing = { ok: boolean; error?: string; value: { window(): number; next(ms: number, by: unknown): Promise<unknown>; drop(): void } };
     const made = await wimp.createTerminalAsync("T", 80, 24);
@@ -390,7 +390,7 @@ describe("Wimp", () => {
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.8.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.9.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;
@@ -419,6 +419,21 @@ describe("Wimp", () => {
     const seen = await show([jpeg], "/home/a.jpg");
     expect(sent().at(-1)).toMatchObject({ type: "consent-ask", kind: "show-picture", covers: "/home/a.jpg", pictures: [jpeg] });
     seen.value.withdraw();
+    // Several changes at once: what was ticked comes back, in order; a No, an answer of another length or one taken back is no to all (ADR 0189).
+    type Several = { ok: true; value: { answer(): Promise<boolean[]>; withdraw(): void } };
+    const change = { kind: "change-setting", details: [{ name: "setting", value: "Zoom" }] }, three = [change, change, change];
+    const several = async (items: unknown[] = three) => await api.askSeveral!(items, as) as Several;
+    expect([(await several([change])).ok, (await several(Array(13).fill(change))).ok]).toEqual([false, false]);
+    const said: boolean[][] = [];
+    for (const answer of [{ yes: true, chosen: [true, false, true] }, { yes: false, chosen: [true, true, true] }, { yes: true, chosen: [true] }, { yes: true }, null]) {
+      const q = await several();
+      expect(sent().at(-1)).toMatchObject({ type: "consent-ask", kind: "", items: Array(3).fill({ kind: "change-setting", details: [["setting", "Zoom"]] }) });
+      expect(await ask()).toMatchObject({ ok: false });
+      if (answer) user({ type: "consent-answer", id: sent().at(-1)!.id, also: false, ...answer });
+      else q.value.withdraw();
+      said.push(await q.value.answer());
+    }
+    expect(said).toEqual([[true, false, true], ...Array<boolean[]>(4).fill([false, false, false])]);
     // Pointed at: the asker names no window, its own are left out, and only what the page gives for this asking comes back (ADR 0176).
     type Pointed = { ok: true; value: { answer(): Promise<unknown>; withdraw(): void } };
     const point = async () => await api.point!("the provider", 900, as) as Pointed, window = { title: "Notes", program: "Edit", text: "milk", cut: false };
@@ -448,7 +463,7 @@ describe("Wimp", () => {
   });
 
   it("lends what the user drops on a confined program's window to its tree: from the page or an unconfined program's window, never a confined one's (ADR 0136)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.47.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.48.0"]!;
     const mine = { name: "tst", files: [["/home", true]] as [string, boolean][] }, theirs = { name: "tst", files: [["/home", true]] as [string, boolean][] };
     const as = (id: number, confined: object) => ({ id, kind: "process", name: "emu", confined, onInterrupt: () => () => {} });
     const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
@@ -471,7 +486,7 @@ describe("Wimp", () => {
   });
 
   it("passes a request for a file to the chooser (the pinboard's owner) and its answer back, lent to a confined asker; withdrawn, refused, cancelled (ADR 0139)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.47.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.48.0"]!;
     const options = { title: "Insert a disc", start: "/home", types: ["SSD", "dsd"], several: false, directory: false };
     // With no chooser running (no pinboard), nothing to ask.
     expect(await wimp.chooseFileAsync(options)).toEqual({ ok: false, error: "invalid" });
@@ -513,7 +528,7 @@ describe("Wimp", () => {
   });
 
   it("marks a personality's window with its label, confined or not, and keeps its icon; a native program's with none (ADR 0138)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.47.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.48.0"]!;
     const as = (id: number, personality?: string) => ({ id, kind: "process", name: "p", ...(personality ? { personality } : {}), onInterrupt: () => () => {} });
     const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
     const emu = idOf(await api.createCanvas!("Emu", 64, 64, as(890, "tst"))), plain = idOf(await api.createCanvas!("Plain", 64, 64, as(891)));
@@ -975,7 +990,7 @@ describe("Wimp", () => {
   });
 
   it("hands over what a program gives, with who gave it by the kernel's account: only just after the user acted on the giver, once, never from a confined one; and it is not to be faked by offer-file (ADR 0188)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.47.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.48.0"]!;
     const as = (id: number, more: object = {}) => ({ id, kind: "process", name: "/apps/!Edit/!RunImage", program: "/home/!Edit/!RunImage", onInterrupt: () => () => {}, ...more });
     const words = (s: string) => new TextEncoder().encode(s), next = async (c: DesktopWimp) => ((await c.pollAsync(0)) as { value: { kind: string; index: number; target: number; text: string } }).value;
     for (const c of [wimp, other]) while ((await next(c)).kind !== "none") { /* earlier events */ }
@@ -1054,6 +1069,38 @@ describe("Wimp", () => {
     // (The end of what a terminal window shows is its owner's to ask for; another window has none.)
     expect(await win.value.shownTextAsync(100)).toEqual({ ok: false, error: "invalid" });
     await Promise.all([theirs.value.dropAsync(), root.value.dropAsync(), win.value.closeAsync(), icon.value.dropAsync()]);
+  });
+
+  it("takes an answer back to the program that gave something for one, and to no other: by its taker alone, only as the user presses (ADR 0189)", async () => {
+    const words = (t: string) => new TextEncoder().encode(t), next = async (c: DesktopWimp) => ((await c.pollAsync(0)) as { value: { kind: string; index: number } }).value;
+    for (const c of [wimp, other]) while ((await next(c)).kind !== "none") { /* earlier events */ }
+    const mine = await wimp.createIconAsync("Giver", "x", "right"), theirs = await other.createIconAsync("Taker", "x", "right"), takes = await other.receiveHandedAsync(["angus"]);
+    if (!mine.ok || !theirs.ok || !takes.ok) throw new Error("no icons");
+    const press = async (i: typeof mine.value) => host.user({ type: "icon-click", id: await i.idAsync(), button: 1 });
+    const handed = async (c: DesktopWimp) => { for (;;) { const e = await next(c); if (e.kind === "handed" || e.kind === "none") return e; } };
+    await press(mine.value);
+    expect(await wimp.handForReplyAsync("angus", "selection", "a.txt", words("one"), "7")).toEqual({ ok: true, value: true });
+    const { index } = await handed(other);
+    expect(await other.takesReplyAsync(index)).toBe(false);
+    // (Who takes it is not told the giver's own word.)
+    expect(JSON.stringify(await other.takeHandedAsync(index))).not.toContain('"7"');
+    expect([await other.takesReplyAsync(index), await wimp.takesReplyAsync(index)]).toEqual([true, false]);
+    expect(await other.handBackAsync(index, words("unasked"))).toEqual({ ok: false, error: "invalid" });
+    await press(theirs.value);
+    expect(await other.handBackAsync(index, new Uint8Array((1 << 18) + 1))).toEqual({ ok: false, error: "invalid" });
+    expect(await other.handBackAsync(index, words("two"))).toEqual({ ok: true, value: undefined });
+    expect(await other.handBackAsync(index, words("again, for one press"))).toEqual({ ok: false, error: "invalid" });
+    const back = (await handed(wimp)).index;
+    expect(await wimp.takeHandedAsync(back)).toMatchObject({ ok: true, value: { dropped: false, about: "reply", name: "7", data: words("two") } });
+    // The giver cannot send by the number, nor is an answer answered; what was given by hand has none.
+    await press(mine.value);
+    expect([await wimp.handBackAsync(index, words("x")), await wimp.takesReplyAsync(back)]).toEqual([{ ok: false, error: "invalid" }, false]);
+    await press(mine.value);
+    expect(await wimp.handAsync("angus", "reply", "7", words("posing"))).toEqual({ ok: true, value: true });
+    const plain = (await handed(other)).index;
+    await other.takeHandedAsync(plain);
+    expect(await other.takesReplyAsync(plain)).toBe(false);
+    await Promise.all([takes.value.dropAsync(), mine.value.dropAsync(), theirs.value.dropAsync()]);
   });
 
   it("hands a file to another program when a save box's icon is dropped on its window", async () => {
@@ -1263,7 +1310,7 @@ describe("Wimp", () => {
       manifest: { title: "Services", version: "0.10.1", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/services@0.4.0"], imports: [] },
       init: () => ({ exports: { "ossys:system/services@0.4.0": { list: () => [{ name: "Filer", version: "", program: "/apps/!Filer/!RunImage", provides: [], needs: [], start: "boot", restart: "", state: "running", pid: filer, restarts: 0, ended: "", origin: "/sys/services/filer.json" }] } } as unknown as ModuleInstance["exports"] }),
     });
-    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.47.0"]!.setOption;
+    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.48.0"]!.setOption;
     const as = (id: number) => ({ id, kind: "process", name: "Filer", onInterrupt: () => () => {} });
     await put(`${dir}/files`, sealed);
     await setOption("system.session-files", "open 6 Work", as(7));
@@ -1596,7 +1643,7 @@ describe("Wimp", () => {
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
     expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "App", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: true });
     // A process's program and mark are what the kernel found it running (caller.program), never the name it gave itself.
-    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.47.0"]!.notify;
+    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.48.0"]!.notify;
     const as = (program?: string) => ({ id: 999, kind: "process", name: "/bin/crond", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
     await notify("Hi", "", 1, 0, as());
     expect(host.displayed.at(-1)).toMatchObject({ type: "notify", program: "", system: false });
@@ -1612,7 +1659,7 @@ describe("Wimp", () => {
   // program's word: its title, its controls' names, name-task. Only a module, or a program a grant covers in the system
   // image, is the system's; a secret field makes such a window the system asking a secret, and nobody else's.
   it("tells the screen whose each window is by the kernel's account: a program calling its window Sign in is not the system", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.47.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.48.0"]!;
     const as = (id: number, program?: string) => ({ id, kind: "process", name: "/tmp/!Configure/!Run", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
     const secret = [{ kind: "field", name: "password", label: "Password", value: "", options: ["secret"] }];
     const owners = (id: number) => (host.displayed as unknown as { type: string; id?: number }[]).filter((d) => d.type === "window-owner" && d.id === id);

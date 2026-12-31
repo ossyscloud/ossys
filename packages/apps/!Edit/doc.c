@@ -564,15 +564,70 @@ static void print(struct doc *d) {
 }
 
 /* Ask Angus about this: what is selected, else the document as it is in the window, saved or not. Angus shows it, and sends it when the user says (ADR 0188). */
+/* What was given last, so that an answer can go where it came from (Put in Edit, ADR 0189): the document, the text, and where it was (in the desktop's units). */
+#define ASKS 16
+static struct ask { uint32_t number, doc, from; bool selected; char *text, *put; } asks[ASKS];     /* (`put`: what an answer put there since) */
+static uint32_t asked;
+
 static void ask_angus(struct doc *d) {
   uint32_t start, end;
   const char *text = doc_selection(d, &start, &end);
   bool some = end > start;
   size_t from = some ? byte_at(text, start) : 0, to = some ? byte_at(text, end) : strlen(text);
   char *given = keepf("%.*s", (int)(to - from), text + from), *name = keepf("%s%s", doc_name(d), !some && d->modified ? ", not saved" : "");
-  if (!ossys_ask_angus(some ? "selection" : "document", name, given, to - from)) say("This could not be given to Angus.");
+  char *reply = keepf("%u", (unsigned)++asked);
+  if (!ossys_ask_angus_for(some ? "selection" : "document", name, given, to - from, reply)) say("This could not be given to Angus.");
+  struct ask *a = &asks[asked % ASKS];
+  free(a->text);
+  free(a->put);
+  *a = (struct ask){ asked, d->id, start, some, given, NULL };
+  free(reply);
   free(name);
-  free(given);
+}
+
+/* Put in Edit, which the user pressed in Angus: in place of what was selected when it was given, or at the caret if nothing was. Typed in by the
+   desktop in one go, so that one Undo takes it out; then it is selected, and the window comes to the front. */
+void doc_answered(uint32_t number) {
+  ossys_desktop_handed_over_t h;
+  if (ossys_desktop_wimp_take_handed(ossys_wimp(), number, &h, NULL) != 0 || strcmp(h.about, "reply")) return;
+  uint32_t n = (uint32_t)strtoul(h.name, NULL, 10), start, end;
+  struct ask *a = &asks[n % ASKS];
+  char *came = grab(h.data.len + 2);
+  memcpy(came, h.data.data, h.data.len);
+  came[h.data.len] = 0;
+  struct doc *d = n && a->number == n ? doc_of(a->doc) : NULL;
+  if (!d) { free(came); say("The document is no longer open in Edit, so nothing was put in. Copy, in Angus, copies the answer."); return; }
+  const char *text = doc_selection(d, &start, &end);
+  if (a->selected || a->put) {
+    /* What an earlier answer put there, else (that undone, or none yet) what was given: where it was, or anywhere if it is in the document once. */
+    const char *there[2] = { a->put, a->selected ? a->text : NULL }, *in_place = NULL, *was = NULL;
+    size_t at = byte_at(text, a->from);
+    for (int i = 0; i < 2 && !in_place; i++) if (there[i] && *there[i] && !strncmp(text + at, there[i], strlen(there[i]))) in_place = text + at, was = there[i];
+    for (int i = 0; i < 2 && !in_place; i++) {
+      const char *found = there[i] && *there[i] ? strstr(text, there[i]) : NULL;
+      if (found && !strstr(found + 1, there[i])) in_place = found, was = there[i];
+    }
+    if (in_place) {
+      /* (Whole lines stay whole lines.) */
+      if (was[strlen(was) - 1] == '\n' && *came && came[strlen(came) - 1] != '\n') strcat(came, "\n");
+      char *before = keepf("%.*s", (int)(in_place - text), text);
+      start = units_of(before);
+      free(before);
+      end = start + units_of(was);
+    } else if (a->selected) {
+      free(came);
+      say("What you gave Angus has been changed in the document since, so nothing was put in. Copy, in Angus, copies the answer.");
+      return;
+    } else start = end;
+  } else start = end;
+  ossys_desktop_window_select(d->win, start, end);
+  ossys_desktop_window_insert(d->win, came);
+  ossys_desktop_window_select(d->win, start, start + units_of(came));
+  ossys_desktop_window_raise(d->win);
+  /* (Pressed again, or for a later answer: that goes in place of this.) */
+  a->from = start;
+  free(a->put);
+  a->put = came;
 }
 
 void doc_menu_choice(struct doc *d, const char *event, const char *entry, const char *typed) {

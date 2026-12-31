@@ -1,4 +1,4 @@
-package ossys:desktop@0.47.0;
+package ossys:desktop@0.48.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -1099,6 +1099,18 @@ interface wimp {
 
   /// What a handed event told of, once and within 30 seconds: `invalid` after, and for a number not the caller's.
   take-handed: func(number: u32) -> result<handed-over, error>;
+
+  /// As hand, where the caller would have something back (desktop 0.48.0), such as other words for those selected. `reply` is the
+  /// caller's own word for where that is to go (64 characters at most), which nobody else is told.
+  hand-for-reply: func(to: string, about: string, name: string, data: list<u8>, reply: string) -> result<bool, error>;
+
+  /// Whether what the caller took as this number may be answered with hand-back: it was given by hand-for-reply (desktop 0.48.0).
+  takes-reply: func(number: u32) -> bool;
+
+  /// Gives something back to the program that gave `number`, and to no other, as a handed event there: its `about` is "reply" and its `name`
+  /// the giver's own `reply`. Only within two seconds of the user having acted on the caller, once for each time they did; as often as the user asks. `invalid`
+  /// otherwise, if the giver has ended, and for more than 262144 bytes (desktop 0.48.0).
+  hand-back: func(number: u32, data: list<u8>) -> result<_, error>;
 
   /// Holding one of these says: saves handed straight between this program and another may go
   /// without a file (use-transfers). Dropping it says they go by files in /tmp again.

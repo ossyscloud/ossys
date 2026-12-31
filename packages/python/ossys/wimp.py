@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_bottom_bar", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "ask_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "hand", "receive_handed", "take_handed", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_bottom_bar", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "ask_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "hand", "receive_handed", "take_handed", "takes_reply", "hand_back", "send_saves", "save_through", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -621,6 +621,38 @@ def take_handed(number):
     """What a handed event told of, once: a dict of task, personality, confined, system (the giver, by the kernel's account), dropped,
     about, name and data (bytes)."""
     return _wimp().take_handed(number)
+
+
+def takes_reply(number):
+    """Whether what was taken as this number may be answered: its giver would have something back."""
+    return _wimp().takes_reply(number)
+
+
+def hand_back(number, data):
+    """Gives text or bytes back to the program that gave this number, just after the user pressed something of this program's. Raises
+    ossys.Error if it has ended."""
+    return _wimp().hand_back(number, data.encode("utf-8", "replace") if isinstance(data, str) else data)
+
+
+def send_saves():
+    """Says that this program hands a save over through a pipe to a program that takes one: item-sent's index is then above 0, and
+    save_through takes it. Lasts until the handle returned is closed or the program ends."""
+    return _wimp().use_transfers(True, False)
+
+
+def save_through(number, data):
+    """The bytes (65536 at most, so that nothing waits) into the transfer of this number. False if it is not to be had."""
+    if number <= 0 or len(data) > 65536:
+        return False
+    try:
+        pipe = _wimp().take_transfer(number)
+        at = 0
+        while at < len(data):
+            at += pipe.write(data[at:])
+        pipe.close()
+        return True
+    except (ossys.Error, ossys.CallError):
+        return False
 
 
 def show_menu(title, entries):

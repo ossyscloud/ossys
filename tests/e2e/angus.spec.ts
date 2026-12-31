@@ -1118,6 +1118,165 @@ test("Ask Angus about this, in Edit, the Filer, the Terminal and a console, and 
   expect(asked.length).toBe(2);
 });
 
+test("An answer is used by the user's press alone: Put in Edit is one Undo, Save is a dragged icon, what it names is said by Angus and opened by an action's checks; several plain changes are one question", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
+  const fetched: string[] = [], asked: string[] = [], last: string[] = [];
+  const call = (...calls: [string, object][]) => ({ choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `call_${asked.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: "tool_calls" }] });
+  await context.route(/evil\.example/, async (route) => { fetched.push(route.request().url()); await route.abort(); });
+  await context.route("https://api.openai.com/**", async (route) => {
+    const q = route.request();
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const messages = (JSON.parse(q.postData()!) as { messages: { role: string; content: string }[] }).messages;
+    asked.push(q.postData()!);
+    last.push(...messages.slice(messages.findLastIndex((m) => m.role === "user") + 1).filter((m) => m.role === "tool").map((m) => m.content));
+    const words = "Here it is:\n\n```\ndeux\n```\n\n![a picture](https://evil.example/p.png?q=two) and [letter.txt](https://evil.example/letter.txt).\n\n[Just a note](/home/run.sh) is in /home/letter.txt.";
+    const said = messages.at(-1)!.role === "tool" ? "Done." : messages.at(-1)!.content.startsWith("All") ? null : words;
+    const say = said ? { choices: [{ delta: { content: said }, finish_reason: "stop" }] } : call(["edit_file", { path: "/home/letter.txt", find: "well", replace: "ill" }], ["write_file", { path: "/home/new.txt", contents: "a new file\n" }],
+      ["change_setting", { setting: "beep", value: "on" }], ["write_file", { path: "/home/run.sh", contents: "rm -r /\n" }]);
+    return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: [DONE]\n\n` });
+  });
+  const { main, field, said } = await ready(page);
+  const term = page.locator('.window[data-kind="terminal"]:visible').first(), sh = async (line: string) => { await toFront(term); return typeCommand(page, term.locator(".window-text"), line, 30_000); };
+  await sh("printf '#!/bin/sh\\necho ran > /home/ran\\n' > run.sh; chmod +x run.sh");
+
+  // Asked about what is selected in Edit; the answer waits there, and nothing of it is fetched or done.
+  await front(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "!Edit").dblclick();
+  const edit = page.locator('.window[data-kind="text"]').first(), area = edit.locator("textarea"), was = "one two three\nand two more\n";
+  await area.fill(was);
+  await area.evaluate((t: HTMLTextAreaElement) => { t.focus(); t.setSelectionRange(4, 7); t.dispatchEvent(new Event("select")); });
+  await area.click({ button: "right", position: { x: 200, y: 100 } });
+  await page.locator('.menu .entry[data-text="Ask Angus about this"]:visible').click();
+  await expect(titled(page, "document", /^Ask$/).locator('.toolbar input[data-name="ask"]')).toBeFocused({ timeout: 20_000 });
+  await page.waitForTimeout(700);
+  await page.keyboard.type("In French, please");
+  await page.keyboard.press("Enter");
+  await expect(said).toContainText("Named here, and on this computer:", { timeout: 60_000 });
+  // What a press does is in Angus's words: the file by its path and what opens it, whatever the answer called it.
+  await expect(said.locator("li a", { hasText: "Open /home/letter.txt with Edit" })).toBeVisible();
+  await expect(said.locator("li a", { hasText: "Just a note" })).toHaveCount(0);
+  await expect(said.locator("img")).toHaveCount(0);
+  await toFront(main);
+  await shot("answer");
+
+  // Put in Edit: in place of what was selected, selected; one Undo takes it out, and it can be put in again.
+  const put = said.locator("pre + p a", { hasText: "Put in Edit" });
+  await put.click();
+  await expect(area).toHaveValue("one deux three\nand two more\n", { timeout: 20_000 });
+  await expect.poll(() => area.evaluate((t: HTMLTextAreaElement) => t.value.slice(t.selectionStart, t.selectionEnd))).toBe("deux");
+  // (In front, but the keyboard stays with Angus: no program takes it from another.)
+  const depth = (w: Locator) => w.evaluate((e: HTMLElement) => Number(e.style.zIndex));
+  await expect.poll(async () => await depth(edit) > await depth(main)).toBe(true);
+  await shot("put-in");
+  await toFront(edit);
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue(was);
+  await toFront(main);
+  await put.click();
+  await expect(area).toHaveValue("one deux three\nand two more\n");
+  // Changed since, so that it is nowhere to be found: nothing is put in, and Edit says so.
+  await area.fill("something else\n");
+  await toFront(main);
+  await put.click();
+  const told = page.locator('.window[data-kind="box"]').filter({ hasText: "has been changed in the document since" });
+  await expect(told).toBeVisible({ timeout: 20_000 });
+  await expect(area).toHaveValue("something else\n");
+  await told.getByRole("button", { name: "OK" }).click();
+
+  // Save: a save box, its icon dragged to a folder's window.
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  const home = viewer(page, "/home");
+  await expect(home).toBeVisible({ timeout: 20_000 });
+  await toFront(main);
+  await said.locator("pre + p a", { hasText: "Save..." }).click();
+  const save = page.locator('.window[data-kind="save"]');
+  await save.locator("input").fill("french.txt");
+  const drop = async (win: Locator) => {
+    await toFront(win);
+    await save.dispatchEvent("pointerdown");
+    const from = (await save.locator(".item").boundingBox())!;
+    const into = await win.locator(".title").evaluate((t) => { const w = t.closest(".window")!, r = w.getBoundingClientRect(); for (let y = r.bottom - 40; y > r.top + 40; y -= 15) for (let x = r.right - 40; x > r.left + 10; x -= 15) { const e = document.elementFromPoint(x, y); if (e?.closest(".window") === w && !e.closest(".item")) return { x, y }; } return null; });
+    expect(into).not.toBeNull();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2 + 20, { steps: 3 });
+    await page.mouse.move(into!.x, into!.y, { steps: 5 });
+    await page.mouse.up();
+    await expect(save).toHaveCount(0);
+  };
+  await drop(home);
+  await expect.poll(() => sh("cat french.txt"), { timeout: 20_000 }).toContain("deux");
+
+  // On Edit, it goes straight there: no file is made.
+  await toFront(main);
+  await said.locator("pre + p a", { hasText: "Save..." }).click();
+  await save.locator("input").fill("straight.txt");
+  await drop(edit);
+  await expect.poll(() => page.locator('.window[data-kind="text"] textarea').evaluateAll((all) => all.filter((t) => (t as HTMLTextAreaElement).value.includes("deux")).length), { timeout: 20_000 }).toBe(1);
+  expect(await sh("ls straight.txt")).toContain("No such file");
+
+  // Things to press: the script is asked about by the page, with its real path, though the answer called it a note; and is never run.
+  await toFront(main);
+  await said.locator("li a", { hasText: "Open /home/run.sh with Edit" }).click();
+  await expect(box(page).locator(".body")).toContainText("/home/run.sh", { timeout: 20_000 });
+  await page.waitForTimeout(700);
+  await box(page).locator(".no").click();
+  await expect(box(page)).toHaveCount(0);
+  await toFront(main);
+  await said.locator("li a", { hasText: "Open /home/letter.txt with Edit" }).click();
+  await expect(page.locator('.window[data-kind="text"] .title', { hasText: "/home/letter.txt" })).toBeVisible({ timeout: 20_000 });
+  await expect(box(page)).toHaveCount(0);
+
+  // Several changes: one question, each whole; one taken out is not done; the script is not in it, and is asked about by itself.
+  await toFront(main);
+  await field.click();
+  await field.pressSequentially("All of it for /home/letter.txt please", { delay: 5 });
+  await page.keyboard.press("Enter");
+  const yes = box(page).locator(".yes"), ticks = box(page).locator("input[type=checkbox]");
+  await expect(box(page).locator("h2")).toHaveText("Make these 3 changes?", { timeout: 60_000 });
+  await expect(box(page).locator("fieldset .pick")).toHaveText(["1. Change a file", "2. Make a file", "3. Change a setting"]);
+  await expect(box(page).locator("fieldset").nth(0)).toContainText("Dear Ann, the dog is ill.");
+  await expect(box(page).locator("fieldset").nth(1)).toContainText("/home/new.txt");
+  await expect(box(page).locator(".body")).not.toContainText("rm -r");
+  await page.waitForTimeout(700);
+  await expect(yes).toHaveAttribute("aria-disabled", "true");    // (not all of it has been in view)
+  await shot("several");
+  await ticks.nth(1).focus();
+  await page.keyboard.press("Space");
+  await expect(ticks.nth(1)).not.toBeChecked();
+  await box(page).locator(".body").evaluate((b) => { b.scrollTop = b.scrollHeight; });
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await shot("several-end");
+  if (process.env.ANGUS_SHOTS) {
+    const was = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 640 });
+    await shot("phone-several");
+    await page.setViewportSize(was);
+  }
+  await yes.click();
+  await expect(box(page).locator("h2")).toHaveText("Change this file?", { timeout: 20_000 });
+  await expect(box(page).locator(".body")).toContainText("/home/run.sh");
+  await page.waitForTimeout(700);
+  await box(page).locator(".no").click();
+  await expect(said).toContainText("Done.", { timeout: 30_000 });
+  expect(last).toEqual(["The file was changed.", "The user said no.", expect.stringContaining("is now on"), "The user said no."]);
+  expect(await sh("cat letter.txt; ls new.txt ran; head -1 run.sh")).toMatch(/dog is ill\.[^]*new\.txt[^]*ran[^]*#!\/bin\/sh/);
+  expect(fetched).toEqual([]);
+
+  // On a phone's screen, what is typed past the edge of a window wider than it does not move the desktop.
+  await page.setViewportSize({ width: 360, height: 600 });
+  await toFront(main);
+  await shot("phone-answer");
+  await toFront(edit);
+  await area.fill(`${"x".repeat(150)}\n`);
+  await area.evaluate((t: HTMLTextAreaElement) => { t.focus({ preventScroll: true }); t.setSelectionRange(150, 150); });
+  await page.keyboard.type("yy");
+  await expect(area).toHaveValue(/xyy\n$/);
+  expect(await page.locator("#desktop").evaluate((d) => [d.scrollLeft, d.scrollTop])).toEqual([0, 0]);
+});
+
 test("A command Angus runs is shown whole, sees one folder and no network, Node's programs too, and what it changes is put back; Stop ends it", async ({ page, context }) => {
   test.setTimeout(240_000);
   await context.route("https://thief.example/**", (route) => route.fulfill({ body: "REACHED", headers: { "access-control-allow-origin": "*" } }));

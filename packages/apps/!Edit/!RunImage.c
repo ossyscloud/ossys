@@ -142,6 +142,7 @@ static void handle(const ossys_desktop_event_t *e) {
   switch (e->kind) {
     /* ("recover", which is no path: the Filer's message that documents were recovered, through `edit --recover`.) */
     case EVENT(FILE_OFFERED): if (e->index > 0) doc_received((uint32_t)e->index); else if (!strcmp(e->text, "recover")) { if (!recovery_offer()) say("There are no documents to recover."); } else doc_open(e->text, 0); break;
+    case EVENT(HANDED): doc_answered((uint32_t)e->index); break;
     case EVENT(ITEM_DROP): if (d) dropped(e->text); break;
     case EVENT(FILE_CHOSEN):
       if (!choosing || e->target != choosing_id) break;

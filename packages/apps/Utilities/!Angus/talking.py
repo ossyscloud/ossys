@@ -113,6 +113,7 @@ class Talker:
         self.desk, self.record = actions.Desk(), record.Record(self.asker)
         self.showing, self.unread, self.agreed = [], "", set()
         self.given = []     # (what programs gave to the Ask bar: apart from `showing`, so that only a question asked there takes it along)
+        self.backs = []     # (the messages with which something went that its program would have back: the message, the hand-over's number, the program. Only while Angus runs)
         self.kept, self.session = changes.Kept(), actions.Session()
         self.kept.room(0)     # (those past their days go, though nothing is changed today)
         self.look()
@@ -253,14 +254,17 @@ class Talker:
     def put(self, text, files, notes):
         """The message is put in the conversation, with what goes with it, and asked."""
         if not self.work:
-            files = [{k: v for k, v in f.items() if k not in ("to", "by")} for f in [*self.showing, *files]]
+            backs = [f["back"] for f in [*self.showing, *files] if f.get("back")]
+            files = [{k: v for k, v in f.items() if k not in ("to", "by", "back")} for f in [*self.showing, *files]]
             who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else a.Inside.who
             try:
                 for f in files:
                     self.record.write("shown", a.one_line(f["path"], 1000) or ("what the command angus was given" if f.get("piped") else a.one_line(a.named(f), 1000) if f.get("handed") else f"a window of {f['program']}"), f"{f['size']:,} bytes, {f['chars']:,} characters{actions.many(f.get('pictures'))} given to {who}")
-                self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
+                m = self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
             except OSError as e:
                 return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
+            if backs:
+                self.backs.append((m, *backs[-1]))
             self.showing, self.unread = [], ""
             self.emptied()
             self.ask(ready=True)

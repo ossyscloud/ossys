@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopChoosingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -95,7 +95,7 @@ const REFUSED_MS = 10_000;
 /** Bytes of a picture that the page is asked to draw in its question (show-picture, ADR 0185). */
 const PICTURE_MOST = 250_000;
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.8.0";
+const CONSENT_ID = "ossys:desktop/consent@0.9.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -185,8 +185,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.62.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.47.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.63.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -203,7 +203,7 @@ export default {
     /** An asker as the page names it. ("": a module of the system's, whose question the page asks as its own.) */
     const askerCalled = async (caller: Caller) => (caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "");
     /** The question being asked, if any: one at a time. */
-    let asked: { id: number; end(yes: boolean, also: boolean): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
+    let asked: { id: number; end(yes: boolean, also: boolean, chosen?: boolean[]): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
     /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. `pictures`: what show-picture has it draw. */
     const askPage = async (kind: DesktopKind | "show-picture", details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller, pictures?: Uint8Array[]): Promise<Result<DesktopQuestionImpl, string>> => {
       if (!display) return err("There is no screen to ask on.");
@@ -1030,15 +1030,34 @@ export default {
     const receivers = new Set<{ owner: number; types: string[]; system: boolean; drop(): void }>();
     const receives = (owner: number) => [...receivers].some((r) => r.owner === owner);
     /** What was handed over: told to its receiver and not yet taken, by number; and what waits for a receiver, one for each name. */
-    const handed = new Map<number, { from: number; to: number; what: DesktopHandedOver; timer: ReturnType<typeof setTimeout> }>();
-    const unreceived = new Map<string, { from: number; what: DesktopHandedOver; timer: ReturnType<typeof setTimeout> }>();
+    const handed = new Map<number, { from: number; to: number; what: DesktopHandedOver; reply?: string; timer: ReturnType<typeof setTimeout> }>();
+    const unreceived = new Map<string, { from: number; what: DesktopHandedOver; reply?: string; timer: ReturnType<typeof setTimeout> }>();
+    /** What was taken and may be answered (hand-back; desktop 0.48.0), by the same number: whose it was, who took it, and the giver's own word for it. */
+    const answerable = new Map<number, { from: number; to: number; reply: string }>();
     let nextHanded = 1;
     /** Tells `to` that something was handed to it. (One at a time from each giver: the last is what it means.) */
-    const deliver = (from: number, to: number, what: DesktopHandedOver, target = 0) => {
+    const deliver = (from: number, to: number, what: DesktopHandedOver, target = 0, reply?: string) => {
       for (const [n, h] of handed) if (h.from === from && h.to === to) { clearTimeout(h.timer); handed.delete(n); }
       const number = nextHanded++;
-      handed.set(number, { from, to, what, timer: setTimeout(() => handed.delete(number), HANDED_MS) });
+      handed.set(number, { from, to, what, reply, timer: setTimeout(() => handed.delete(number), HANDED_MS) });
       post(to, event("handed", target, { index: number }));
+    };
+    /** Whether the user acted on this program a moment ago; each act counts for one hand-over. */
+    const actedOn = (owner: number) => {
+      const acted = Date.now() - (gestures.get(owner) ?? -Infinity) < GESTURE_MS;
+      if (acted) gestures.delete(owner);
+      return acted;
+    };
+    const handOver = async (to: string, about: string, name: string, data: Uint8Array, reply: string | undefined, caller: Caller): Promise<Result<boolean, DesktopError>> => {
+      const from = who(caller);
+      if (caller.confined || data.length > HANDED_MOST || !/^[a-z-]{1,16}$/.test(to) || !actedOn(from)) return err("invalid");
+      const mark = await markFor(caller);
+      const what: DesktopHandedOver = { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: oneLine(about).slice(0, 32), name: oneLine(name).slice(0, 255), data };
+      const taker = [...receivers].filter((r) => r.types.includes(to)).sort((a, b) => Number(b.system) - Number(a.system))[0];
+      if (taker) { deliver(from, taker.owner, what, 0, reply); return ok(true); }
+      clearTimeout(unreceived.get(to)?.timer);
+      unreceived.set(to, { from, what, reply, timer: setTimeout(() => unreceived.delete(to), HANDED_MS) });
+      return ok(false);
     };
     /** What was let go on a window or an icon of a receiver's, as what is handed to it: who gave it is by the kernel's account of the one it was dragged from. */
     const deliverDropped = (from: number, to: { owner: number; path: string; target: number }, data: Uint8Array) => {
@@ -1174,7 +1193,7 @@ export default {
         const e = told as ScreenEvent;
         // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
         if (!QUIET_EVENTS.has(e.type)) activity++;
-        if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also); return; }
+        if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also, e.chosen); return; }
         if (e.type === "terminal-text") return reading.get(e.request)?.(e.text);
         if (e.type === "consent-window") { if (asked?.id === e.id) asked.window?.(e.window); return; }
         if (e.type === "window-room") { roomHeard.get(e.ask)?.(e); return; }
@@ -2287,7 +2306,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.47.0": {
+        "ossys:desktop/wimp@0.48.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2484,17 +2503,16 @@ export default {
             }
             return err("invalid");
           },
-          async hand(to, about, name, data, caller) {
-            const from = who(caller), acted = Date.now() - (gestures.get(from) ?? -Infinity) < GESTURE_MS;
-            if (!acted || caller.confined || data.length > HANDED_MOST || !/^[a-z-]{1,16}$/.test(to)) return err("invalid");
-            gestures.delete(from);
+          hand: (to, about, name, data, caller) => handOver(to, about, name, data, undefined, caller),
+          handForReply: (to, about, name, data, reply, caller) => (reply.length > 64 ? err("invalid") : handOver(to, about, name, data, reply, caller)),
+          takesReply: (number, caller) => answerable.get(number)?.to === who(caller),
+          async handBack(number, data, caller) {
+            const from = who(caller), a = answerable.get(number);
+            if (!a || a.to !== from || data.length > HANDED_MOST || !actedOn(from)) return err("invalid");
             const mark = await markFor(caller);
-            const what: DesktopHandedOver = { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: oneLine(about).slice(0, 32), name: oneLine(name).slice(0, 255), data };
-            const taker = [...receivers].filter((r) => r.types.includes(to)).sort((a, b) => Number(b.system) - Number(a.system))[0];
-            if (taker) { deliver(from, taker.owner, what); return ok(true); }
-            clearTimeout(unreceived.get(to)?.timer);
-            unreceived.set(to, { from, what, timer: setTimeout(() => unreceived.delete(to), HANDED_MS) });
-            return ok(false);
+            if (a.from >= 0 && !(await procs.listAsync().catch(() => [])).some((p) => p.pid === a.from)) { answerable.delete(number); return err("invalid"); }
+            deliver(from, a.from, { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: "reply", name: a.reply, data });
+            return ok(undefined);
           },
           async receiveHanded(types, caller) {
             if (caller.confined) return err("invalid");
@@ -2507,7 +2525,7 @@ export default {
               if (!w) continue;
               clearTimeout(w.timer);
               unreceived.delete(type);
-              deliver(w.from, r.owner, w.what);
+              deliver(w.from, r.owner, w.what, 0, w.reply);
             }
             return ok(r);
           },
@@ -2516,6 +2534,11 @@ export default {
             if (!h || h.to !== who(caller)) return err("invalid");
             clearTimeout(h.timer);
             handed.delete(number);
+            if (h.reply !== undefined) {
+              answerable.set(number, { from: h.from, to: h.to, reply: h.reply });
+              // (The oldest goes: nothing says when the last answer to one has been given.)
+              if (answerable.size > 64) answerable.delete(answerable.keys().next().value!);
+            }
             return ok(h.what);
           },
           offerFile(path, fileType) {
@@ -3112,6 +3135,20 @@ export default {
           async showPicture(details, covers, pictures, caller) {
             if (!pictures.length || pictures.length > 4 || pictures.some((p) => p.length > PICTURE_MOST || p[0] !== 0xff || p[1] !== 0xd8 || p[2] !== 0xff)) return err("Those are not pictures that can be shown.");
             return askPage("show-picture", details, false, covers || undefined, caller, pictures.map((p) => p.slice()));
+          },
+          async askSeveral(items, caller): Promise<Result<DesktopChoosingImpl, string>> {
+            if (!display) return err("There is no screen to ask on.");
+            if (asked) return err("Another question is waiting for an answer.");
+            if (items.length < 2 || items.length > 12) return err("That is not a list that can be asked about.");
+            const id = ++askedId, no = items.map(() => false);
+            let settle!: (chosen: boolean[]) => void;
+            const answered = new Promise<boolean[]>((done) => { settle = done; });
+            const mine = { id, end(yes: boolean, _also: boolean, chosen?: boolean[]) { if (asked === mine) asked = null; settle(yes && chosen?.length === items.length ? chosen : no); } };
+            asked = mine;
+            const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
+            const task = await askerCalled(caller);
+            if (asked === mine) screen({ type: "consent-ask", id, task, kind: "", details: [], also: false, items: items.map((i) => ({ kind: i.kind, details: i.details.map((d): [string, string] => [d.name, d.value]) })), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
+            return ok({ answer: () => answered, withdraw, drop: withdraw });
           },
           async point(to, most, caller) {
             if (!display) return err("There is no screen to ask on.");

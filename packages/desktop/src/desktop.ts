@@ -1037,7 +1037,7 @@ export class Desktop {
   #asks: Consent | null = null;
   #pointing: Pointing | null = null;
   #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" | "consent-point" }>): void {
-    const answer = (id: number, yes: boolean, also: boolean) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also });
+    const answer = (id: number, yes: boolean, also: boolean, chosen?: boolean[]) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also, chosen });
     this.#consent ??= import("./consent.ts").then((m) => (this.#asks = new m.Consent(answer)));
     const take = () => {
       const had = this.#focused;

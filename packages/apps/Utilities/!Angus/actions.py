@@ -228,7 +228,7 @@ def seen_as(f, model):
 def picture_page(details, covers, pictures):
     """The page's question whether these pictures, which it draws, may be sent. Its handle: `answer` waits for the user."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.8").show_picture([{"name": k, "value": v} for k, v in details.items()], covers, [base64.b64decode(p["data"]) for p in pictures])
+    return ossys.lookup("ossys:desktop/consent@0.9").show_picture([{"name": k, "value": v} for k, v in details.items()], covers, [base64.b64decode(p["data"]) for p in pictures])
 
 
 QUOTED = re.compile(r"[\"'`\u201c\u2018]((?:~?/)[^\"'`\u201c\u201d\u2018\u2019\n]+)[\"'`\u201d\u2019]")
@@ -500,6 +500,10 @@ WORDS = {"list_windows": "look at the windows", "arrange_windows": "arrange wind
          "open_address": "open a web address", "read_page": "read a web page", "read_window": "read a window", "write_file": "write a file", "edit_file": "change a file", "change_setting": "change a setting", "run_command": "run a command"}
 ARRANGES = ("arrange_windows", "place_windows")
 WRITES = ("write_file", "edit_file")
+# What may be asked about in one question with others (`together`): these, where nothing runs the file. (The page holds to the same: consent.ts, `severalOf`.)
+LISTED = ("write_file", "edit_file", "change_setting")
+LISTED_MOST = 12
+HAS_PATH = ("read-file", "show-picture", "list-folder", "make-file", "change-file", "open-document", "open-file", "show-folder")
 PLANS = ("make_plan", "mark_step")     # (they do nothing but show the user a list)
 
 
@@ -507,15 +511,21 @@ def ask_page(kind, details, covers=""):
     """The page's question (ossys:desktop/consent), whose words are the page's own. Its handle: `answer` waits for the user.
     `covers`: what else a yes is to count for until Angus quits, which the page says in the box ("": nothing else)."""
     import ossys
-    page, asked = ossys.lookup("ossys:desktop/consent@0.8"), [{"name": k, "value": v} for k, v in details.items()]
+    page, asked = ossys.lookup("ossys:desktop/consent@0.9"), [{"name": k, "value": v} for k, v in details.items()]
     return page.ask_lasting(kind, asked, covers) if covers else page.ask(kind, asked, False)
+
+
+def several_page(items):
+    """The page's one question about several changes, (kind, details) each. Its handle: `answer` waits for the user, and says of each whether it may be done."""
+    import ossys
+    return ossys.lookup("ossys:desktop/consent@0.9").ask_several([{"kind": kind, "details": [{"name": k, "value": v} for k, v in details.items()]} for kind, details in items])
 
 
 def point_page(to, most):
     """The page's asking the user to point at a window for `to` to read. Its handle: `answer` waits for the user, and gives the text of
     the one window they let be given, or None. Nothing here can name a window, nor hears of any other."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.8").point(to, most)
+    return ossys.lookup("ossys:desktop/consent@0.9").point(to, most)
 
 
 def away():
@@ -624,13 +634,16 @@ class Actions:
     the model asked for, and exactly what it was answered (and "step", that of the plan it was done in). `changed()` is called when there is
     something new to show, `waiting()` when the user has been asked something."""
 
+    MAY = tuple(WORDS)      # what may be asked for by name
+
     def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, session=None, private=False, seen=None, changed=lambda: None, waiting=lambda: None, point=point_page,
-                 model=None, left=lambda: None, picture=picture_page):
+                 model=None, left=lambda: None, picture=picture_page, several=several_page):
         self.desk, self.record, self.mine, self.choices, self.stopped, self.to, self.ask = desk, record, mine, choices, stopped, to or "the model's provider", ask
         self.done, self.count, self.told, self.opened, self.raised, self.before = [], 0, set(), set(), set(), None
         self.kept, self.session, self.private, self.seen = kept or changes.Kept(), session or Session(), private, dict(seen or {})
         self.room, self.question, self.refused, self.noes = SHOWN_MOST, None, set(), 0
-        self.changed, self.waiting, self.point = changed, waiting, point
+        self.changed, self.waiting, self.point, self.several = changed, waiting, point, several
+        self.listed, self.known = {}, set(self.seen)     # (what one question for several was answered; the files the user showed, let be read, or had made)
         self.model, self.left, self.picture, self.pictures = model or a.Inside, left, picture, []
         self.plan, self.planned, self.most, self.enough, self.placed = plan.Plan(), 0, ACTIONS_MOST, False, set()
 
@@ -743,7 +756,7 @@ class Actions:
             except (ValueError, RecursionError):
                 args = None
             self.spend(name, args)
-            act = getattr(self, name) if name in WORDS else None
+            act = getattr(self, name) if name in self.MAY else None
             if act is None:
                 raise Refused(NOT_ONE)
             if not isinstance(args, dict) or len(given) > 20_000:
@@ -756,7 +769,15 @@ class Actions:
             if lasting and step.fits and (key := self.session.find(self.goes_by(step), step.named(), self.to)):
                 said, free = False, "session"
                 self.session.use(key)
-            if step.kind == "point":
+            listed = self.listed.pop((name, given), None)
+            if listed is not None:
+                # (Asked about with others, and shown whole there: it must be the same still.)
+                said, lasting = True, False
+                if listed[0] is not True:
+                    raise Refused("Stopped by the user." if self.stopped() else "You said no.")
+                if listed[1] != (step.kind, step.details):
+                    raise Refused("It changed while you were being asked, so it was not done.")
+            elif step.kind == "point":
                 noted = f"read_window, {self.pointed(step)}"
             elif said:
                 if not self.allowed(step, lasting):
@@ -784,6 +805,10 @@ class Actions:
             step.line, step.sent = more.pop("line", step.line), more.pop("sent", step.sent)     # (a command's are known only now)
             if step.pictures:
                 self.pictures, more = step.pictures, {**more, "pictures": step.pictures}
+            if step.kind in ("make-file", "change-file") or step.kind in ("read-file", "show-picture") and (said or free == "session"):
+                self.known.add(step.details["path"])
+            if step.kind in HAS_PATH:
+                more = {**more, "path": step.details["path"]}
             self.done.append({"line": step.line + (" (you said yes)" if said else " (by your earlier yes)" if free == "session" else ""), "asked": asked, "sent": step.sent, **({"sends": True} if step.sends else {}), **more})
             self.acted("")
             return step.sent, False
@@ -800,6 +825,45 @@ class Actions:
         self.done.append({"line": f"Not done: {self.words(name)}. {why}", "asked": asked, "sent": why, **({"undo": True} if self.before and name in ARRANGES else {})})
         self.acted(why)
         return why.replace("You said no", "The user said no"), True
+
+    def together(self, calls):
+        """What the model asked for in one go, [(name, its arguments as JSON text)]: those of it that are plain changes the user would be asked about one by
+        one are asked about in one question, LISTED_MOST at most, each shown whole and each to be taken out. `do` then does those the user let be, after
+        all its own checks. A list holds changes to files the user showed, let be read or had made here, files to be made, and settings: any other thing is asked about by itself."""
+        self.listed, items, keys, size = {}, [], [], 0
+        if self.stopped() or self.over() or self.count + len(calls) > self.most:
+            return
+        for name, given in calls:
+            name, given = str(name), str(given)
+            if name not in LISTED or len(given) > 20_000 or len(items) == LISTED_MOST or (name, given) in keys:
+                continue
+            try:
+                args = json.loads(given)
+                step = getattr(self, name)(args) if isinstance(args, dict) else None
+            except Exception:  # (`do` says why, when its turn comes)
+                continue
+            if step is None or step.row is None or (step.kind, *step.details.items()) in self.refused or step.details.get("later", "no") != "no" or (step.kind == "change-file" and step.details["path"] not in self.known):
+                continue
+            when = self.when(step.row)
+            if when == "never" or (when == "once" and self.session.find(self.goes_by(step), step.named(), self.to)):
+                continue
+            thing, more = (step.details.get("path"), step.details.get("setting")), len(step.details.get("change", ""))
+            if size + more > a.LIST_MOST or any(thing == (d.get("path"), d.get("setting")) for _, d in items):
+                continue
+            items.append((step.kind, step.details))
+            keys.append((name, given))
+            size += more
+        if len(items) < 2:
+            return
+        try:
+            said = self.put(lambda: self.several(items))
+        except Refused:
+            return      # (each is then asked about by itself, or refused there)
+        said = [yes is True and not self.stopped() for yes in said] if isinstance(said, list) and len(said) == len(items) else [False] * len(items)
+        # (One question, so one no.)
+        self.noes = 0 if any(said) else self.noes + 1
+        self.refused.update((kind, *details.items()) for (kind, details), yes in zip(items, said) if not yes)
+        self.listed = {key: (yes, item) for key, item, yes in zip(keys, items, said)}
 
     def acted(self, why):
         """What was last done is noted with the plan's step, if there is a plan."""

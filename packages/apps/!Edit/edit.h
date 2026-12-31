@@ -152,6 +152,8 @@ void doc_set_wrap(struct doc *d, bool wrap);
 /* Shows line numbers and colouring in the document's window as the options and its language say. */
 void doc_show_view(struct doc *d);
 /* The text, and where the selection starts and ends in it (UTF-16 units, within the text). */
+/* An answer of Angus's the user had put in the document it was asked about (a handed event's index). */
+void doc_answered(uint32_t number);
 const char *doc_selection(struct doc *d, uint32_t *start, uint32_t *end);
 void doc_copy(struct doc *d);
 void doc_cut(struct doc *d);

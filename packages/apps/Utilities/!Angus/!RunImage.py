@@ -35,6 +35,7 @@ import changes  # noqa: E402
 import plan  # noqa: E402
 import quick  # noqa: E402
 import record  # noqa: E402
+import results  # noqa: E402
 import talking  # noqa: E402
 import ossys  # noqa: E402
 from ossys import localmodel, toolbox, wimp  # noqa: E402
@@ -139,11 +140,12 @@ class Main(Window):
     def render(self, at=None):
         app, talk = self.app, self.app.talk
         self.links = {}
-        parts = []
+        parts, back = [], None
         if not talk.messages:
             parts.append(self.welcome())
         for m in talk.messages:
-            parts.append(self.said(m))
+            back = next((b[1:] for b in reversed(app.backs) if b[0] is m), back)
+            parts.append(self.said(m, back))
         work = app.work if app.work and app.work.talk is talk else None
         if work:
             parts.append(f"<p><b>Angus</b></p>{self.done(work.did(), steps=work.plan())}{a.render(work.text, self.web_link)}")
@@ -232,7 +234,21 @@ class Main(Window):
         may = self.app.kept.may(key) if key else ""
         return f" &nbsp; {self.href('Put back', lambda: self.app.put_back(key))}" if may == "yes" else " &nbsp; (put back)" if may == "back" else ""
 
-    def said(self, m):
+    def uses(self, text, back, language=None):
+        """Links for what can be done with an answer, or with a block of code in it (`language`: the word above it)."""
+        app = self.app
+        out = [self.href("Copy", lambda: wimp.set_clipboard(a.show(text))), self.href("Save...", lambda: app.save(text, language))]
+        if back:
+            out.append(self.href(f"Put in {esc(back[1])}", lambda: app.put_in(back[0], back[1], text)))
+        return " &nbsp; ".join(out)
+
+    def press(self, m):
+        """What the last answer names that can be opened, in Angus's own words, each to be pressed."""
+        found = self.app.things(m)
+        rows = "".join(f"<li><small>{self.href(esc(quick.shown(t.does, 1200)), lambda t=t: self.app.press(t))}{' (OSSys asks first)' if t.asks else ''}</small></li>" for t in found)
+        return f"<p><small>Named here, and on this computer:</small></p><ul>{rows}</ul>" if rows else ""
+
+    def said(self, m, back=None):
         when = time.strftime("%d %b %Y, %H:%M", time.localtime(m["at"]))
         if m["role"] == "user":
             shown, to = [], self.app.talk.went_to(m)
@@ -243,9 +259,12 @@ class Main(Window):
             shown += [f"<li><small>{esc(n)}</small></li>" for n in m.get("notes") or () if isinstance(n, str)]
             return (f"{'' if m is self.app.talk.messages[0] else '<hr>'}<p><b>You</b> <small>{esc(when)}</small></p><p>{esc(m['text']).replace(chr(10), '<br>')}</p>"
                     + (f"<ul>{''.join(shown)}</ul>" if shown else ""))
-        copy = self.href("Copy", lambda: wimp.set_clipboard(a.show(m["text"])))
-        out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {copy}</small></p>",
-               self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()), a.render(m["text"], self.web_link)]
+        uses = self.uses(m["text"], back) if m["text"].strip() else ""
+        out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {uses}</small></p>",
+               self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()),
+               a.render(m["text"], self.web_link, code=lambda text, word: f"<p><small>{self.uses(text, back, word)}</small></p>")]
+        if m is self.app.talk.messages[-1]:
+            out.append(self.press(m))
         if m.get("left_out"):
             n = m["left_out"]
             out.append(f"<p><small><i>This conversation is long: the oldest {n} message{'s were' if n > 1 else ' was'} not sent with this question, so the model did not know of {'them' if n > 1 else 'it'}.</i></small></p>")
@@ -333,6 +352,7 @@ class Angus(talking.Talker):
         self.doer = Doer(self)
         self.boxes, self.sheets, self.undos, self.windows = {}, {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.cleared, self.all_yeses = False, 0, False, False
+        self.saves, self.sends, self.pressing, self.pressed, self.named = {}, wimp.send_saves(), None, queue.SimpleQueue(), (None, None, [])
 
     def look(self):
         super().look()
@@ -386,7 +406,8 @@ class Angus(talking.Talker):
         try:
             if len(self.showing) + len(self.given) >= actions.FILES_MOST:
                 raise actions.Refused(f"At most {actions.FILES_MOST} things go with one message.")
-            done([{**actions.handed_over(h, self.room()), "to": self.giving()}], [])
+            back = {"back": (event["index"], a.one_line(actions.clean(h["task"]), 40) or "the program")} if wimp.takes_reply(event["index"]) else {}
+            done([{**actions.handed_over(h, self.room()), "to": self.giving(), **back}], [])
         except actions.Refused as e:
             self.box(f"This was not taken from {a.one_line(actions.clean(h['task']), 80) or 'the program'}: {e}")
 
@@ -400,6 +421,69 @@ class Angus(talking.Talker):
         self.bar.giving()
         if others:
             self.box("Not read:\n\n" + "\n\n".join(f"{a.one_line(path, 200)}\n{why}" for path, why in others[:6]))
+
+    # -- What is done with an answer (results.py) --
+
+    def opener(self):
+        """The checks a press goes through: an action's own, for opening alone. (The user has just pressed in Angus's window, so what opens may have the keyboard.)"""
+        pressed = results.Pressed(self.desk, self.record, lambda: self.main and self.main.id, self.choices, lambda: False, kept=self.kept, session=self.session)
+        pressed.section = self.configure
+        return pressed
+
+    def things(self, m):
+        """What an answer names that can be opened. Looked for once, and again when the rules it says something of have changed."""
+        try:
+            rules = self.choices()
+            if self.named[0] is not m or self.named[1] != rules:
+                self.named = (m, rules, results.things(self.opener(), m["text"], m.get("did") or (), quick.Known(self.desk, {}).get("sections")))
+            return self.named[2]
+        except (OSError, ossys.Error, ossys.CallError, LookupError):
+            return []
+
+    def press(self, thing):
+        """A thing in an answer is pressed. By a thread, since the page may ask."""
+        if self.pressing or self.work:
+            return self.box("Angus is still busy with something else.")
+        opener = self.opener()
+
+        def work():
+            try:
+                why = thing.press(opener)
+            except Exception as e:  # (a fault of ours is said, not lost with the thread)
+                why = f"It did not work ({type(e).__name__})."
+            self.pressed.put((thing, why))
+            self.wake()
+        self.pressing = threading.Thread(target=work, daemon=True)
+        self.pressing.start()
+
+    def save(self, text, language=None):
+        box = wimp.create_save("Save as", results.save_name(language), "file_txt")
+        self.saves[box.id()] = (box, text)
+
+    def saved(self, event):
+        """The save box's icon was let go somewhere, or a path typed in it."""
+        path, target = event["text"], event["target"]
+        if not path.startswith("/"):
+            return event["kind"] == "save-typed" and self.box("To save, drag the icon to a directory window, or type a full path such as /home/answer.md.")
+        box, text = self.saves.pop(target)
+        if event["kind"] == "item-sent" and wimp.save_through(event["index"], results.plain(text).encode("utf-8", "replace")):
+            return box.close()      # (straight to another program)
+
+        def write(over):
+            try:
+                if not results.save(path, text, over):
+                    self.box(f"There is already something called {a.one_line(path, 300)}. Replace it?", "Replace", lambda: write(True))
+            except OSError as e:
+                self.box(f"It could not be saved as {a.one_line(path, 300)}: {e.strerror or e}.")
+        write(False)
+        box.close()
+
+    def put_in(self, number, program, text):
+        """Put in Edit: the text goes back to the program it was asked about, which changes its document. The user's own press, on what they see, so it is not asked about."""
+        try:
+            wimp.hand_back(number, a.show(text))
+        except (ossys.Error, ossys.CallError):
+            self.box(f"{program} is no longer there to take it. Copy copies it.")
 
     def see_shown(self, f):
         self.see("Goes with your next message", [(f"{a.named(f)}{', ' + f['part'] if f.get('part') else ''}", f["text"]), *pictured(f)])
@@ -673,6 +757,14 @@ class Angus(talking.Talker):
         while not self.done.empty():
             self.finish(*self.done.get())
         self.gathered()
+        while not self.pressed.empty():
+            _, why = self.pressed.get()
+            self.pressing = None
+            if why and why != "The user said no.":
+                self.box(f"Not opened. {why}")
+            self.named = (None, None, [])
+            if self.main:
+                self.main.render()
         if self.bar:
             self.bar.later()
         while not self.windows.empty():
@@ -868,6 +960,10 @@ class Angus(talking.Talker):
                 self.show_files(paths)
         elif kind == "file-chosen" and self.choosing is not None and target == self.choosing.id():
             self.chosen(event)
+        elif kind in ("item-sent", "save-typed") and target in self.saves:
+            self.saved(event)
+        elif kind in ("close-request", "window-closed") and target in self.saves:
+            self.saves.pop(target)[0].close()
         elif kind == "document-link" and win:
             win.link(event["text"])
         elif win and win is self.bar and kind in ("form-changed", "form-button", "key-press"):

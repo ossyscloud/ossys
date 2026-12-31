@@ -44,5 +44,8 @@ bool ossys_angus_answers(void);
    "files" (paths, each ended by a NUL), `name` what it is of. Only for what the user has just pressed. Angus shows it, and sends it
    only when the user presses Return there. Of more than 256 KB the beginning goes. False if it could not be given. */
 bool ossys_ask_angus(const char *about, const char *name, const char *data, size_t len);
+/* The same, where the program would take an answer back (ADR 0189): `reply` is its own word for where that goes. When the user presses Put in, a
+   handed event comes, and ossys_desktop_wimp_take_handed gives the text, with "reply" as its about and that word as its name. NULL: it takes none. */
+bool ossys_ask_angus_for(const char *about, const char *name, const char *data, size_t len, const char *reply);
 
 #endif

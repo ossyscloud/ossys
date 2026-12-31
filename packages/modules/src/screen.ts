@@ -14,7 +14,7 @@ export type ScreenEvent =
   | Exclude<DisplayEvent, { type: "terminal-input" }>
   | (Extract<DisplayEvent, { type: "terminal-input" }> & { origin?: InputOrigin })
   /** The user's answer to a question (consent.wit), or that the page could not ask it. */
-  | { type: "consent-answer"; id: number; yes: boolean; also: boolean }
+  | { type: "consent-answer"; id: number; yes: boolean; also: boolean; chosen?: boolean[] }
   /** The text of the window the user pointed at and let be given (consent.wit, `point`), or null. */
   | { type: "consent-window"; id: number; window: { title: string; program: string; text: string; cut: boolean } | null }
   /** The end of a terminal window's text, as asked by terminal-text (shown-text). */
@@ -69,7 +69,7 @@ export type ScreenCommand =
   /** The end of a terminal window's text is asked for, at most so many characters (shown-text, desktop 0.47.0). */
   | { type: "terminal-text"; id: number; request: number; most: number }
   /** A question of the page's own (consent.wit, ADR 0171): what it is about, what else its yes is to cover (ask-lasting), and whether its asker's window has the keyboard, else the page takes it from the window that has. */
-  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; pictures?: Uint8Array[]; keyboard: boolean }
+  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; pictures?: Uint8Array[]; items?: { kind: string; details: [string, string][] }[]; keyboard: boolean }
   | { type: "consent-withdraw"; id: number }
   /** The user is asked to point at a window (consent.wit, `point`): never one of `own`, the asker's. */
   | { type: "consent-point"; id: number; task: string; to: string; most: number; own: number[] }

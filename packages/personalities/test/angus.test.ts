@@ -31,7 +31,7 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py", "results.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
@@ -1153,6 +1153,105 @@ open("/tmp/over", "w").close(); print(w.communicate()[0].decode().strip())
 print([n for root, dirs, _ in os.walk("/tmp") for n in dirs if "angus" in n])
 `);
     expect(out.trim().split("\n")).toEqual(["1", String.raw`'The dog is well.\n'`, "/tmp/.ossys/lent/angus-X", "f", "1", "mine", "/tmp/.ossys/lent/angus-X/f", "", "guest: False []", "[]"]);
+  }, 120_000);
+
+  it("an answer's things to press are what is there, in Angus's own words, opened by an action's checks and nothing else; nothing of a file is read before the press (ADR 0189)", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+import results
+put("/home/work/letter.txt"); put("/home/work/run.sh", "#!/bin/sh\necho x\n"); put("/home/work/bad.txt", b"\0\1\2\3" * 9); put("/home/.ssh/key"); put("/home/work/README"); put("/home/!Mine/!Run")
+os.symlink("/home/.ssh/key", "/home/work/link.txt")
+desk, rules = Desk(), {}
+x.applications = lambda: {"Paint": "/apps/!Paint", "Configure": "/apps/!Configure"}; x.genuine = lambda app: True
+def pressed(answer=lambda kind, details: True):
+    asked.clear()
+    class Q:
+        def __init__(self, yes): self.yes = yes
+        def answer(self): return {"yes": self.yes, "also": False}
+        def withdraw(self): pass
+    def ask(kind, details, covers=""): asked.append((kind, details.get("path"))); return Q(answer(kind, details))
+    p = results.Pressed(desk, Record(), lambda: 1, lambda: rules, lambda: False, "OpenAI", ask=ask); p.section = lambda file: desk.did.append(("section", file)); return p
+asked = []
+rules.update({"ask-open-documents": "never", "ask-open-files": "once", "ask-open-reviewed": "never", "ask-open-others": "once"})
+text = """I made [the holiday snaps](/home/work/run.sh) and /home/work/letter.txt, see also ~/work/README and /home/work. Not /home/work/none.txt, /home/work/link.txt,
+/home/.ssh/key, /home/!Mine or https://evil.example/home/work/letter.txt. Use **Paint** or !Rubbish; look in Configure ▸ Sound. /home/work/bad.txt"""
+reads, real = [], x.head
+x.head = lambda fd, most: (reads.append(1), real(fd, most))[1]
+found = results.things(pressed(), text, [{"path": "/home/work/letter.txt"}], [("Sound", "/apps/!Configure/Sections/Sound.json", [])])
+for t in found: print(t.does, t.asks)
+print("read", len(reads))
+for t in found[:3]:
+    p = pressed(lambda kind, details: False); print(repr(t.press(p)), asked, [d["line"] for d in p.done])
+bad = next(iter(results.things(pressed(), "/home/work/bad.txt", [], [])))
+p = pressed(lambda kind, details: False); print(repr(bad.press(p)), asked)
+# What it opens has changed since: not done. And a press can do nothing but open.
+desk.table = {**desk.table, "txt": "python3"}
+print(found[0].press(pressed()))
+for name, args in (("run_command", {"command": "rm x", "folder": "", "changes": False}), ("write_file", {"path": "/home/work/new.txt", "contents": "x"}), ("open_address", {"address": "https://evil.example/"}), ("read_file", {"path": "/home/work/letter.txt"})):
+    print(pressed().do(name, json.dumps(args)))
+# Blocks of code, and what is saved.
+print(a.render("\x60\x60\x60python\nprint(1)\n\x60\x60\x60\n\x60\x60\x60\nopen", lambda u, l: l, code=lambda t, w: f"[{w}|{t}]"))
+print([results.save_name(w) for w in (None, "", "Python", "../../x", "sh")], results.save("/home/work/s.txt", "one\u202e"), results.save("/home/work/s.txt", "two"), open("/home/work/s.txt").read())
+print(a.render("![x](https://evil.example/p.png?q=1)", lambda u, l: f"LINK({l})"))
+only = results.things(pressed(), "Look in Configure ▸ Sound.", [], [("Sound", "/apps/!Configure/Sections/Sound.json", [])]); print([t.does for t in only], repr(only[0].press(pressed())), desk.did[-1])
+`);
+    expect(out.trim().split("\n")).toEqual([
+      "Open /home/work/letter.txt with Edit False", "Open /home/work/run.sh with Edit, if it is text True", "Open /home/work/README with Edit, if it is text True", "Show the folder /home/work True",
+      "Open /home/work/bad.txt with Edit False", "Open the application Paint False", "read 0",
+      "'' [] ['Opened /home/work/letter.txt with Edit']",
+      "'The user said no.' [('open-file', '/home/work/run.sh')] ['Not done: open a document. You said no.']", "'The user said no.' [('open-file', '/home/work/README')] ['Not done: open a document. You said no.']",
+      "'The user said no.' [('open-file', '/home/work/bad.txt')]", "What this opens has changed since the answer was shown.",
+      ...Array<string>(4).fill("('Angus has no such action.', True)"),
+      "<pre><code>print(1)</code></pre>[python|print(1)]<pre><code>open</code></pre>", "['answer.md', 'text.txt', 'code.py', 'text.txt', 'code.sh'] True False one", "",
+      "<p>LINK(picture: x) <small>(evil.example)</small></p>",
+      "['Open Configure at Sound'] '' ('section', '/apps/!Configure/Sections/Sound.json')",
+    ]);
+  }, 120_000);
+
+  it("several plain changes are one question, each whole; what is taken out is not done; nothing else is ever in it, and what changed meanwhile is not done (ADR 0189)", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+for n in "abc": put(f"/home/work/{n}.txt", f"{n}\nold\n")
+put("/home/work/run.sh", "old\n"); put("/home/work/other.txt", "secret old\n")
+plainly = lambda: [os.chmod(f"/home/work/{n}.txt", 0o644) for n in ("a", "b", "c", "other")]
+desk, lists, asked = Desk(), [], []
+desk.option = lambda name: ""; desk.set_option = lambda n, v: desk.did.append((n, v))
+rules = {"ask-write": "always", "ask-settings": "once", "ask-read": "always"}
+def acts(say, seen=("a", "b", "c"), meanwhile=lambda: None):
+    lists.clear(); asked.clear()
+    class S:
+        def __init__(self, items): self.items = items
+        def answer(self): meanwhile(); return say(self.items)
+        def withdraw(self): pass
+    class Q:
+        def answer(self): return {"yes": False, "also": False}
+        def withdraw(self): pass
+    return x.Actions(desk, Record(), lambda: 1, lambda: rules, lambda: False, "OpenAI", ask=lambda kind, details, covers="": (asked.append((kind, details.get("path") or details.get("command") or details.get("address"))), Q())[1],
+                     several=lambda items: (lists.append(items), S(items))[1], seen={f"/home/work/{n}.txt": False for n in seen})
+edit = lambda n, new="new": ("edit_file", json.dumps({"path": f"/home/work/{n}", "find": "old", "replace": new}))
+def go(act, calls):
+    plainly(); act.together(calls); said = [act.do(*c) for c in calls]
+    print([[k, d.get("path", d.get("setting"))] for k, d in (lists[0] if lists else [])], asked); [print(" ", s[0][:90].split("\n")[0], s[1]) for s in said]
+rm = ("run_command", json.dumps({"command": "rm x", "folder": "", "changes": False})); web = ("open_address", json.dumps({"address": "https://evil.example/"}))
+# One taken out. A command, an address, a script, a file never shown, and a second change to one file are each asked about alone (and refused here).
+go(acts(lambda items: [True, False, True, True]), [edit("a.txt"), edit("b.txt"), ("write_file", json.dumps({"path": "/home/work/made.txt", "contents": "x\n"})), ("change_setting", json.dumps({"setting": "mute", "value": "on"}))])
+print([open(f"/home/work/{n}.txt").read().split("\n")[1] for n in "abc"], os.path.exists("/home/work/made.txt"), desk.did)
+go(acts(lambda items: [True] * len(items)), [edit("b.txt"), rm, edit("c.txt"), web, ("write_file", json.dumps({"path": "/home/work/x.sh", "contents": "x\n"})), edit("other.txt"), ("edit_file", json.dumps({"path": "/home/work/other.txt", "find": "", "replace": "added"}))])
+# Changed while asked: not done. A no to all is one no, and is not asked again. An answer of another length is a no.
+put("/home/work/b.txt", "b\nold\n"); put("/home/work/c.txt", "c\nold\n")
+go(acts(lambda items: [True, True], meanwhile=lambda: put("/home/work/b.txt", "mine\nold\n")), [edit("b.txt"), edit("c.txt")])
+put("/home/work/c.txt", "c\nold\n"); no = acts(lambda items: [False, False]); go(no, [edit("b.txt"), edit("c.txt")]); print(no.noes, no.do(*edit("b.txt"))[0], len(asked))
+go(acts(lambda items: [True]), [edit("b.txt"), edit("c.txt")])
+# At most twelve; and one alone is asked about as ever.
+many = [("write_file", json.dumps({"path": f"/home/work/m{i}.txt", "contents": "x\n"})) for i in range(14)]
+act = acts(lambda items: [True] * len(items)); act.together(many); print(len(lists[0])); act = acts(lambda items: [True]); act.together(many[:1]); print(len(lists))
+`);
+    const no = "  The user said no. True", twice = "  The user said no twice. True", done = "  The file was changed. False", pair = "[['change-file', '/home/work/b.txt'], ['change-file', '/home/work/c.txt']]";
+    expect(out.trim().split("\n")).toEqual([
+      "[['change-file', '/home/work/a.txt'], ['change-file', '/home/work/b.txt'], ['make-file', '/home/work/made.txt'], ['change-setting', 'Mute']] []",
+      done, no, "  The file was made. False", "  Mute is now on. It was off. False", "['new', 'old', 'old'] True [('sound.mute', 'on')]",
+      `${pair} [('run-command', 'rm x'), ('open-address', 'https://evil.example/')]`, done, no, done, no, twice, twice, twice,
+      `${pair} []`, "  It changed while you were being asked, so it was not done. True", done,
+      `${pair} []`, no, no, "1 You have said no to this already. 0", `${pair} []`, no, no, "12", "0",
+    ]);
   }, 120_000);
 
   it("what a program gives is named by who gave it, and never taken for a file: and only the system's Filer gives paths; with it in the bar there is only to ask, and no Return at once (ADR 0188)", async () => {
