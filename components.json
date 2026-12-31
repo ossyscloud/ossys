@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "d9d835d2ed1054d457a2a023c342e73cd1bcafb9",
+    "commit": "9df382c7526105df74ace070e90e03a4b4b74aa8",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
