@@ -33,6 +33,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
 - WebDog: video takes less of the processor where the graphics card decodes it, and high-definition clips have their right colours.
 - WebDog no longer ends without warning on some pages that change while they load, among them articles on Wikipedia.
+- A YouTube video opens in WebDog's lighter page, the player alone, which is much quicker than YouTube's whole page. A link under the video opens the whole page, with its description and comments.
 - Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
 - OSSys's questions about Angus always have the buttons No and Yes.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
