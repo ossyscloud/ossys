@@ -1456,6 +1456,7 @@ static void start_again(const struct list *lines, const struct list *thawed) {
     const char *cwd = HOME;
     for (uint32_t i = 1; i < n; i++)
       if (args[i][0] == '/' && stat(args[i], &st) == 0) { cwd = S_ISDIR(st.st_mode) ? args[i] : parent(args[i]); break; }
+    lend_again(args, n);
     start_program(args, n, cwd);
   }
   if (ndirs == 1) terminal_here(dirs[0]);

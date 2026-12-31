@@ -114,6 +114,8 @@ struct personality { char *name, *label, *app, *sprites, *start, *lead, **boot, 
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
+/* Lends a program of a personality's, about to be started again by a resumed session, what it was opened with (ops.c). */
+void lend_again(const char *const argv[], uint32_t argc);
 /* A name in a directory as it is spelt there, whatever its case (ops.c), or NULL. */
 const char *named_any_case(const char *dir, const char *name);
 /* The personality whose application `path` is, if the Filer has seen it as one (desk.c), or NULL. */

@@ -15,6 +15,7 @@
 //   [15..19]  libraries loaded while threads run (dylink.ts): the generation of the loader's record (bumped at each
 //             change), the loader's lock (the id of the thread holding it, 0 free), where the record is in the
 //             program's memory and how long, and a word bumped (and woken) as each thread catches up
+//   [32..63]  how often a futex word was woken, counted by the word's address (its low bits): `woken`
 //   [64..]    the slots, 8 words each: thread id (0: free), blocked signals (two words), pending
 //             thread-directed signals (two words), the futex word it waits on (address + 1; 0
 //             none), whether it sleeps on the process's signal word (a count: odd while it does), and the
@@ -36,6 +37,7 @@ const SECTION_BYTES = [3 << 20, 1 << 20, 1 << 20];
 export const MAX_THREADS = 256;
 
 const LOCK = 0, MASK_LOCK = 1, GEN = 2, USED = 5, FREEZE = 6, NAP = 7, LENGTH = 8, FREEZES = 14, SLOTS = 64, SLOT_WORDS = 8;
+const WAKES = 32, WAKE_WORDS = 32;
 const DL_GEN = 15, DL_LOCK = 16, DL_AT = 17, DL_LENGTH = 18, DL_ACK = 19;
 const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5, ASLEEP: 6, DL: 7 } as const;
 const QUEUED = SLOTS + MAX_THREADS * SLOT_WORDS;
@@ -278,6 +280,11 @@ export class ThreadGroup {
   park(slot: number, address: number): void { Atomics.store(this.#w, this.#slot(slot, S.PARKED), address ? address + 1 : 0); }
   parked(slot: number): number { const a = Atomics.load(this.#w, this.#slot(slot, S.PARKED)); return a ? a - 1 : 0; }
 
+  /** How often the futex word at `address` (or another counted with it) has been woken. */
+  woken(address: number): number { return Atomics.load(this.#w, WAKES + ((address >>> 2) & (WAKE_WORDS - 1))); }
+  /** Counts a wake of the word at `address`: done before the wake itself. */
+  waking(address: number): void { Atomics.add(this.#w, WAKES + ((address >>> 2) & (WAKE_WORDS - 1)), 1); }
+
   // ---- Libraries loaded while threads run (dylink.ts) ---------------------------------------------
 
   /** The generation of the loader's record: bumped by each change a thread makes while others run. */
@@ -404,17 +411,31 @@ export interface ThreadImage {
  * before the wait and when it is woken, never by the clock (a freeze wakes the thread to look).
  * The answer is as Linux's: 0 woken, -11 (EAGAIN) the word held something else, -110 (ETIMEDOUT),
  * or "look" when `look` or `frozen` ended it.
+ *
+ * On Linux the word is compared once, as the wait begins, and only a wake ends it. Here each slice compares it anew, so
+ * `woken` (how often the word has been woken) tells a word that merely changed, for which the wait goes on, from one
+ * whose wake fell between two slices. Without `woken`, a changed word ends the wait at the next slice (-11). A wake that
+ * was not counted is one for a signal or a freeze: it ends the wait only of a thread that has something `due`.
  */
-export function futexWait(memory: Int32Array, meter: Int32Array, address: number, value: number, timeoutMs: number, sliceMs: number, look: (() => boolean) | null, frozen: (() => boolean) | null = null): number | "look" {
+export function futexWait(memory: Int32Array, meter: Int32Array, address: number, value: number, timeoutMs: number, sliceMs: number, look: (() => boolean) | null, frozen: (() => boolean) | null = null, woken: (() => number) | null = null, due: () => boolean = () => false): number | "look" {
   const index = address >>> 2;
+  const seen = woken?.();
+  let expect = value;
   const end = timeoutMs === Infinity ? Infinity : performance.now() + timeoutMs;
-  for (;;) {
+  for (let first = true; ; first = false) {
     if (look?.() || frozen?.()) return "look";
+    if (expect !== value && woken!() !== seen) return 0;
     const left = end - performance.now();
     if (left <= 0) return -110;
     const wait = look ? Math.min(left, sliceMs) : left;
-    const r = meteredWaitOn(meter, memory, index, value, wait === Infinity ? undefined : wait);
-    if (r === "not-equal") return -11;
-    if (r === "ok") return frozen?.() ? "look" : 0;
+    const r = meteredWaitOn(meter, memory, index, expect, wait === Infinity ? undefined : wait);
+    if (r === "not-equal") {
+      if (first || !woken) return -11;
+      expect = Atomics.load(memory, index); // (then the wakes are looked at: a waker changes the word, counts, and wakes)
+    } else if (r === "ok") {
+      if (frozen?.()) return "look";
+      if (!woken || woken() !== seen) return 0;
+      if (due()) return look ? "look" : 0;
+    }
   }
 }

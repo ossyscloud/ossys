@@ -35,7 +35,7 @@ beforeAll(async () => {
   for (const d of ["usr/lib/personalities", "home/ro"]) await s.root.createDirAtAsync(d, 0o755);
   await put("usr/lib/personalities/tst.json", enc.encode(JSON.stringify({
     name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
-    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, starts: ["/bin/cbash", "/bin/cat", "/bin/sleep"] },
+    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, settings: { "personalities.tst.folder": "ro" }, starts: ["/bin/cbash", "/bin/cat", "/bin/sleep"] },
   })));
   // A second, for the rules every confined program is held to (ADR 0108): /home and /proc and /dev/pts in its reach, every program in /bin.
   await put("bin/cbash2", Uint8Array.from([...readFileSync(new URL("bin/bash", out)), 0, section.length, ...enc.encode("\x0dossys.confinetsp")]), 0o755);
@@ -335,6 +335,24 @@ print(out.decode().strip())'`, "rm -f /home/.untickedrc2",
     // (Unconfined, the same calls are answered.)
     expect(await bash("/bin/python /tmp/lend.py 2>&1", 60_000)).toBe("lend allowed\nloans allowed\nfileswitch allowed\ndone\n");
   }, 120_000);
+
+  it("reaches, started from a shell, the folder of the file it was started for, what OSSYS_LEND named, and the folder its setting names (ADR 0193)", async () => {
+    const set = (path: string) => { s.host.display.options = [...(s.host.display.options ?? []).filter(([n]) => n !== "personalities.tst.folder"), ["personalities.tst.folder", path]]; };
+    // (a,zzz, a file the personality recognises, run by its path: its folder is lent, and nothing beside it. At the top of a mount, the file alone.)
+    const seen = "read l < /etc/games/data; echo ${l:-no data}; echo x > /etc/games/save && echo saved; [ -e /etc/secret ] && echo secret; [ -e /var/roms/r ] && echo roms; echo x > /var/roms/w && echo written; [ -e /tmp/alone.sh ] && echo tmp; echo end";
+    expect(await bash(`mkdir -p /etc/games /var/roms; echo data > /etc/games/data; echo r > /var/roms/r; echo > /tmp/alone.sh; echo '${seen}' > /etc/games/a,zzz; chmod +x /etc/games/a,zzz; cp /etc/games/a,zzz /tmp/a,zzz; echo made`)).toBe("made\n");
+    expect(await bash("cd /etc/games && ./a,zzz 2>/dev/null")).toBe("data\nsaved\nend\n");
+    expect(await bash("/tmp/a,zzz 2>/dev/null")).toBe("no data\nend\n");
+    // (posix_spawn's way, and the setting's folder, read-only, as it is at each start.)
+    set("/var/roms/");
+    expect(await python("import os; os.waitpid(os.posix_spawn('/etc/games/a,zzz', ['a,zzz'], {}, file_actions=[(os.POSIX_SPAWN_OPEN, 2, '/dev/null', os.O_WRONLY, 0)]), 0)")).toBe("data\nsaved\nroms\nend\n");
+    set("/var/../etc");
+    // (The variable is for the one start: neither the shell it was given to nor the program sees it. A confined program lends nothing by it.)
+    const lent = (path: string) => bash(`OSSYS_LEND=${path} /bin/cbash -c 'echo [$OSSYS_LEND]; ${seen}' 2>/dev/null`);
+    expect(await lent("/etc/games:/var/roms/r")).toBe("[]\ndata\nsaved\nroms\nwritten\nend\n");
+    expect(await bash("/bin/cbash -c 'OSSYS_LEND=/etc/games /bin/cat /etc/games/data' 2>&1; true")).toBe("cat: /etc/games/data: No such file or directory\n");
+    set("");
+  }, 90_000);
 
   it("neither reads nor plants the system's scratch: /run, /tmp/.ossys and npm's cache are not there for it (ADR 0178)", async () => {
     const f = await s.root.openAtAsync("tmp/scratch.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);

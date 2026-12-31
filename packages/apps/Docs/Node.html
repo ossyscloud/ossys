@@ -1,14 +1,29 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Node.js programs: esbuild, Vite, tsx and images</title></head>
+<head><meta charset="utf-8"><title>Node.js programs: install scripts, esbuild, Vite, tsx and images</title></head>
 <body>
-<h1>Node.js programs: esbuild, Vite, tsx and images</h1>
+<h1>Node.js programs: install scripts, esbuild, Vite, tsx and images</h1>
 <p><a href="Index.html">All help pages</a></p>
 
 <p>OSSys runs Node.js programs (<code>node</code>, <code>npm</code>, <code>npx</code>) in a browser, as WebAssembly
 and JavaScript. Packages written in JavaScript work as they do anywhere. A package that brings a native program
 (machine code for Linux, macOS or Windows) cannot run here: many have a WebAssembly build that can. This page says
 what to use for the commonest.</p>
+
+<h2>npm asks before a package runs commands</h2>
+<p>Some packages name commands to be run as they are installed. They run with all that you can reach, also those of
+packages that your packages use, so <code>npm</code> (and <code>npx</code>) shows you each package with its commands and
+asks. One answer is for all it shows, and it is remembered: you are asked again only for another version or another command.</p>
+<ul>
+<li><b>No</b> installs the packages without running anything. Most work without. If one does not,
+<code>npm rebuild <i>package</i></code> asks you again, about that package alone.</li>
+<li>Where npm has no terminal to ask on, in a script for instance, it runs none of them and says so. To approve a package
+from a script, write <code>npm rebuild --yes <i>package</i></code>.</li>
+<li>Your own project's scripts (<code>npm run</code>, <code>npm test</code>, its own <code>postinstall</code>) are not asked
+about.</li>
+<li>If you confined Linux programs, their <code>npm</code> does not ask: the commands are confined as it is. See
+<a href="Confinement.html">Confining programs</a>.</li>
+</ul>
 
 <h2>esbuild</h2>
 <p>esbuild's own package installs a native program, so <code>npm install esbuild</code>, and the install of any

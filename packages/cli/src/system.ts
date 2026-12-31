@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { formatGroups, groupsWithoutGate, KernelStartOptions, type Client, type FsDescriptor, type IoConsole, type KernelChild, type KernelProcess, type SystemEnv } from "@ossys/abi";
+import { formatGroups, groupsWithoutGate, KernelStartOptions, type Client, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelChild, type KernelProcess, type SystemEnv, type SystemPersonalities } from "@ossys/abi";
 import type { Kernel } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import { NodeRelay } from "@ossys/modules/node";
@@ -116,7 +116,7 @@ export async function boot(options: SystemOptions = {}): Promise<System> {
   await kernel.install({
     manifest: {
       title: "CLI", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [],
-      imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.4", "ossys:io/console@0.1", "ossys:system/env@1.1"],
+      imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.4", "ossys:io/console@0.1", "ossys:system/env@1.1", "ossys:system/personalities@0.3"],
     },
     init: (ctx) => { client = ctx.client; return {}; },
   });
@@ -155,6 +155,22 @@ function put(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<boolean> {
 
 /** Keeps a write error on a standard stream (EPIPE) from being an unhandled event: `put` and the next write see it. */
 const ignoreErrors = () => {};
+
+/**
+ * What the program is lent, as a shell inside lends it (posix.ts, `#lent`; ADR 0193): a file started for the personality
+ * that recognises it has its folder with it, or goes alone at the top of a mount. Asked only where one was chosen to be confined.
+ */
+async function lent({ client, host }: System, path: string): Promise<{ name: string; dir: FsDescriptor }[]> {
+  if (!path.startsWith("/") || !host.display.options?.some(([n, v]) => n === "personalities.confined" && v)) return [];
+  const root = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+  if (!root.ok) return [];
+  const stat = async (p: string) => { const st = await root.value.statAtAsync(p.slice(1) || "."); return st.ok ? st.value : null; };
+  const above = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/", dir = above(path);
+  const alone = dir === "/" || (await stat(dir))?.dev !== (await stat(above(dir)))?.dev;
+  await root.value.dropAsync();
+  const token = await (await client.lookupAsync<SystemPersonalities>("ossys:system/personalities@0.3")).lendAsync(alone ? path : dir, true);
+  return token.ok ? [{ name: "lent", dir: token.value }] : [];
+}
 
 /**
  * Runs a program on the system and returns its exit status as a shell gives it (128 + a signal that ended it). Its
@@ -206,7 +222,7 @@ export async function run(system: System, options: RunOptions): Promise<number> 
     if (at >= 0) variables[at] = [name, value]; else variables.push([name, value]);
   }
   const cwd = options.cwd ?? "/home";
-  const started = await procs.startAsync(options.argv[0]!, options.argv, variables, cwd, descriptors, [], KernelStartOptions.newSession);
+  const started = await procs.startAsync(options.argv[0]!, options.argv, variables, cwd, descriptors, await lent(system, options.argv[0]!), KernelStartOptions.newSession);
   if (!started.ok) {
     stdio.stderr.write(`ossys: ${options.argv[0]}: ${started.error === "not-found" ? "not found" : started.error === "invalid" || started.error === "unsupported" ? "not a program OSSys can run" : started.error}\n`);
     return 127;

@@ -235,6 +235,7 @@ async function standInRegistry(page: Page): Promise<{ method: string; url: strin
     "index.js": "const pad = require('left-pad');\nmodule.exports = (s) => pad(String(s).toUpperCase() + '!', 12, '.');\n",
     "cli.js": "#!/usr/bin/env node\nconsole.log(require('./index.js')(process.argv.slice(2).join(' ')));\n",
   });
+  publish("hooked", "1.0.0", { scripts: { postinstall: "echo ran >> /home/w/ran" } }, { "index.js": "" });
   const seen: { method: string; url: string; headers: Record<string, string> }[] = [];
   await page.context().route(`${origin}/**`, (route) => {
     const req = route.request();
@@ -265,6 +266,17 @@ test("npm in the sandbox: install from a registry over https (no preflight), the
   expect(seen.filter((r) => r.method !== "GET")).toEqual([]);
   expect(seen.map((r) => r.url)).toEqual(expect.arrayContaining(["/shout", "/left-pad", "/shout/-/shout-2.0.0.tgz", "/left-pad/-/left-pad-1.3.0.tgz"]));
   for (const r of seen) expect(Object.keys(r.headers).filter((k) => /^(npm-|pacote-)/.test(k))).toEqual([]);
+  // A package's install scripts are asked about first, at the console, and not again for the same package (ADR 0192).
+  const asked = consoleText(page);
+  await page.keyboard.type("cd /home/w && npm install hooked --registry https://registry.test/ --no-audit --no-fund --no-progress");
+  await page.keyboard.press("Enter");
+  await expect(asked).toHaveText(/hooked@1\.0\.0\s+postinstall: echo ran >> \/home\/w\/ran\s[^]*Run them\? \[y\/N\] $/, { timeout: 60_000 });
+  await page.keyboard.type("y");
+  await page.keyboard.press("Enter");
+  await expect(asked).toHaveText(/added 1 package[^]*\$ $/, { timeout: 60_000 });
+  await page.keyboard.type("rm -rf node_modules && npm ci --registry https://registry.test/ --no-audit --no-fund --no-progress && cat ran && echo again");
+  await page.keyboard.press("Enter");
+  await expect(asked).toHaveText(/added 3 packages[^]*ran\s+ran\s+again\s[^]*\$ $/, { timeout: 60_000 });
 });
 
 test("[internet] npm in the sandbox installs a real package from the npm registry and runs it", async ({ page }) => {
