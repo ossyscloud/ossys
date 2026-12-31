@@ -161,8 +161,25 @@ export class LiveCanvas {
   /** Whether a button is held in the window (a drag out of it may start, desktop 0.28.0). */
   get held(): boolean { return this.#buttons !== 0; }
 
-  /** Where the keyboard goes in this window: the hidden text area while text is wanted, else the canvas. */
-  get focusTarget(): HTMLElement { return this.raw && this.#wantsText && this.#area ? this.#area : this.canvas; }
+  /** Where the keyboard goes in this window: the hidden text area while text is wanted (or an on-screen keyboard has been, `field`), else the canvas. */
+  get focusTarget(): HTMLElement { return (this.raw && (this.#wantsText ? this.#area : this.#lent)) || this.canvas; }
+
+  // What an on-screen keyboard writes in, and writes (touch.ts, which alone asks for these).
+  /** A text area a program that wants no text is lent, for a keyboard to come for: from then on it has the window's keyboard. */
+  #lent: HTMLTextAreaElement | null = null;
+  field(): HTMLTextAreaElement {
+    if (this.#wantsText && this.#area) return this.#area;
+    if (!this.#lent) { this.#lent = this.#textArea(); this.#markKeys(); }
+    return this.#lent;
+  }
+  get wantsText(): boolean { return this.#wantsText; }
+  /** A key pressed or let go, as a keyboard's. */
+  press(code: string, key: string, down: boolean, mods = 0, repeat = false): void {
+    if (!this.raw) return;
+    if (down) this.#held.add(code); else if (!this.#held.delete(code)) return;
+    this.#input(down ? "key-down" : "key-up", { code, key, mods, repeat, location: /^(Shift|Control)Left$/.test(code) ? 1 : 0 });
+  }
+  write(text: string): void { if (this.#wantsText) this.#input("text", { text }); }
 
   /** How many times its owner has shown something new in its surface (null: it draws otherwise). */
   get presents(): number | null {
@@ -378,7 +395,7 @@ export class LiveCanvas {
 
   /** The mark the page's own key handlers look for (keysTaken), on whatever in the window may have the keyboard: only with raw input. */
   #markKeys(): void {
-    for (const el of [this.canvas, this.#area, this.#paster]) {
+    for (const el of [this.canvas, this.#area, this.#lent, this.#paster]) {
       if (!el) continue;
       if (this.#captures && this.raw) el.dataset.keys = "all";
       else delete el.dataset.keys;
@@ -654,7 +671,7 @@ export class LiveCanvas {
     });
     el.addEventListener("blur", () => {
       // (Moving between the canvas and its text area is not losing the keyboard.)
-      setTimeout(() => { if (document.activeElement !== this.canvas && document.activeElement !== this.#area && !(this.#paster && document.activeElement === this.#paster)) this.#lose(); });
+      setTimeout(() => { if (document.activeElement !== this.canvas && document.activeElement !== this.#area && !(this.#lent && document.activeElement === this.#lent) && !(this.#paster && document.activeElement === this.#paster)) this.#lose(); });
     });
   }
 

@@ -308,6 +308,66 @@ while True:
   expect(await page.evaluate(() => localStorage.getItem("ossys-direct-touch"))).toBeNull();
 });
 
+test("typing in drawn windows: an address in WebDog as it is composed, keys and chords from the row, and an X window's by its button", async ({ page }) => {
+  test.setTimeout(150_000);
+  await boot(page);
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').tap();
+  const term = page.locator('.window[data-kind="terminal"]:not([hidden])'), win = page.locator('.window[data-kind="canvas"]').last();
+  await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
+  await term.locator(".content").tap();
+  const key = (name: string) => page.locator(`#keyrow [data-key="${name}"]`), button = win.locator(".titlebar .keyboard");
+  const run = async (line: string) => { await page.keyboard.type(line); await page.keyboard.press("Enter"); await expect(button).toBeVisible({ timeout: 60_000 }); };
+
+  // An X window: a tap brings no keyboard, the button does, and keeps it at a tap. (What came is read from xev at the end.)
+  await run("xev -event keyboard > ~/keys 2>&1 &");
+  await page.touchscreen.tap(150, 400);
+  expect(await keyboardFor(page)).toBe(false);
+  await button.tap();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await page.touchscreen.tap(150, 400);
+  expect(await keyboardFor(page)).toBe(true);
+  await compose(page, ["H", "Hx", "H", "Hé", "Hé?"]);
+  await key("Tab").tap();
+  await key("Control").tap();
+  await compose(page, ["c"], false);
+  // (An arrow held repeats.)
+  const arrow = (await key("ArrowLeft").boundingBox())!;
+  await drag(page, [[arrow.x + 20, arrow.y + 20]], 1500);
+  await button.tap();
+  await expect(page.locator("#keyrow")).toBeHidden();
+  expect(await keyboardFor(page)).toBe(false);
+  // (A keyboard of real keys types as ever, with nothing beside.)
+  await page.keyboard.press("Shift+KeyZ");
+  await page.keyboard.type("z");
+  await page.locator(".window.focused .titlebar .windows").tap();
+  await page.locator("#switcher .switch-row", { hasText: "Terminal" }).tap();
+  await term.locator(".content").tap();
+  expect((await sh(page, term, "echo; grep -A3 ^KeyPress ~/keys | grep -o 'keysym [^)]*' | cut -d' ' -f3 | tr '\\n' ' '; echo")).trim())
+    .toMatch(/^Shift_L H x BackSpace Shift_L question Tab Control_L c (Left ){3,}Shift_L Z z$/);
+
+  // WebDog, where there is one: tapped, its address bar has the keyboard; what is written there, mended, is an address.
+  if ((await sh(page, term, "test -d '/apps/Internet/!WebDog' && echo yes; echo")).trim() !== "yes") return;
+  await sh(page, term, "echo '<title>First</title><p>one' > ~/a.html; echo '<title>Second</title><p>two' > ~/b.html; echo ok");
+  await run("'/apps/Internet/!WebDog/!Run' file:///home/a.html 2> /dev/null &");
+  const title = win.locator(".titlebar .title");
+  await expect(title).toHaveText(/First/, { timeout: 60_000 });
+  const box = (await win.locator("canvas").first().boundingBox())!;
+  await page.touchscreen.tap(box.x + 230, box.y + 15);
+  await expect.poll(() => keyboardFor(page)).toBe(true);
+  // (Ctrl-A, and all of it gone at a Backspace.)
+  await key("Control").tap();
+  await compose(page, ["a"], false);
+  await page.evaluate(() => document.execCommand("delete"));
+  await page.keyboard.insertText("file:///home/");
+  await compose(page, ["x", "xé", "x", "b", "bé", "b", "b.html"]);
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveText(/Second/);
+  // Put away by the button, it stays away at a tap.
+  await button.tap();
+  await page.touchscreen.tap(box.x + 230, box.y + 15);
+  expect(await keyboardFor(page)).toBe(false);
+});
+
 test("a phone that ended OSSys: the next start says so, and the page can go on the home screen", async ({ page }) => {
   test.setTimeout(90_000);
   const note = () => page.evaluate(() => JSON.parse(localStorage.getItem("ossys-running") ?? "null") as { away: boolean } | null);

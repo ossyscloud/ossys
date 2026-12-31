@@ -57,7 +57,7 @@ export interface GestureHost {
   asked(window: HTMLElement): void;
   /** How many times a window's program has shown something new, or null if that is not known. */
   presents(window: HTMLElement): number | null;
-  /** Asks which application a window is: Gestures.named hears. */
+  /** Asks which application a window is: Gestures.named hears (at once if it is known). */
   askApp(window: HTMLElement): void;
 }
 

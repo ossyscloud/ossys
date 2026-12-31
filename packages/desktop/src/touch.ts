@@ -4,7 +4,8 @@
 //    takes presses a little way round it; the larger title bars and menus are a setting's, desktop.ts), `data-small` (and the screen a phone's: one window at a time, filling the room), `data-keyboard`
 //    (the on-screen keyboard is up), `data-keys` (the row of keys is shown);
 //  - lets the on-screen keyboard come only when text is tapped;
-//  - has a finger scroll a terminal, and the row of keys (keyrow.ts) type into the Terminal and Edit;
+//  - has a finger scroll a terminal, and the row of keys (keyrow.ts) type into the Terminal, Edit and drawn windows;
+//  - gives a drawn window's program what the on-screen keyboard writes as keys (strokes.ts), and its title bar a button for that keyboard (ADR 0203);
 //  - keeps a tablet's windows inside its screen, and what is typed in clear of the on-screen keyboard: inside.ts;
 //  - makes of a finger's press what a mouse would have done: gestures.ts (ADR 0173).
 // Nothing here is stored: it is what this device is, not a choice, and the user's choices may be shared with a computer.
@@ -14,6 +15,8 @@ import { element } from "./dom.ts";
 import { Gestures } from "./gestures.ts";
 import { Inside } from "./inside.ts";
 import { ctrlBytes, keyBytes, KeyRow, typedKeys, type RowKey } from "./keyrow.ts";
+import type { LiveCanvas } from "./live-canvas.ts";
+import { type, typeChange, type Typist } from "./strokes.ts";
 
 /** The main pointer is a finger. */
 export const COARSE = "(pointer: coarse)";
@@ -29,6 +32,17 @@ const LINE = 40;
 const FILLED = " ".repeat(32);
 /** Fields the on-screen keyboard is for. */
 const TYPED_IN = 'textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])';
+
+/**
+ * In a drawn window the keyboard comes by the title bar's button. In these a tap brings it too, till the button has put it
+ * away: a web page's address bar is tapped to be written in, and OSSys cannot see where; and RISC OS's programs have no
+ * title bar of the desktop's.
+ */
+const TAPPED_APP = "WebDog", TAPPED_PERSONALITY = "RISC OS";
+/** Applications that ask for text but go by keys alone: what no key writes is lost to them. */
+const KEYS_ALONE = ["WebDog"];
+/** Keys that an on-screen keyboard names without saying which key of a board they are. */
+const NAMED: Record<string, string> = { Enter: "\r", Backspace: "\x7f", Tab: "\t" };
 
 /** Windows that stay boxes on a phone (as page.css has them): their size is their own, and nobody is told of another. */
 const BOXES = '[data-kind="box"], [data-kind="save"], [data-kind="form"], .fixed, [data-transient], .popup';
@@ -55,6 +69,9 @@ export interface TouchHost {
   closeMenu(): void;
   /** How many times a drawn window's program has shown something new (null: not known); and its application's name asked for, which comes to `named`. */
   presents(window: HTMLElement): number | null;
+  /** A drawn window's canvas and its input; and which personality's program has a window ("": a native one). */
+  drawn(window: HTMLElement): LiveCanvas | null;
+  personality(window: HTMLElement): string;
   askApp(window: HTMLElement): void;
 }
 
@@ -69,7 +86,7 @@ export class Touch {
   readonly #inside: Inside;
   /** Ends a finger's scrolling of a terminal, while there is any. */
   #scrolled: (() => void) | null = null;
-  readonly #keys = new KeyRow((key, ctrl) => this.#pressed(key, ctrl), (held) => this.#held(held));
+  readonly #keys = new KeyRow((key, ctrl, again) => this.#pressed(key, ctrl, again), (held) => this.#held(held), (key, ctrl) => this.#lifted(key, ctrl));
   /** Where the letter after the row's Ctrl is written, so that none is left in the window's own field; and what it held last. */
   readonly #letters = element("input", "", { id: "keyrow-letters", type: "text", tabindex: "-1", "aria-label": "Control and a letter" });
   #lettersWere = "";
@@ -78,6 +95,11 @@ export class Touch {
   /** The terminal's field as it was last seen, and whether a word is being composed in it. */
   #field = "";
   #composing = false;
+  /** In a drawn window's: the word being composed is a real keyboard's (a dead key, an input method), which is the program's own way. */
+  #wordReal = false;
+  /** Which application a drawn window is (null: asked and not yet known); and those whose keyboard the button put away. */
+  readonly #apps = new WeakMap<HTMLElement, string | null>();
+  readonly #hushed = new WeakSet<HTMLElement>();
   /** A key that says what it is is down: the emulator sends it, whatever the field gets. */
   #real = false;
   #settling: ReturnType<typeof setTimeout> | undefined;
@@ -124,7 +146,7 @@ export class Touch {
     window.visualViewport?.addEventListener("resize", settle);
     window.addEventListener("pointerdown", (event) => { if (event.isTrusted) this.#finger = event.pointerType !== "mouse"; }, true);
     this.#gestures = new Gestures({
-      root, scale: host.scale, small: () => this.small, coarse: () => this.coarse, scrolls: host.scrolls, presents: host.presents, askApp: host.askApp,
+      root, scale: host.scale, small: () => this.small, coarse: () => this.coarse, scrolls: host.scrolls, presents: host.presents, askApp: (window) => this.#ask(window),
       held: () => this.#scrolled?.(),
       // (The emulator puts its selection in the field for its menu: it is made as new.)
       asked: (window) => { const area = window.dataset.kind === "terminal" ? this.#fieldOf(window) : null; if (area) setTimeout(() => this.#fill(area)); },
@@ -135,7 +157,7 @@ export class Touch {
       if (!this.#finger || !event.isTrusted || (event as MouseEvent).button !== 0) return;
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>(TYPED_IN) ?? target.closest(".window > .content")?.querySelector<HTMLElement>(".xterm-helper-textarea, textarea.raw-text");
-      if (!field) return;
+      if (!field || (this.coarse && field.matches(".raw-text") && !this.#tapBrings(field.closest<HTMLElement>(".window")!))) return;
       const { clientY } = event as MouseEvent, down = (el: Element) => (clientY - el.getBoundingClientRect().top) / host.scale();
       this.#tapped = down(field.closest(".window") ?? root);
       this.#line = field === target ? down(field) + field.scrollTop : null;
@@ -144,7 +166,7 @@ export class Touch {
     // A field given the keyboard by the page (a window opened, a menu put away) does not bring it.
     root.addEventListener("focusin", (event) => {
       const field = event.target as HTMLElement;
-      if (field.matches(".xterm-helper-textarea")) this.#fill(field as HTMLTextAreaElement);
+      if (field.matches(".xterm-helper-textarea") || (this.coarse && field.matches(".raw-text"))) this.#fill(field as HTMLTextAreaElement);
       if (!this.#finger || field === this.#typing || field === this.#letters) return;
       this.#typing = null;
       if (field.matches(TYPED_IN)) quiet(field);
@@ -162,14 +184,63 @@ export class Touch {
     root.addEventListener("input", () => { this.#line = null; }, true);
     root.addEventListener("pointerdown", (event) => { if (event.pointerType === "touch") this.#scroll(event); }, true);
     this.measure();
+    for (const window of host.windows()) this.input(window);
   }
 
   /** Whether a press among a viewer's icons is to wait until it has been held (gestures.ts). */
   waits(event: PointerEvent): boolean { return this.#gestures.waits(event); }
 
   /** A window's program has asked for raw input; and which application a window is. */
-  input(window: HTMLElement): void { this.#gestures.offer(window); }
-  named(window: HTMLElement, app: string): void { this.#gestures.named(window, app); }
+  input(window: HTMLElement): void {
+    this.#offer(window);
+    this.#gestures.offer(window);
+  }
+  named(window: HTMLElement, app: string): void {
+    this.#apps.set(window, app);
+    this.#gestures.named(window, app);
+  }
+  #ask(window: HTMLElement): void {
+    const app = this.#apps.get(window);
+    if (app) this.#gestures.named(window, app);
+    else if (app === undefined) { this.#apps.set(window, null); this.#host.askApp(window); }
+  }
+
+  /** The button for the on-screen keyboard, in the title bar of a drawn window that may be typed in. */
+  #offer(window: HTMLElement): void {
+    const bar = window.querySelector(":scope > .titlebar");
+    if (!bar || !this.coarse || !this.#host.scrolls(window) || bar.querySelector(".keyboard")) return;
+    this.#ask(window);
+    const tool = element("button", "keyboard", { type: "button", "aria-label": "Keyboard", title: "Keyboard", "aria-pressed": "false" });
+    // (The keyboard stays with what has it, or it would go before the button has said so.)
+    for (const type of ["pointerdown", "mousedown"]) tool.addEventListener(type, (event) => { if (this.#host.focused() === window) event.preventDefault(); });
+    tool.addEventListener("click", () => {
+      const field = this.#host.drawn(window)!.field(), on = this.#typing !== field;
+      if (on) { this.#hushed.delete(window); return this.#type(field, false); }
+      this.#hushed.add(window);
+      this.#typing = null;
+      quiet(field);
+      field.blur();
+      field.focus({ preventScroll: true });
+      this.#keys.release();
+      this.#row();
+    });
+    bar.append(tool);
+  }
+
+  /** Whether a tap in a drawn window's contents brings the on-screen keyboard. */
+  #tapBrings(window: HTMLElement): boolean {
+    return !this.#hushed.has(window) && (this.#apps.get(window) === TAPPED_APP || this.#host.personality(window) === TAPPED_PERSONALITY);
+  }
+
+  /** The program of a drawn window, to type to (null: another window, or one without raw input). */
+  #typist(window: HTMLElement | null): Typist | null {
+    const live = window && this.coarse && this.#host.scrolls(window) ? this.#host.drawn(window) : null;
+    if (!live) return null;
+    return {
+      press: (code, key, down, mods, repeat) => live.press(code, key, down, mods, repeat), write: (text) => live.write(text),
+      takesText: live.wantsText && !KEYS_ALONE.includes(this.#apps.get(window!) ?? ""),
+    };
+  }
 
   /** What kind of screen this is now, and whether the on-screen keyboard is up. */
   measure(): void {
@@ -280,12 +351,13 @@ export class Touch {
     this.#row();
   }
 
-  /** The row of keys is there for the Terminal and Edit. */
+  /** The row of keys is there for the Terminal and Edit, and for a drawn window while its keyboard is asked for. */
   #row(): void {
     const window = this.#host.focused();
     // (The same listener twice is one.)
     if (window?.dataset.kind === "terminal") window.querySelector<HTMLElement>(":scope > .content")!.addEventListener("touchmove", ours, { passive: false });
-    const on = this.#coarse.matches && !!window?.matches('[data-kind="terminal"], [data-kind="text"]');
+    const on = this.#coarse.matches && !!window && (window.matches('[data-kind="terminal"], [data-kind="text"]') || (!!this.#typing?.matches(".raw-text") && window.contains(this.#typing)));
+    for (const tool of this.#host.root.querySelectorAll(".titlebar .keyboard")) tool.setAttribute("aria-pressed", String(!!this.#typing && tool.closest(".window")!.contains(this.#typing)));
     if (on === this.#keys.el.hidden) this.#keys.show(on);
     const shown = this.#host.root.hasAttribute("data-keys");
     this.#host.root.toggleAttribute("data-keys", on);
@@ -302,6 +374,7 @@ export class Touch {
     // (A field tapped itself has the focus by the tap. A hidden one is given it afresh: having it already, it would not
     // bring the keyboard.)
     if (!itself) { field.blur(); this.#give(field); }
+    if (field.matches(".raw-text")) this.#row();
     this.#clear();
   }
 
@@ -314,7 +387,7 @@ export class Touch {
 
   /** The field of the window with the keyboard. */
   #fieldOf(window: HTMLElement | null): HTMLTextAreaElement | null {
-    return window?.querySelector<HTMLTextAreaElement>(":scope > .content .xterm-helper-textarea, :scope > .content > textarea") ?? null;
+    return window?.querySelector<HTMLTextAreaElement>(":scope > .content .xterm-helper-textarea, :scope > .content > textarea:not(.raw-paste)") ?? null;
   }
 
   /** A terminal's field made as new: nothing in it a keyboard could go back to. */
@@ -330,6 +403,7 @@ export class Touch {
    */
   #written(event: Event): void {
     const area = event.target as HTMLTextAreaElement;
+    if (this.coarse && area.matches(".raw-text")) return this.#drawnWritten(event, area);
     if (!this.#finger || !this.#coarse.matches || !area.matches(".xterm-helper-textarea")) return;
     if (event.type === "keyup") { this.#real = false; return; }
     if (event.type === "keydown") {
@@ -353,8 +427,59 @@ export class Touch {
     if (!this.#composing && event.type !== "beforeinput" && (area.value.length < FILLED.length / 4 || area.value.length > 1000)) this.#fill(area);
   }
 
+  /**
+   * The same in a drawn window's field, whose program is sent keys (strokes.ts). What a real keyboard does goes on to
+   * live-canvas.ts as ever, with nothing of ours in the field: it says which key of the board each is (`code`), which
+   * an on-screen one does not.
+   */
+  #drawnWritten(event: Event, area: HTMLTextAreaElement): void {
+    const { code = "", key = "" } = event as Partial<KeyboardEvent>, board = code !== "" && code !== "Unidentified";
+    if (event.type === "keydown") {
+      this.#real = board;
+      if (this.#real) { if (!this.#composing) this.#field = area.value = ""; return; }
+      event.stopPropagation();
+      const window = area.closest<HTMLElement>(".window"), to = this.#typist(window), named = NAMED[key];
+      if (!named || !to) return;
+      event.preventDefault();
+      type(to, named, this.#keys.take());
+      if (key === "Enter") setTimeout(() => { if (!this.#composing && document.activeElement === area) this.#fill(area); });
+      return;
+    }
+    if (event.type === "keyup") {
+      this.#real = false;
+      if (!board) return event.stopPropagation();
+      setTimeout(() => { if (!this.#real && !this.#composing && document.activeElement === area) this.#fill(area); });
+      return;
+    }
+    if (event.type === "compositionstart") { this.#composing = true; this.#wordReal = this.#real; }
+    const real = this.#real || (this.#composing && this.#wordReal);
+    if (event.type === "compositionend") this.#composing = false;
+    if (real) return;
+    event.stopPropagation();
+    if (event.type === "input") {
+      const before = this.#field, to = this.#typist(area.closest<HTMLElement>(".window"));
+      this.#field = area.value;
+      if (to && before !== area.value) {
+        const ctrl = this.#keys.ctrl;
+        typeChange(to, before, area.value, ctrl);
+        // (A chord is no part of a word: the keyboard begins another.)
+        if (ctrl) { this.#keys.take(); return this.#anew(area); }
+      }
+    }
+    if (!this.#composing && event.type !== "beforeinput" && (area.value.length < FILLED.length / 4 || area.value.length > 1000)) this.#fill(area);
+  }
+
+  /** The word being written in a field ends here, for the keyboard too. */
+  #anew(area: HTMLTextAreaElement): void {
+    if (area !== this.#typing) return this.#fill(area);
+    area.blur();
+    this.#give(area);
+  }
+
   /** The row's Ctrl is held: the next letter is written in a field of the row's. Let go: the window's has the focus back. */
   #held(on: boolean): void {
+    // (A drawn window would hear that it lost the keyboard: its own field serves, as nothing is left there.)
+    if (on && this.#typist(this.#host.focused())) return;
     if (on) {
       this.#lettersWere = this.#letters.value = "";
       this.#letters.focus({ preventScroll: true });
@@ -416,17 +541,31 @@ export class Touch {
   }
 
   /** A key of the row, for the window with the keyboard. */
-  #pressed(key: RowKey, ctrl: boolean): void {
+  #pressed(key: RowKey, ctrl: boolean, again = false): void {
     const window = this.#host.focused();
     if (!window) return;
     const terminal = this.#host.terminal(window);
     const area = this.#fieldOf(window);
+    const drawn = this.#typist(window);
+    if (drawn) {
+      if (area && !again && area.value !== FILLED) this.#anew(area);
+      if (key.length === 1) return type(drawn, key, ctrl);
+      if (ctrl && !again) drawn.press("ControlLeft", "Control", true, 2);
+      return drawn.press(key, key, true, ctrl ? 2 : 0, again);
+    }
     if (terminal) {
       // (The word being written ends here, for the keyboard too, or it would be mended where the cursor no longer is.)
       if (area && area === this.#typing && area.value !== FILLED) { area.blur(); this.#give(area); }
       return terminal.type(keyBytes(key, ctrl, terminal.applicationKeys));
     }
     if (area) this.#lend(area, () => this.#edit(area, key, ctrl));
+  }
+
+  /** The key came up: only a drawn window's program has heard that it was down. */
+  #lifted(key: RowKey, ctrl: boolean): void {
+    const drawn = key.length > 1 ? this.#typist(this.#host.focused()) : null;
+    drawn?.press(key, key, false, ctrl ? 2 : 0);
+    if (ctrl) drawn?.press("ControlLeft", "Control", false);
   }
 
   /** A key of the row in a text window. */

@@ -744,14 +744,17 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] .form-body:not(.placed) :is(.control, input[type="text"], input[type="password"]) { min-width: 0; }
 /* Close, the title, and the tool that shows the window switcher (at the other end from close): nowhere to go back or be
    iconised to, no size to toggle. */
-#desktop[data-small] .window > .titlebar :is(.back, .iconise, .toggle), #desktop[data-small] .window > .resize, #desktop:not([data-small]) .titlebar :is(.windows, .direct),
+#desktop[data-small] .window > .titlebar :is(.back, .iconise, .toggle), #desktop[data-small] .window > .resize, #desktop:not([data-small]) .titlebar :is(.windows, .direct), #desktop:not([data-touch]) .titlebar .keyboard,
 #desktop[data-small] .window:is([data-kind="box"], [data-kind="save"], [data-kind="form"]) > .titlebar .windows { display: none; }
-#desktop[data-small] .titlebar :is(.windows, .direct) { flex: none; order: 1; border-right: 0; border-left: var(--tool-line); }
-#desktop[data-small] .titlebar:has(> .close[data-side="right"]) :is(.windows, .direct) { order: -1; border-left: 0; border-right: var(--tool-line); }
+#desktop[data-touch] .titlebar :is(.windows, .direct, .keyboard) { flex: none; order: 1; border-right: 0; border-left: var(--tool-line); }
+#desktop[data-touch] .titlebar:has(> .close[data-side="right"]) :is(.windows, .direct, .keyboard) { order: -1; border-left: 0; border-right: var(--tool-line); }
 .titlebar .windows::before { content: "\29c9"; font-size: 15px; }
 /* Direct touch: presses as they are, for a program with raw input. A dot in a ring, filled while it is on. */
 #desktop .titlebar button.direct[aria-pressed]::before { display: block; content: ""; width: 14px; height: 14px; box-sizing: border-box; margin: auto; border: 2px solid currentColor; border-radius: 50%; background: radial-gradient(currentColor 25%, transparent 30%); }
 #desktop .titlebar button.direct[aria-pressed="true"]::before { background: currentColor; }
+/* The on-screen keyboard's: a board with keys, filled while it is asked for. */
+#desktop .titlebar button.keyboard[aria-pressed]::before { display: block; content: ""; width: 20px; height: 14px; box-sizing: border-box; margin: auto; border: 2px solid currentColor; border-radius: 2px; background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 4px 5px; }
+#desktop .titlebar button.keyboard[aria-pressed="true"]::before { background: currentColor; }
 #desktop.tools .titlebar .windows::before { background-image: var(--tool-back); }
 /* The icon bar is scrolled sideways when it is full (from an applet too); on a phone on its side, where height is short, it has no names. */
 #desktop[data-small] .applet canvas { touch-action: pan-x; }

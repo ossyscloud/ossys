@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ctrlBytes, keyBytes, rowAt, typedKeys } from "../src/keyrow.ts";
+import { strokeOf, typeChange, type Typist } from "../src/strokes.ts";
 
 // What a phone's row of keys sends a terminal (keyrow.ts, ADR 0168).
 
@@ -16,6 +17,18 @@ describe("the row of keys", () => {
   });
   it("has all its keys where each is 42 pixels wide, and a key for the second set where eight are", () => {
     expect([320, 335, 336, 360, 419, 420, 740].map(rowAt)).toEqual(["few", "few", "swap", "swap", "swap", "all", "all"]);
+  });
+  it("types in a drawn window by a US keyboard's keys, and drops what none writes for a program that takes no text", () => {
+    for (let c = 0x20; c < 0x7f; c++) expect(strokeOf(String.fromCharCode(c))?.key).toBe(String.fromCharCode(c));
+    const heard = (takesText: boolean, before: string, after: string, ctrl = false) => {
+      const out: string[] = [], to: Typist = { takesText, press: (code, _key, down) => out.push(`${down ? "+" : "-"}${code}`), write: (text) => out.push(text) };
+      typeChange(to, before, after, ctrl);
+      return out.join(" ");
+    };
+    expect(heard(true, "a", "aB")).toBe("+ShiftLeft +KeyB B -KeyB -ShiftLeft");
+    expect(heard(true, "caf", "cafe\u0301")).toBe("+KeyE e -KeyE \u0301");
+    expect([heard(false, "caf", "caf\u00e9"), heard(false, "caf\u00e9", "caf"), heard(false, "caf\u00e9", "ca")]).toEqual(["", "", "+Backspace -Backspace"]);
+    expect(heard(true, "", "C", true)).toBe("+ControlLeft +KeyC -KeyC -ControlLeft");
   });
   it("makes the first letter typed after Ctrl its control code, and leaves what has none", () => {
     expect([typed("c"), typed("C"), typed("d"), typed("["), typed(" "), typed("?")]).toEqual(["\x03", "\x03", "\x04", "\x1b", "\0", "\x7f"]);

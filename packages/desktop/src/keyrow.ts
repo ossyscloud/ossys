@@ -1,5 +1,5 @@
 // The row of keys an on-screen keyboard lacks (Esc, Tab, Ctrl and the arrows), drawn by the page above it for the
-// Terminal and Edit where the main pointer is a finger (touch.ts, which loads this; ADR 0168). What the keys are, in
+// Terminal and Edit, and for a drawn window its keyboard has been asked for in (ADR 0203), where the main pointer is a finger (touch.ts, which loads this; ADR 0168). What the keys are, in
 // order, is KEYS and MORE: a key more is a line there. Where they do not all fit, a key at the end has those of MORE
 // take the arrows' places and give them back. (Not a row that scrolls sideways: its keys act as they are pressed, and
 // repeat while held, which a finger that may be about to scroll could not have.)
@@ -61,7 +61,7 @@ export function typedKeys(before: string, after: string): string {
   return "\x7f".repeat(was.length - same) + now.slice(same).join("").replace(/\r?\n/g, "\r");
 }
 
-/** The row itself. `press` does with a key what the window with the keyboard needs; `hold` hears of Ctrl held and let go. */
+/** The row itself. `press` does with a key what the window with the keyboard needs (again and again while an arrow is held), and `lift` hears that it came up; `hold` hears of Ctrl held and let go. */
 export class KeyRow {
   readonly el: HTMLElement;
   readonly #ctrl: HTMLElement;
@@ -75,7 +75,10 @@ export class KeyRow {
 
   readonly #hear: (held: boolean) => void;
 
-  constructor(press: (key: RowKey, ctrl: boolean) => void, hold: (held: boolean) => void) {
+  /** Says that the key that is down has come up. */
+  #up: (() => void) | null = null;
+
+  constructor(press: (key: RowKey, ctrl: boolean, again: boolean) => void, hold: (held: boolean) => void, lift: (key: RowKey, ctrl: boolean) => void) {
     this.#hear = hold;
     this.el = element("div", "", { id: "keyrow", role: "toolbar", "aria-label": "Keys" },
       ...[...KEYS, ...MORE].map(([key, text, label]) => element("button", "", { type: "button", "data-key": key, "aria-label": label, tabindex: "-1" }, text)));
@@ -92,9 +95,10 @@ export class KeyRow {
       if (!key) return;
       if (key === "Control") return this.#hold(this.#held === "" ? "once" : this.#held === "once" ? "locked" : "");
       const ctrl = this.take();
-      press(key, ctrl);
+      press(key, ctrl, false);
+      this.#up = () => lift(key, ctrl);
       if (!key.startsWith("Arrow")) return;
-      const again = () => { press(key, ctrl); this.#repeat = setTimeout(again, REPEAT_MS); };
+      const again = () => { press(key, ctrl, true); this.#repeat = setTimeout(again, REPEAT_MS); };
       this.#repeat = setTimeout(again, REPEAT_AFTER_MS);
     });
     this.el.addEventListener("mousedown", (event) => event.preventDefault());
@@ -139,5 +143,10 @@ export class KeyRow {
     this.#ctrl.setAttribute("aria-pressed", String(held !== ""));
     if (was !== this.ctrl) this.#hear(this.ctrl);
   }
-  #stop(): void { clearTimeout(this.#repeat); this.#repeat = undefined; }
+  #stop(): void {
+    clearTimeout(this.#repeat);
+    this.#repeat = undefined;
+    this.#up?.();
+    this.#up = null;
+  }
 }

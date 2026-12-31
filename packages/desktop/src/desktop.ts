@@ -1083,6 +1083,8 @@ export class Desktop {
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
         scrolls: (window) => { const live = this.#live.get(id(window)); return live?.raw === true && (this.#managed.has(id(window)) || live.focusTarget !== live.canvas); },
+        drawn: (window) => this.#live.get(id(window)) ?? null,
+        personality: (window) => this.#owners.get(id(window))?.owner?.personality ?? "",
         presents: (window) => this.#live.get(id(window))?.presents ?? null,
         askApp: (window) => (this.#send as (event: ScreenEvent) => void)({ type: "window-app", id: id(window) }),
       });
