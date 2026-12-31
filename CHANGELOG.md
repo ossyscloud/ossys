@@ -43,6 +43,11 @@ Not yet released. This section is not shown on the public page.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
 - WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
+<<<<<<< HEAD
+=======
+- WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
+- WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
+>>>>>>> 49996c9709d3f17c851fb07164710c2fdd07fbd5
 - WebDog: video takes less of the processor where the graphics card decodes it, and high-definition clips have their right colours.
 - Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
 - OSSys's questions about Angus always have the buttons No and Yes.
