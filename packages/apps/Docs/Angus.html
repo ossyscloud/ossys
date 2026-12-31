@@ -5,8 +5,8 @@
 <h1>Angus: the assistant</h1>
 <p><a href="Index.html">All help pages</a></p>
 
-<p><b>Angus</b> (Apps &#9656; Utilities) is a window to talk with a language model in: type in the field along the top, press
-Return, and the answer appears below. Stop ends an answer early.</p>
+<p><b>Angus</b> (Apps &#9656; Utilities) is a window to talk with a language model in: type in the field at the bottom, press
+Return, and the answer appears above it. Shift and Return begin a new line. Stop ends an answer early.</p>
 <p>You can <a href="#show">show it a file</a>, and with an online model or a server of your own it can do <a href="#do">some
 things</a> when you ask. It can do nothing else, whatever it may say. <b>Its answers can be wrong</b>: check what matters.</p>
 
@@ -52,7 +52,7 @@ anywhere.</p>
 <h2 id="show">Showing it a file</h2>
 <p>Drop a file on Angus's window, press <b>Show a file...</b>, or type its path in your message (<code>~/letter.txt</code>; in quotes
 if there are spaces in it). Angus reads a file only when you do one of these, or say yes when
-<a href="#ask">OSSys asks</a>. A dropped or chosen file waits for your next message: until
+<a href="#ask">OSSys asks</a>. An icon dragged straight out of an application is not read: save the file in a folder, then drop it from there. A dropped or chosen file waits for your next message: until
 then you can look at it or take it out. A path in your
 message is read when you press Send, but only if you typed the whole message. If any of it was pasted, no file is read, since text from
 elsewhere may name a file you did not mean; Angus then says that one was named.</p>
@@ -91,19 +91,20 @@ Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble 
 <li><b>Open a document</b> for you to look at: plain text, pictures (png, jpg, gif, webp), sound (wav, mp3, ogg) and PDF, in OSSys's own
 program for it. Angus is not given what is in it.</li>
 </ul>
-<p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
+<p>These need your yes first, some of them <a href="#ask">only once</a>: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
 application</b>, a program in your own files, any other kind of file or a web address, showing a folder, <a href="#page"><b>reading a web page</b></a>, and <a href="#change"><b>changing</b> a
 file or a setting</a>, and <a href="#command"><b>running a command</b></a>. Anything else it may try is refused, and the
 conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
 keyboard from you. <b>Stop</b>, or Escape with nothing written in the field, ends everything.</p>
+<p><b>Closing the window stops nothing.</b> Angus goes on with what you asked; its icon shows how far it is, and <b>Stop</b> is in the icon's menu. Click the icon to see the window again.</p>
 <h2 id="page">Reading a web page</h2>
-<p>Angus can read the words of a page on the web. OSSys always asks first, and shows the whole address.</p>
+<p>Angus can read the words of a page on the web. OSSys asks before the first page of a website, and shows the whole address. Your yes then counts for 20 more pages there, until Angus quits.</p>
 <ul>
 <li><b>Look at all of the address.</b> Every word of it is sent to that website. A page or file that Angus has read may have told it to put something of yours into an address. If you see words of yours
 there, or a long run of letters you cannot explain, say no.</li>
 <li>The page is fetched as by nobody signed in: without your cookies, so not your mail or your bank.</li>
-<li>If the address leads to another website, Angus must ask again.</li>
+<li>Another website is asked about anew. So is an address on the same one that could carry your words: a long one, one with a question mark in it, or, once Angus has read anything of yours, any that the website itself did not give.</li>
 <li>Only the open web: never this computer, or others on your own network.</li>
 <li>Text only, 20,000 characters at most. A page that makes its words by a program may come out empty.</li>
 <li>It needs the relay helper, or the site's relay (Configure &#9656; Network).</li>
@@ -144,12 +145,23 @@ the question then says that it cannot be put back.</li>
 else you chose, and none can be put back. Leave it on.</p>
 <h2 id="ask">When OSSys asks</h2>
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
-not Angus's description of it. <b>Read it before you say yes.</b> Return, Escape and Don't all mean no. If you say no twice, Angus stops and waits for you.
+not Angus's description of it. <b>Read it before you say yes.</b> Its buttons are always <b>No</b> and <b>Yes</b>. Return and Escape mean no. If you say no twice, Angus stops and waits for you.
 A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
-<p>When it asks to read a file in one of your folders, you can tick <b>let it read the other files in this folder without asking</b>: for 30 minutes or 20 files, not the folders in
-it. A line in the conversation says so, with <b>End this</b> beside it. Stop, New or closing the window ends it too.</p>
-<p>In Configure &#9656; Angus, <b>What it may do...</b> has a tick for each action: ticked, OSSys asks first. Each says what you risk
-without it, and As shipped puts them back. Angus cannot change them.</p>
+<p>In Configure &#9656; Angus, <b>What it may do...</b> has a choice for each kind of action. Angus cannot change them, and As shipped puts them back.</p>
+<ul>
+<li><b>Don't ask</b>: Angus does it, and the conversation says so. As shipped: looking at and arranging windows, opening simple applications and plain documents.</li>
+<li><b>Ask once</b>: your first yes counts until Angus quits or you log out. As shipped: reading files and web pages, opening other applications and files, commands that can only read, and settings.</li>
+<li><b>Ask every time</b>: as shipped, closing a window, changing a file, and opening an address in your browser.</li>
+</ul>
+<p>With Ask once, the question says in a line of its own what else your yes covers:</p>
+<ul>
+<li><b>A file or folder</b>: that folder and those in it. A file lying straight in your home folder: that file alone. Never keys, nor names that begin with a dot. Say yes only if everything in that folder may be sent to the company whose model answers.</li>
+<li><b>A web page</b>: 20 more pages of that website.</li>
+<li><b>An application, a file to open, a setting, a command</b>: that one. Another command asks again.</li>
+</ul>
+<p>What you have said yes to is listed at the end of the conversation, each with <b>Take back</b>. It is kept only while Angus runs: nothing of it is left after Quit, after logging out, or in a session you suspended and took up again.
+Stop, New and closing the window leave it as it is.</p>
+<p><b>Always asked, whatever you choose:</b> a command that may change files or is not confined, and a file that something may run later.</p>
 <p><b>Never, whatever you choose:</b> keys and passwords, mail, Angus's own files and choices, and what is kept in !Boot's Choices.</p>
 <p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
 <p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,

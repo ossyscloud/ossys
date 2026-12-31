@@ -8,21 +8,42 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
+- Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
+- A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
+
+## 1.6 (30 to 31 December 2026)
+
+### 1.6.1 (31 December 2026)
+
+- What GIMP, PDF and NeoMutt keep in temporary files (pictures, documents being printed, mail) is out of reach of confined programs. If NeoMutt starts a confined Linux editor or viewer for you, put `set tmp_dir=/tmp` in `~/.neomuttrc`.
+- A link that a confined program makes no longer leads your other programs to write where that program could not, such as `~/.bashrc` at your next `git commit`. They are told "Permission denied" (see "Confining other systems' programs" in Apps ▸ Docs).
+- A confined program can no longer leave packages or settings at the top of your home folder or `/tmp` for Node and npm to find from all your projects. Projects it can write are still its to change: "Confining other systems' programs" in Apps ▸ Docs says what that means before you run one.
+- A confined Linux program can no longer read, draw on, move or close your other programs' windows, or change the settings X programs start with. Copying, pasting and dragging between programs work as before; tools such as xdotool act on their own windows only.
+- OSSys's own Node, started by a confined program, can start other programs, as `npm install` does. It failed before.
+- Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
+- In the PDF viewer, drag over text to highlight it and type a comment, double-click to add a note, click a note to read or change it, and drag a note to move it. Undo and Redo, five colours, and Save keeps it all in the PDF.
+- The PDF viewer asks for the password when a PDF needs one, and asks before a save that would make a signature invalid.
+- A plain program started with `2>&1` keeps both its streams when it closes one of them.
 - Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.
 - Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
 - In a browser new to your home folder, your pins and a theme or icon set of your own appear as soon as the folder is connected, and what you pinned there before is added to them.
 - A folder's window opens at the size you last gave it. The sizes are remembered in this browser.
 - What you have confined or turned off in Configure's Personalities stays so when a browser new to your home folder is connected to it.
 - A settings file that is damaged is left as it is, and you are told, where before it was written over.
+- No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
+- Configure's System window is narrower, like the others.
+- Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
+- WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
+- WebDog: video takes less of the processor where the graphics card decodes it, and high-definition clips have their right colours.
+- Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
+- OSSys's questions about Angus always have the buttons No and Yes.
+- Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
+- Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.
 - A suspended session comes back whole even if some of its programs were started before your home folder was connected. If a program still cannot carry on, or a file cannot be put back, you are told, and the suspended session is kept.
-- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
-- Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
-- A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
 - Five more models for `ask` and Angus to use inside OSSys: Qwen3.5 2B and 4B, MiniCPM5 2B, Gemma 4 E2B and Ministral 3 3B. Choose one in Configure's Angus, which says who made each, what it takes and what it is good for. The one you have unless you choose is as before.
 - Before a model is downloaded, OSSys says so if this browser will not give it the memory.
 - The test of the graphics card compares more of a model's words before the card is trusted with it.
-
-## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)
 

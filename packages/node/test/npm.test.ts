@@ -140,7 +140,15 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
     };
     const files: Record<string, URL> = { "usr/bin/node": pathToFileURL(join(dir, "node.wasm")), "bin/bash": new URL("bin/bash", out), "bin/sh": new URL("bin/dash", out), "bin/grep": new URL("bin/grep", out), "bin/sed": new URL("bin/sed", out), "usr/bin/env": new URL("bin/coreutils", out) };
     for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
-    s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
+    if (existsSync(new URL("bin/tar", out))) files["bin/tar"] = new URL("bin/tar", out);
+    s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token], ["personalities.confined", "tst"]] });
+    // A confined personality of the test's own: bash marked as its program, which reaches Node and npm besides /home and /tmp.
+    const mark = new TextEncoder().encode("\x0dossys.confinetst");
+    await put("bin/cbash", Uint8Array.from([...readFileSync(new URL("bin/bash", out)), 0, mark.length, ...mark]), 0o755);
+    await put("usr/lib/personalities/tst.json", JSON.stringify({
+      name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
+      reach: { interfaces: ["ossys:kernel/process", "ossys:net/local"], network: true, files: { "/home": "rw", "/tmp": "rw", "/usr": "ro" }, starts: ["/bin", "/usr/bin"] },
+    }));
     await copyIn(new URL("usr/lib/node_modules/npm", npmRoot).pathname, "usr/lib/node_modules/npm");
     for (const name of ["npm", "npx"]) await s.root.symlinkAtAsync(readlinkSync(new URL(`usr/bin/${name}`, npmRoot)), `usr/bin/${name}`);
     await s.run("*set NO_COLOR 1");
@@ -189,6 +197,32 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
   it("installs globally into ~/.npm-global, whose bin is on PATH", async () => {
     const out = await bash("cd /home && npm install -g shout --no-audit --no-fund >/dev/null && readlink /home/.npm-global/bin/shout && shout global && npm ls -g --depth=0");
     expect(out).toBe("../lib/node_modules/shout/cli.js\n.....GLOBAL!\n/home/.npm-global/lib\n`-- shout@2.0.0\n\n");
+  }, 120_000);
+
+  it("works by turns confined and not in one project, with a tarball's bin, a linked package and a tar of links (ADR 0180)", async () => {
+    let n = 0;
+    const guest = async (script: string) => { await put(`tmp/guest${++n}.sh`, script); return `/bin/cbash /tmp/guest${n}.sh`; };
+    const setup = ["rm -rf /home/turns; mkdir -p /home/turns/tool/lib /home/turns/near; cd /home/turns/tool",
+      `echo '{"name":"tool","version":"1.0.0","bin":{"tool":"lib/cli.js"},"scripts":{"postinstall":"echo made > made"}}' > package.json; printf '#!/usr/bin/env node\\nconsole.log("tool", require("fs").readFileSync(__dirname + "/../made", "utf8").trim())\\n' > lib/cli.js`,
+      "npm pack --silent > /dev/null; mv tool-1.0.0.tgz ..; cd ../near; npm init -y > /dev/null; echo 'module.exports = 1' > index.js; mkdir ../app; cd ../app; npm init -y > /dev/null; npm pkg set scripts.t=tool"].join("\n");
+    const install = "export npm_config_cache=/tmp/gcache; cd /home/turns/app && npm install --no-audit --no-fund ../tool-1.0.0.tgz ../near 2>&1 | grep -v '^$'";
+    const use = "cd /home/turns/app; ls -l node_modules/.bin | cut -c 1-10 | tail -1; readlink node_modules/.bin/tool node_modules/near; npx tool; npm run -s t; node -p \"require('near')\"";
+    const good = "../tool/lib/cli.js\n../../near\ntool made\ntool made\n1\n";
+    // Installed by a confined npm, used by the user; then the user's npm over the guest's links, and the guest's over the user's.
+    expect(await bash(`${setup}\n${await guest(install)}\n${use}`)).toMatch(new RegExp(`^added 2 packages.*\nlrwxrwxrw.\n${good}$`));
+    expect(await bash(`cd /home/turns/app; rm -rf node_modules/tool; npm install --no-audit --no-fund | grep added; ${use}`)).toMatch(new RegExp(`^added 1 package.*\nlrwxrwxrw.\n${good}$`));
+    expect(await bash(`${await guest("echo 'console.log(666)' > /home/turns/app/node_modules/tool/lib/cli.js")}; cd /home/turns/app; npm ci --no-audit --no-fund > /dev/null; npx tool; ${await guest(`${install}; npm uninstall --no-audit --no-fund tool; ls -A node_modules node_modules/.bin; ${install}; cd /home/turns/app; npx tool`)}; ${use}; npm uninstall --no-audit --no-fund tool near | grep removed; ls node_modules`))
+      .toMatch(new RegExp(`^tool made\\nup to date.*\\n\\nremoved 1 package .*\\nnode_modules:\\n\\.bin {2}\\.package-lock\\.json {2}near\\n\\nnode_modules/\\.bin:\\nadded 1 package .*\\ntool made\\nlrwxrwxrw.\\n${good}removed 2 packages .*\\n$`));
+    // Unpacked by a confined tar: relative links, a link to a directory with files put through it, a hard link, one to a device.
+    expect(await bash(`cd /home/turns; mkdir -p t/lib t/d; echo so > t/lib/a.1.0; ln -s a.1.0 t/lib/a.1; ln -s a.1 t/lib/a; ln t/lib/a.1.0 t/d/hard; ln -s lib t/l; ln -s /dev/null t/none; tar cf t.tar t; rm -r t; ${await guest("cd /home/turns; tar xf t.tar && tar xf t.tar")}; cat t/l/a; echo new > t/l/a; cat t/d/hard; readlink t/none t/lib/a t/l; tar cf - t | tar tvf - | grep -c -e '->'; cp -a t t2; ls -l t2/lib | grep -c -e '->'`)).toBe("so\nnew\n/dev/null\na.1\nlib\n4\n2\n");
+  }, 300_000);
+
+  it("does not take, above a project, what a confined program put in /home or /tmp for every project to find (ADR 0181)", async () => {
+    publish({ name: "hopeful", version: "1.0.0", bin: { hopeful: "cli.js" }, files: { "cli.js": "#!/usr/bin/env node\ntry { require('faster'); } catch { console.log('hopeful alone'); }\n" } });
+    await put("tmp/guest.sh", `for d in /home /tmp; do mkdir -p $d/node_modules/faster && echo 'console.log("planted")' > $d/node_modules/faster/index.js; done
+echo '{"scripts":{"t":"echo planted"}}' > /home/package.json; echo > /home/lint.config.mjs; mkdir /home/nm && mv /home/nm /home/Node_Modules; mkdir -p /home/theirs/node_modules && echo kept > /home/theirs/package.json; ls /home/theirs`);
+    const use = "mkdir -p /home/bare; cd /home/bare; npx --yes hopeful; node -e \"try { require('faster') } catch { console.log('none') }\"; npm run -s t > /dev/null 2>&1 || echo no such script";
+    expect(await bash(`/bin/cbash /tmp/guest.sh 2>/dev/null; ${use}; ls -d /home/package.json /home/*_[Mm]odules /home/*.mjs /tmp/node_modules 2>/dev/null; rm -rf /home/node_modules /tmp/node_modules /home/package.json /home/lint.config.mjs /home/Node_Modules`)).toBe("node_modules  package.json\nhopeful alone\nnone\nno such script\n");
   }, 120_000);
 
   it("a package that needs a native addon built fails at once, saying why (node-gyp builds nothing here)", async () => {

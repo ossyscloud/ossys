@@ -152,8 +152,10 @@ export class Wasi {
       fd_close: (n: number) => {
         const f = fd(n);
         if (!f) return E.badf;
-        f.desc.drop();
         this.#fds.delete(n);
+        // (One handle may be several of them: a program started with `2>&1`. It goes with the last.)
+        const handleOf = (d: FsDescriptor) => (d as unknown as { handle: number }).handle;
+        if (![...this.#fds.values()].some((o) => handleOf(o.desc) === handleOf(f.desc))) f.desc.drop();
         return E.success;
       },
       fd_fdstat_get: (n: number, ptr: number) => {

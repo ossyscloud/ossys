@@ -74,6 +74,9 @@ describe("named Unix-domain sockets", () => {
     expect((await local.listen("fs:16:2", bytes("/tmp/.X11-unix/X1\0"), 1, 4, as(4))).ok).toBe(true);
     const x = await local.connect("linux\0fs:16:1", bytes(""), 1, false, as(7));
     expect(x.ok).toBe(true);
+    // (On the desktop Services listens, a module, and starts Xossys at the first connection.)
+    expect((await local.listen("fs:16:3", bytes("/tmp/.X11-unix/X2\0"), 1, 4, { id: 4, kind: "module", name: "Services", onInterrupt: () => () => {} })).ok).toBe(true);
+    expect((await local.connect("linux\0fs:16:3", bytes(""), 1, false, as(7))).ok).toBe(true);
     expect((await local.connect("linux\0fs:16:2", bytes(""), 1, false, as(7))).ok).toBe(false);
     const a = await l.value.accept!(false, as(3));
     expect(a.ok && str({ ok: true, value: a.value.peerName })).toBe("\0ossys-confined:linux");

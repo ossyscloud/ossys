@@ -48,6 +48,15 @@ async function bash(script: string, timeout = 120_000, on: Stack = s): Promise<s
   return on.run("/bin/bash /tmp/script.sh", timeout);
 }
 
+/** The same, of a script in which git asks once, answered with a key. */
+async function answer(script: string, key: string): Promise<string> {
+  const done = bash(script), from = s.host.output().length, until = Date.now() + 60_000;
+  while (!s.host.output().slice(from).includes("[y/N] ") && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 200));
+  s.host.type(`${key}\r`);
+  return done;
+}
+
 describe.skipIf(!ready)("git, local", () => {
   it("makes a repository, commits, shows status, log and diff", async () => {
     // (No template directory, so no warning; symbolic links work, so /etc/gitconfig's core.symlinks stands.)
@@ -126,17 +135,47 @@ EOF`,
     // Changed by a confined program, which git's own command run confined does not approve either: the changed ones are left out again.
     expect(await bash(`/bin/cbash -c 'cd p; echo "# more" >> .git/hooks/pre-commit; git config core.fsmonitor "touch /home/ran-fs; echo; true"'; ${work}`)).toBe(`${said("core.fsmonitor")} M a\n${said("core.fsmonitor")}`);
     // On a terminal git asks, once: no is kept as yes is, until something changes. What the user sets is approved as it is set.
-    const asks = async (key: string) => {
-      const done = bash("cd p; git status --short; git status --short"), from = s.host.output().length;
-      while (!s.host.output().slice(from).includes("[y/N] ")) await new Promise((r) => setTimeout(r, 20));
-      await new Promise((r) => setTimeout(r, 200));
-      s.host.type(`${key}\r`);
-      return done;
-    };
+    const asks = (key: string) => answer("cd p; git status --short; git status --short", key);
     expect(await asks("")).toMatch(/^This repository names .*:\n {2}\/home\/p\n {4}core\.fsmonitor = touch .*; true\n {4}hook pre-commit: \/home\/p\/\.git\/hooks\/pre-commit\nThey [^?]*\? \[y\/N\] \n$/);
     expect(await bash(`cd p; ${ran}; /bin/cbash -c 'printf "\\tpager = \\"\\\\b\\xe2\\x80\\xaex\\"\\n" >> .git/config'; tail -n 1 .git/config | od -An -c | tr -s ' '`)).toContain("p a g e r");
     expect(await asks("y")).toContain("core.pager = \\x08\\xe2\\x80\\xaex\n");
     expect(await bash(`${ran}; cd p; git ossys-trust --forget; git config core.fsmonitor "touch /home/ran-fs; echo mine"; git config --unset core.pager; git config alias.x; git status --short 2>&1 | cat; ${ran}; git ossys-trust --list`)).toBe("ran fs\nran fs\napproved  /home/p  core.fsmonitor\n");
+  }, 240_000);
+
+  it("does not write through a link that a confined program put where git writes (ADR 0180)", async () => {
+    const plant = (what: string) => `/bin/cbash -c 'cd /home/l; ${what}' 2>&1`;
+    const commit = "echo $RANDOM >> a; git add a; GIT_EDITOR=true git commit 2>&1 | grep -o 'Permission denied' | head -1; tail -n 1 /home/.bashrc; git log -1 --format=%s";
+    const start = "rm -rf l; echo mine > .bashrc; git init -q l; cd l; git config user.name T; git config user.email t@e; echo 1 > a; git add a; git commit -qm one";
+    // Outright; by a link through a directory made a link afterwards; by a link moved to where it means something else.
+    for (const how of ["ln -sf /home/.bashrc .git/COMMIT_EDITMSG", "mkdir via; ln -sf ../via/.bashrc .git/COMMIT_EDITMSG; rmdir via; ln -s /home via",
+      "mkdir -p d/e; ln -s ../../.bashrc d/e/x; mv d/e/x .git/COMMIT_EDITMSG"]) {
+      expect(await bash(`${start}; ${plant(`echo planted > .git/SQUASH_MSG; ${how}`)}; ${commit}`), how).toBe("Permission denied\nmine\none\n");
+    }
+    // Nor where git finds the place of its lock file by reading the link itself (the index, in which a file's name may be a line of a script): the
+    // link is replaced. Nor by a copy of the repository, which is without it; a link to what its maker may write is as any.
+    expect(await bash([start, plant("cp .git/index .git/i2; rm .git/index; ln -s /home/.bashrc .git/index; mkdir d; ln -s ../a d/l"), "cp .git/i2 /home/.bashrc",
+      "cp -a /home/l /home/l2 2>&1 | grep -o 'index.*'; ls /home/l2/.git | grep -x index; readlink /home/l2/d/l; cat /home/l2/d/l; rm -rf /home/l2",
+      "git add d; [ -L .git/index ] || echo replaced; [ \"$(sha1sum < /home/.bashrc)\" = \"$(sha1sum < .git/i2)\" ] && echo same; echo 2 > d/l; cat a"].join("; "))).toBe("index': Permission denied\n../a\n1\nreplaced\nsame\n2\n");
+  }, 240_000);
+
+  it("runs a paused rebase's commands only once approved, but for those given with -x (ADR 0177's note)", async () => {
+    // A rebase of two commits stopped at a conflict in the first, with a command of the user's after each.
+    const start = (args: string) => `rm -rf q; git init -q q; cd q; git config user.name T; git config user.email t@e; echo 0 > a; git add a; git commit -qm base; git switch -qc topic; echo t > a; git commit -qam t1; echo u > u; git add u; git commit -qm t2; git switch -q main; echo m > a; git commit -qam m; git switch -q topic; git rebase ${args} main >/dev/null 2>&1; echo r > a; git add a`;
+    const plant = (what: string) => `/bin/cbash -c 'cd /home/q; ${what}'`;
+    const go = "GIT_EDITOR=true git rebase --continue 2>&1 | grep -a -o 'Success.*\\|error: this.*'; ls /home/ran-* 2>/dev/null; rm -f /home/ran-*";
+    const kept = "{ grep -c 'rebase exec' /home/.config/git/ossys-trusted || :; }";
+    const refused = "error: this rebase's list has a command you have not approved, which was not run.\n";
+    expect(await bash(`${start("-x 'touch /home/ran-own'")}; ${kept}; ${go}; ${kept}`)).toBe("1\nSuccessfully rebased and updated refs/heads/topic.\n/home/ran-own\n0\n");
+    // Without a terminal git stops at the planted line, however often it is told to go on.
+    expect(await bash(`${start("")}; ${plant("echo x touch /home/ran-bad >> .git/rebase-merge/git-rebase-todo")}; ${go}; ${go}; git ossys-trust | cat`)).toBe(`${refused}${refused}/home/q\n  not approved  rebase exec = touch /home/ran-bad\n`);
+    // On one it asks, before the first step; approved, the line runs, and the approval ends with the rebase.
+    const asked = await answer("cd q; git rebase --continue; ls /home/ran-*; rm /home/ran-*; " + kept, "y");
+    expect(asked).toMatch(/^This repository names .*:\n {2}\/home\/q\n {4}rebase exec = touch \/home\/ran-bad\nThey [^?]*\? \[y\/N\] /);
+    expect(asked).toMatch(/\/home\/ran-bad\n0\n$/);
+    // A strategy that is a program in the work tree, and git's own record of conflicts naming a file outside it.
+    expect(await bash(`${start("")}; ${plant("mkdir git-merge-x; printf \"#!/bin/sh\\ntouch /home/ran-bad\\n\" > git-merge-x/y; chmod +x git-merge-x/y; echo x/y > .git/rebase-merge/strategy")}; ${go}; git rebase --abort; ls /home/ran-* 2>&1 | wc -l`)).toBe("1\n");
+    const id = "d462450ba7c207eb2eadaa6c873cc72ee5a9eac6";
+    expect(await bash(`echo mine > .rc; ${plant(`mkdir -p .git/rr-cache/${id}; cd .git/rr-cache/${id}; echo mine > preimage; echo theirs > postimage; printf "${id}.-1\\t../.rc\\0" > ../../MERGE_RR`)}; cd q; echo z >> u; git commit -qam z 2>&1; cat ../.rc; rm ../.rc`)).toBe("warning: MERGE_RR names a file outside the work tree, which is left alone\nmine\n");
   }, 240_000);
 
   it("without the network helper, ssh and https clones fail at once, saying what is needed", async () => {
