@@ -13,6 +13,7 @@ Not yet released. This section is not shown on the public page.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
 - WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
+- WebDog no longer ends on some pages as they finish loading, articles of Wikipedia's with a donation banner among them.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - WebDog: video takes less of the processor where the graphics card decodes it, and high-definition clips have their right colours.
 
