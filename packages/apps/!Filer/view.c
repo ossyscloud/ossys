@@ -720,9 +720,10 @@ static void show(struct viewer *v, struct entries *listed) {
   v->entries = all;
   if (!same) v->selected = 0;
   for (int i = 0; i < all.len; i++) note_script(&all.items[i], join(v->path, all.items[i].name));
+  /* (The toolbar and the path before the items: the page sizes a new viewer by them, before it is filled.) */
+  chrome(v, &s);
   send_items(v, &s, true);
   v->seen = s;
-  chrome(v, &s);
   v->shown_at = now_ms();
   v->took = v->shown_at - began;
 }

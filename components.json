@@ -2,7 +2,7 @@
   "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
   "ossys-gnu": {
     "repository": "https://github.com/ossyscloud/ossys-gnu",
-    "commit": "759da7132516f7826f9ffd5e89c73e0ebfc6420c",
+    "commit": "adb15fd0d48f8add1b6dfc8d5beae097b8b828c3",
     "licence": "GPL-3.0-or-later",
     "required": true,
     "needs": [
@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "94ba1cc4e396456d8454052c982c175637bbadd0",
+    "commit": "9df382c7526105df74ace070e90e03a4b4b74aa8",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -78,7 +78,7 @@
   },
   "ossys-linux": {
     "repository": "https://github.com/ossyscloud/ossys-linux",
-    "commit": "3a08f887b258c40b78f501758e326a4ec71a9d9a",
+    "commit": "6bc5e80414fd5b223ede4d063c159af7892c148c",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [
@@ -117,7 +117,7 @@
   },
   "ossys-graphics": {
     "repository": "https://github.com/ossyscloud/ossys-graphics",
-    "commit": "70d5d8b7f48bc777335fa48f5bce85f283981da9",
+    "commit": "1f979d3031c2280e4d8fc27918af419d8c9e4734",
     "licence": "GPL-3.0-or-later",
     "required": false,
     "needs": [

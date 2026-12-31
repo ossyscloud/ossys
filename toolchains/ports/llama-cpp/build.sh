@@ -33,12 +33,12 @@ file="$ports/llama.cpp-$version.tar.gz" src="$ports/llama.cpp-$version"
 echo "$sha  $file" | sha256sum -c - >/dev/null
 rm -rf "$src" && mkdir -p "$src/build" && tar -xzf "$file" -C "$src" --strip-components=1
 patch -s -d "$src" -p1 < "$here/ossys.patch"
-# (llama-talk is linked by its CMake, so with whichever back ends the library has.)
+# (llama-talk is linked by its CMake, so with whichever back ends the library has; llama-common has the reader of models' templates.)
 cp "$here/talk.cpp" "$src/talk.cpp"
 cat >> "$src/CMakeLists.txt" <<'END'
 add_executable(llama-talk talk.cpp)
-target_include_directories(llama-talk PRIVATE vendor)
-target_link_libraries(llama-talk PRIVATE llama)
+target_include_directories(llama-talk PRIVATE vendor common)
+target_link_libraries(llama-talk PRIVATE llama-common llama)
 target_compile_features(llama-talk PRIVATE cxx_std_17)
 END
 cat > "$src/build/ossys.cmake" <<END
@@ -85,7 +85,7 @@ llama.cpp $version, as built for OSSys: /usr/bin/llama-completion, /usr/bin/llam
 Licence: MIT (LICENSE). The programs also contain JSON for Modern C++ (MIT: JSON.LICENSE), cpp-httplib (MIT:
 cpp-httplib.LICENSE) and subprocess.h (public domain), all from the same release, and are linked statically with musl
 (MIT), with libwebgpu.a (BSD-3-Clause: /usr/share/doc/webgpuinfo) and with libc++, libc++abi and compiler-rt (Apache-2.0 WITH LLVM-exception).
-OSSys changed three files of the release: toolchains/ports/llama-cpp/ossys.patch, in the archive
+OSSys changed seven files of the release: toolchains/ports/llama-cpp/ossys.patch, in the archive
 /usr/share/doc/ossys-source/ossys-ports.tar.xz. The recipe, toolchains/ports/llama-cpp/build.sh, is there too,
 with talk.cpp.
 No language model comes with them.

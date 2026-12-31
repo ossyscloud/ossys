@@ -142,6 +142,22 @@ EOF`,
     expect(await bash(`${ran}; cd p; git ossys-trust --forget; git config core.fsmonitor "touch /home/ran-fs; echo mine"; git config --unset core.pager; git config alias.x; git status --short 2>&1 | cat; ${ran}; git ossys-trust --list`)).toBe("ran fs\nran fs\napproved  /home/p  core.fsmonitor\n");
   }, 240_000);
 
+  it("does not write through a link that a confined program put where git writes (ADR 0180)", async () => {
+    const plant = (what: string) => `/bin/cbash -c 'cd /home/l; ${what}' 2>&1`;
+    const commit = "echo $RANDOM >> a; git add a; GIT_EDITOR=true git commit 2>&1 | grep -o 'Permission denied' | head -1; tail -n 1 /home/.bashrc; git log -1 --format=%s";
+    const start = "rm -rf l; echo mine > .bashrc; git init -q l; cd l; git config user.name T; git config user.email t@e; echo 1 > a; git add a; git commit -qm one";
+    // Outright; by a link through a directory made a link afterwards; by a link moved to where it means something else.
+    for (const how of ["ln -sf /home/.bashrc .git/COMMIT_EDITMSG", "mkdir via; ln -sf ../via/.bashrc .git/COMMIT_EDITMSG; rmdir via; ln -s /home via",
+      "mkdir -p d/e; ln -s ../../.bashrc d/e/x; mv d/e/x .git/COMMIT_EDITMSG"]) {
+      expect(await bash(`${start}; ${plant(`echo planted > .git/SQUASH_MSG; ${how}`)}; ${commit}`), how).toBe("Permission denied\nmine\none\n");
+    }
+    // Nor where git finds the place of its lock file by reading the link itself (the index, in which a file's name may be a line of a script): the
+    // link is replaced. Nor by a copy of the repository, which is without it; a link to what its maker may write is as any.
+    expect(await bash([start, plant("cp .git/index .git/i2; rm .git/index; ln -s /home/.bashrc .git/index; mkdir d; ln -s ../a d/l"), "cp .git/i2 /home/.bashrc",
+      "cp -a /home/l /home/l2 2>&1 | grep -o 'index.*'; ls /home/l2/.git | grep -x index; readlink /home/l2/d/l; cat /home/l2/d/l; rm -rf /home/l2",
+      "git add d; [ -L .git/index ] || echo replaced; [ \"$(sha1sum < /home/.bashrc)\" = \"$(sha1sum < .git/i2)\" ] && echo same; echo 2 > d/l; cat a"].join("; "))).toBe("index': Permission denied\n../a\n1\nreplaced\nsame\n2\n");
+  }, 240_000);
+
   it("runs a paused rebase's commands only once approved, but for those given with -x (ADR 0177's note)", async () => {
     // A rebase of two commits stopped at a conflict in the first, with a command of the user's after each.
     const start = (args: string) => `rm -rf q; git init -q q; cd q; git config user.name T; git config user.email t@e; echo 0 > a; git add a; git commit -qm base; git switch -qc topic; echo t > a; git commit -qam t1; echo u > u; git add u; git commit -qm t2; git switch -q main; echo m > a; git commit -qam m; git switch -q topic; git rebase ${args} main >/dev/null 2>&1; echo r > a; git add a`;

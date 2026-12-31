@@ -76,6 +76,8 @@ export type ScreenCommand =
   /** A window's frame put at a place, in a size, without the keyboard (windows.wit, `place`, ADR 0175); and what room there is, which the page answers. */
   | { type: "window-place"; id: number; x: number; y: number; width: number; height: number }
   | { type: "window-room"; ask: number }
+  /** Another profile is in use (ADR 0182; "" is Main): its options, those that differ ("": unset), kept with its name in one write. */
+  | { type: "profile"; profile: string; values: [string, string][] }
   /** Who asked for the menu that the next menu-show or menu-show-at shows (ADR 0135). */
   | { type: "menu-from"; who: number }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */

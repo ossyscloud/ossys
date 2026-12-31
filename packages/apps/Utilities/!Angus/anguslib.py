@@ -849,7 +849,7 @@ class Inside:
 
     def failed(self, e):
         return Failure(f"The model inside OSSys stopped{f': {show(e)}' if str(e) else ''}. It needs {(localmodel.of(self.path) or localmodel.OFFERED[0]).memory} of memory: close some programs and try again"
-                       f"{', or choose the smaller model in Configure, Angus' if (localmodel.of(self.path) or localmodel.OFFERED[0]).choice else ''}.")
+                       f"{', or choose a model that needs less in Configure, Angus' if localmodel.less(self.path) else ''}.")
 
     def ready(self, stop):
         """Has the model in memory, by what should do it now."""

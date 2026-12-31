@@ -73,6 +73,7 @@
 #include "opaque.h"
 #include "dixstruct.h"
 #include "propertyst.h"
+#include "xacestr.h"
 #include "compint.h"
 #include "selection.h"
 #include "property.h"
@@ -86,6 +87,8 @@
 #include <X11/extensions/renderproto.h>
 #include <X11/extensions/compositeproto.h>
 #include <X11/extensions/xtestproto.h>
+#include <X11/extensions/xfixeswire.h>
+#include <X11/extensions/presentproto.h>
 #include <X11/fonts/fontstruct.h>
 #include "host.h"
 
@@ -158,6 +161,10 @@ static Top *tops;
 static int keyboard_with;
 static void end_confined_grabs(ClientPtr to);
 static Bool clipboard_refused(ClientPtr c);
+static Bool any_confined;
+static void new_drag(void);
+static void lend(ClientPtr owner, XID window, Atom property);
+static Bool lies_over(WindowPtr w, WindowPtr under);
 static Atom atom_wm_protocols, atom_wm_delete, atom_wm_take_focus, atom_net_wm_name, atom_net_type, atom_popup_types[8];
 static int popup_types;
 
@@ -269,8 +276,15 @@ static void configure(WindowPtr w, Mask mask, int a, int b) {
 
 /* Raised in X's stacking, which decides which window a press at a place goes to; the popups stay above. */
 static void raise_in_x(Top *t) {
-  WindowPtr w;
-  if (!t->win || t->popup) return;
+  WindowPtr w, above;
+  if (!t->win) return;
+  /* (A confined client's window that is not shown, an input-only one, over another program's would take its presses.) */
+  if (any_confined)
+    for (w = t->win->prevSib; w; w = above) {
+      above = w->prevSib;
+      if (lies_over(w, t->win)) configure(w, CWStackMode, Below, 0);
+    }
+  if (t->popup) return;
   /* (In front already, but for popups and windows not mapped: nothing to do.) */
   for (w = t->win->parent->firstChild; w && w != t->win; w = w->nextSib)
     if (w->mapped && !is_popup(w)) break;
@@ -825,6 +839,20 @@ static Bool convert(WindowPtr requestor, Selection *s, Atom target, Atom propert
   return FALSE;
 }
 
+/* Answered as an owner that would not convert. */
+static int not_converted(ClientPtr client, const xConvertSelectionReq *stuff) {
+  xEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.u.u.type = SelectionNotify;
+  ev.u.selectionNotify.time = stuff->time;
+  ev.u.selectionNotify.requestor = stuff->requestor;
+  ev.u.selectionNotify.selection = stuff->selection;
+  ev.u.selectionNotify.target = stuff->target;
+  ev.u.selectionNotify.property = None;
+  WriteEventsToClient(client, 1, &ev);
+  return Success;
+}
+
 /* ConvertSelection: for a selection the server holds, answered here (no client would hear the request). */
 static int answer_convert_selection(ClientPtr client) {
   REQUEST(xConvertSelectionReq);
@@ -835,18 +863,8 @@ static int answer_convert_selection(ClientPtr client) {
 
   REQUEST_SIZE_MATCH(xConvertSelectionReq);
   /* (A confined client whose personality does not declare the clipboard reads neither selection: both are the
-     desktop's clipboard, whoever holds them. Answered as an owner that would not convert.) */
-  if (clip_win && bridged(stuff->selection) && clipboard_refused(client)) {
-    memset(&ev, 0, sizeof ev);
-    ev.u.u.type = SelectionNotify;
-    ev.u.selectionNotify.time = stuff->time;
-    ev.u.selectionNotify.requestor = stuff->requestor;
-    ev.u.selectionNotify.selection = stuff->selection;
-    ev.u.selectionNotify.target = stuff->target;
-    ev.u.selectionNotify.property = None;
-    WriteEventsToClient(client, 1, &ev);
-    return Success;
-  }
+     desktop's clipboard, whoever holds them.) */
+  if (clip_win && bridged(stuff->selection) && clipboard_refused(client)) return not_converted(client, stuff);
   if (!clip_win || !ValidAtom(stuff->selection) || !ValidAtom(stuff->target) || (stuff->property != None && !ValidAtom(stuff->property)) ||
       dixLookupSelection(&s, stuff->selection, client, DixReadAccess) != Success || s->pWin != clip_win || s->client != serverClient ||
       dixLookupWindow(&requestor, stuff->requestor, client, DixSetAttrAccess) != Success)
@@ -867,6 +885,7 @@ static int answer_convert_selection(ClientPtr client) {
 /* An X client took CLIPBOARD or PRIMARY: what it holds is fetched (from the block handler). */
 static void selection_changed(CallbackListPtr *list, void *data, void *call) {
   SelectionInfoRec *info = call;
+  if (any_confined && info->kind == SelectionSetOwner && info->selection->selection == atom("XdndSelection")) new_drag();
   if (!bridged(info->selection->selection)) return;
   if (info->kind == SelectionSetOwner && info->client != serverClient && info->selection->client)
     fetch_next = info->selection->selection;
@@ -890,6 +909,7 @@ static void ask(Atom selection, Atom target) {
   ev.u.selectionRequest.selection = selection;
   ev.u.selectionRequest.target = target;
   ev.u.selectionRequest.property = atom_clip_property;
+  if (any_confined) lend(s->client, clip_win->drawable.id, atom_clip_property);
   WriteEventsToClient(s->client, 1, &ev);
   fetching = selection;
   fetch_target = target;
@@ -1824,9 +1844,34 @@ void InitOutput(ScreenInfo *pScreenInfo, int argc, char **argv) {
    /usr/lib/personalities/<name>.json. Without it, taking either is done as if done (nothing changes) and asking for
    either is answered as an owner that would not convert, so neither reaches the desktop's clipboard nor reads it.
 
-   What it may still do, as any X client: read other windows' properties (titles; GTK reads the XSETTINGS manager's
-   window's) and attributes, draw on other windows, and use other selections. Unconfined clients pay one comparison on
-   the requests wrapped. */
+   Other clients' windows and what else is theirs (ADR 0116, the note of 30 Dec 2026) it reaches by XACE's hooks, which
+   the server asks at every look-up of a resource, property, selection, client or device, so that a request nobody
+   thought of is refused too. The hooks are set when the first confined client connects: until then the server asks
+   none. "Its own" is what its process's connections made (Motif and others open a second one).
+
+   - Refused (BadAccess): all of another client's resources (pixmaps, pictures, cursors, GCs...) and, of its windows,
+     all but their place, attributes and tree: drawing on them, mapping, unmapping, moving, stacking, destroying,
+     shaping, background and cursor, hearing what is drawn in them (DAMAGE), Present's events; KillClient; writing or
+     deleting their properties; being the window manager; the font path and the list of hosts; device properties and
+     mappings; cursors changed by name; pointer barriers; the screen's modes, properties and monitors.
+   - Not seen: another client's properties but those a drag or a toolkit asks for (public_names), answered as not
+     there; the cut buffers, without the clipboard; which modifiers and buttons are down, unless the focus or the
+     pointer is in its windows (QueryPointer, XIQueryPointer, XkbGetState, XKB's state and indicator events);
+     events on other clients' windows but the structure's.
+   - Done as if done: a property of the root's written (but for the cut buffers, with the clipboard), so neither the X
+     resources nor XSETTINGS are its to set; drawing on the root; a selection that names a manager (_XSETTINGS_S0,
+     WM_S0...) or that another client holds, taken; the pointer warped while neither the focus nor the pointer is in
+     its windows; an event sent to another client's window but as below.
+   - Allowed, since pasting and dragging between programs need them: whoever asks a confined client for a selection
+     lends it the property named, on the window named, for LENT_MS from its last use (so INCR works, and MULTIPLE); the
+     SelectionNotify that follows; XDND's messages from a source while a button is held down that was pressed in its
+     windows, and DRAG_MS after, and a target's answers; the selection of a drag that has come over its windows; and to
+     the root, messages about its own windows (EWMH's).
+
+   What it may still do: see where other windows are, of what size, and where the pointer is; lay a window of its own,
+   shown on the desktop as any, over another's; take the clipboard's selections, where declared; turn key repeat and
+   the pointer's acceleration. Unconfined clients pay one test on the requests wrapped, and, once a confined client has
+   connected, a call at each look-up. */
 #define CONFINED_PEER "ossys-confined:"
 static DevPrivateKeyRec confined_key;
 static int (*xtest_proc)(ClientPtr), (*xtest_swapped)(ClientPtr), (*xi_proc)(ClientPtr), (*xi_swapped)(ClientPtr);
@@ -1834,7 +1879,7 @@ static int (*send_event_proc)(ClientPtr), (*send_event_swapped)(ClientPtr);
 /* The core requests wrapped (guard_core) and what they were; the extensions' likewise, by their major opcodes. */
 static int (*core_proc[128])(ClientPtr);
 static int (*ext_proc[256])(ClientPtr), (*ext_swapped[256])(ClientPtr);
-static int xkb_base = -1, render_base = -1, composite_base = -1;
+static int xkb_base = -1, render_base = -1, composite_base = -1, randr_base = -1, xfixes_base = -1, present_base = -1;
 /* The client whose window the desktop last gave the keyboard (an index of clients[]), or -1. */
 static int keyboard_with = -1;
 /* Device events, which a confined client selects only on its own windows. */
@@ -1844,13 +1889,16 @@ static int keyboard_with = -1;
 /* (Not a result: the request goes on to the server.) */
 #define GO_ON (-1)
 
-/* A confined client's mark: CONFINED, or CONFINED_CLIPBOARD where its personality declares the clipboard. */
-#define CONFINED ((void *)1)
-#define CONFINED_CLIPBOARD ((void *)2)
-static Bool confined_client(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) != NULL; }
+/* Of each client: whether it is confined, whether its personality declares the clipboard, its process, which client's
+   drag came over its windows (an index of clients[], 0 none), and until when a drag of its own may send messages. */
+typedef struct { Bool confined, clipboard; int pid, dragged_by; CARD32 drag_until; } Standing;
+#define DRAG_MS 5000
+static Standing *standing(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key); }
+static Bool confined_client(ClientPtr c) { return any_confined && standing(c)->confined; }
 /* (For MIT-SHM, shm.c.) */
+Bool xossys_confined_client(ClientPtr c);
 Bool xossys_confined_client(ClientPtr c) { return confined_client(c); }
-static Bool clipboard_refused(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) == CONFINED; }
+static Bool clipboard_refused(ClientPtr c) { return confined_client(c) && !standing(c)->clipboard; }
 
 /* Whether the confined personality `name` declares the clipboard: its manifest, read once for the server's life (the
    image's, which nothing changes while it runs). */
@@ -1890,7 +1938,12 @@ static Bool declares_clipboard(const char *name, size_t len) {
   }
   return yes;
 }
-static Bool mine(ClientPtr c, XID id) { return id && CLIENT_ID(id) == c->index; }
+/* Whether two clients are one program's: the same, or confined connections of one process. */
+static Bool one_program(ClientPtr a, ClientPtr b) {
+  if (a == b) return TRUE;
+  return a && b && standing(a)->confined && standing(b)->confined && standing(a)->pid > 0 && standing(a)->pid == standing(b)->pid;
+}
+static Bool mine(ClientPtr c, XID id) { return id && (CLIENT_ID(id) == c->index || (CLIENT_ID(id) && one_program(c, clients[CLIENT_ID(id)]))); }
 static Bool owns_window(ClientPtr c, WindowPtr w) { return w && w != PointerRootWin && mine(c, w->drawable.id); }
 /* Whether the keyboard's focus is in one of the client's windows (with the focus following the pointer, the pointer's). */
 static Bool has_focus(ClientPtr c) {
@@ -1899,8 +1952,94 @@ static Bool has_focus(ClientPtr c) {
   return owns_window(c, w);
 }
 static Bool has_pointer(ClientPtr c) { return inputInfo.pointer && owns_window(c, GetSpriteWindow(inputInfo.pointer)); }
+static Bool is_root(XID id) { return id == screenInfo.screens[0]->root->drawable.id; }
 /* Whether `id` is the root or one of the client's own: where its windows may be. */
-static Bool own_or_root(ClientPtr c, XID id) { return mine(c, id) || id == screenInfo.screens[0]->root->drawable.id; }
+static Bool own_or_root(ClientPtr c, XID id) { return mine(c, id) || is_root(id); }
+
+/* A mapped window of a confined client's that the desktop does not show, above another program's window. */
+static Bool lies_over(WindowPtr w, WindowPtr under) {
+  ClientPtr c = wClient(w);
+  return w->mapped && w->drawable.class == InputOnly && confined_client(c) && !one_program(c, wClient(under));
+}
+
+/* The properties lent: whoever asks a confined client for a selection lets it write the answer. */
+#define LENT_MS 30000
+static struct { int client; XID window; Atom property; CARD32 until; } lent[32];
+static void lend(ClientPtr owner, XID window, Atom property) {
+  static unsigned next;
+  CARD32 now = GetTimeInMillis();
+  size_t i;
+  for (i = 0; i < sizeof lent / sizeof *lent; i++)
+    if (lent[i].client == owner->index && lent[i].window == window && lent[i].property == property) break;
+  if (i == sizeof lent / sizeof *lent) i = next++ % (sizeof lent / sizeof *lent);
+  lent[i].client = owner->index, lent[i].window = window, lent[i].property = property, lent[i].until = now + LENT_MS;
+}
+/* Whether the property (None: any) is lent to the client; a use makes the loan last. */
+static Bool is_lent(ClientPtr c, XID window, Atom property) {
+  CARD32 now = GetTimeInMillis();
+  for (size_t i = 0; i < sizeof lent / sizeof *lent; i++)
+    if (lent[i].client == c->index && lent[i].window == window && (property == None || lent[i].property == property) && (INT32) (lent[i].until - now) > 0) {
+      lent[i].until = now + LENT_MS;
+      return TRUE;
+    }
+  return FALSE;
+}
+
+static Selection *selection_of(Atom name) {
+  Selection *s;
+  return dixLookupSelection(&s, name, serverClient, DixGetAttrAccess) == Success && s->client && !s->client->clientGone && s->window ? s : NULL;
+}
+/* ConvertSelection, by any client: if a confined client holds the selection, it is lent the property (MULTIPLE's: each
+   that the requestor's own list names). */
+static void lend_answer(const xConvertSelectionReq *r) {
+  Selection *s = selection_of(r->selection);
+  WindowPtr w;
+  PropertyPtr p;
+  if (!s || !confined_client(s->client)) return;
+  lend(s->client, r->requestor, r->property != None ? r->property : r->target);
+  if (r->target != atom("MULTIPLE") || r->property == None || dixLookupWindow(&w, r->requestor, serverClient, DixGetAttrAccess) != Success) return;
+  if ((p = property(w, r->property)) && p->format == 32)
+    for (CARD32 i = 1; i < p->size && i < 32; i += 2) lend(s->client, r->requestor, ((CARD32 *) p->data)[i]);
+}
+
+/* A selection that says who manages something (ICCCM: a name ending in _S and the screen's number), or the clipboard's keeper. */
+static Bool manager_selection(Atom a) {
+  const char *n = NameForAtom(a), *e = n ? n + strlen(n) : NULL;
+  if (!n) return FALSE;
+  while (e > n && e[-1] >= '0' && e[-1] <= '9') e--;
+  return !strcmp(n, "CLIPBOARD_MANAGER") || (*e && e - n >= 2 && e[-1] == 'S' && e[-2] == '_');
+}
+/* The root's properties that are a clipboard: X's cut buffers, and where Motif's programs keep what they copy. */
+static Bool cut_buffer(Atom a) {
+  const char *n;
+  return (a >= XA_CUT_BUFFER0 && a <= XA_CUT_BUFFER7) || (a > XA_LAST_PREDEFINED && (n = NameForAtom(a)) && !strncmp(n, "_MOTIF_CLIP_", 12));
+}
+
+/* A request that says which modifiers and buttons are down: for a client with neither the focus nor the pointer in its
+   windows, as if none were. (Requests are answered one at a time: what is put aside is back before the next.) */
+static int with_keys_unseen(ClientPtr c, int (*proc)(ClientPtr)) {
+  static struct { XkbStateRec keys; ButtonClassRec buttons; } was[MAXDEVICES];
+  DeviceIntPtr d;
+  int r;
+  if (has_focus(c) || has_pointer(c)) return proc(c);
+  for (d = inputInfo.devices; d; d = d->next) {
+    if (d->key && d->key->xkbInfo) {
+      was[d->id].keys = d->key->xkbInfo->state;
+      memset(&d->key->xkbInfo->state, 0, sizeof(XkbStateRec));
+    }
+    if (d->button) {
+      was[d->id].buttons = *d->button;
+      d->button->state = 0;
+      memset(d->button->down, 0, sizeof d->button->down);
+    }
+  }
+  r = proc(c);
+  for (d = inputInfo.devices; d; d = d->next) {
+    if (d->key && d->key->xkbInfo) d->key->xkbInfo->state = was[d->id].keys;
+    if (d->button) *d->button = was[d->id].buttons;
+  }
+  return r;
+}
 
 /* A grab answered as one that failed: `type` X_Reply's status AlreadyGrabbed (the core's and XInput 2's replies alike). */
 static int not_grabbed(ClientPtr c, CARD8 minor) {
@@ -1950,7 +2089,17 @@ static int confine_core(ClientPtr c, int type) {
   case X_GrabServer:
     return Success;
   case X_SetSelectionOwner:
-    if (LONG_ENOUGH(xSetSelectionOwnerReq) && bridged(((xSetSelectionOwnerReq *)req)->selection) && clipboard_refused(c)) return Success;
+    if (LONG_ENOUGH(xSetSelectionOwnerReq)) {
+      Atom a = ((xSetSelectionOwnerReq *)req)->selection;
+      Selection *s;
+      if (bridged(a)) {
+        if (clipboard_refused(c)) return Success;
+        break;
+      }
+      if (!ValidAtom(a)) break;
+      if (manager_selection(a)) return Success;
+      if ((s = selection_of(a)) && !one_program(c, s->client) && !((a == atom("XdndSelection") || a == XA_SECONDARY) && (has_focus(c) || has_pointer(c)))) return Success;
+    }
     break;
   case X_QueryKeymap:
     if (!has_focus(c)) {
@@ -1966,6 +2115,49 @@ static int confine_core(ClientPtr c, int type) {
   case X_CopyPlane:
     /* (The source is the first drawable of both.) */
     if (LONG_ENOUGH(xCopyAreaReq) && !mine(c, ((xCopyAreaReq *)req)->srcDrawable)) return BadAccess;
+    if (LONG_ENOUGH(xCopyAreaReq) && is_root(((xCopyAreaReq *)req)->dstDrawable)) return Success;
+    break;
+  case X_ClearArea:
+  case X_PolyPoint: case X_PolyLine: case X_PolySegment: case X_PolyRectangle: case X_PolyArc: case X_FillPoly:
+  case X_PolyFillRectangle: case X_PolyFillArc: case X_PutImage:
+  case X_PolyText8: case X_PolyText16: case X_ImageText8: case X_ImageText16:
+    /* (The drawable is the first of each. Another client's is refused by x_resource.) */
+    if (LONG_ENOUGH(xResourceReq) && is_root(((xResourceReq *)req)->id)) return Success;
+    break;
+  case X_MapSubwindows: case X_UnmapSubwindows: case X_DestroySubwindows: case X_CirculateWindow:
+    /* (The server looks up the parent alone, not whose windows are in it.) */
+    if (LONG_ENOUGH(xResourceReq) && !mine(c, ((xResourceReq *)req)->id)) return BadAccess;
+    break;
+  case X_KillClient:
+    if (LONG_ENOUGH(xResourceReq) && ((xResourceReq *)req)->id == AllTemporary) return Success;
+    break;
+  case X_ChangeProperty:
+  case X_DeleteProperty: {
+    /* (The window and the property's name are the first two of both.) */
+    xDeletePropertyReq *r = req;
+    if (!LONG_ENOUGH(xDeletePropertyReq) || mine(c, r->window) || is_lent(c, r->window, r->property)) break;
+    if (!is_root(r->window)) return BadAccess;
+    if (!cut_buffer(r->property) || clipboard_refused(c)) return Success;
+    break;
+  }
+  case X_RotateProperties:
+    if (LONG_ENOUGH(xRotatePropertiesReq) && !mine(c, ((xRotatePropertiesReq *)req)->window)) return is_root(((xRotatePropertiesReq *)req)->window) ? Success : BadAccess;
+    break;
+  case X_GetProperty: {
+    xGetPropertyReq *r = req;
+    if (LONG_ENOUGH(xGetPropertyReq) && !mine(c, r->window) && !is_lent(c, r->window, r->property)) r->delete = xFalse;
+    break;
+  }
+  case X_ConvertSelection: {
+    /* (The bridged ones are answered before this, answer_convert_selection, or are the client's by its manifest.) */
+    xConvertSelectionReq *r = req;
+    Selection *s;
+    if (!LONG_ENOUGH(xConvertSelectionReq) || bridged(r->selection) || !(s = selection_of(r->selection)) || s->client == serverClient || one_program(c, s->client)) break;
+    if (r->selection == atom("XdndSelection") && standing(c)->dragged_by == s->client->index) break;
+    return mine(c, r->requestor) ? not_converted(c, r) : BadAccess;
+  }
+  case X_WarpPointer:
+    if (!has_focus(c) && !has_pointer(c)) return Success;
     break;
   case X_ChangeKeyboardMapping:
   case X_SetModifierMapping:
@@ -1976,7 +2168,13 @@ static int confine_core(ClientPtr c, int type) {
 }
 static int guard_core(ClientPtr c) {
   int type = ((xReq *)c->requestBuffer)->reqType, r;
-  if (confined_client(c) && (r = confine_core(c, type)) != GO_ON) return r;
+  if (any_confined) {
+    if (confined_client(c)) {
+      if ((r = confine_core(c, type)) != GO_ON) return r;
+      if (type == X_QueryPointer) return with_keys_unseen(c, core_proc[type]);
+    }
+    if (type == X_ConvertSelection && LONG_ENOUGH(xConvertSelectionReq)) lend_answer((void *)c->requestBuffer);
+  }
   return core_proc[type](c);
 }
 
@@ -2008,13 +2206,26 @@ static int xi_guard(ClientPtr c, int (*proc)(ClientPtr)) {
   void *req = c->requestBuffer;
   DeviceIntPtr dev;
   switch (((xReq *)req)->data) {
-  case X_SendExtensionEvent:
-  case X_GrabDevice:
-  case X_GrabDeviceKey:
-  case X_GrabDeviceButton:
-  case X_SetDeviceFocus:
-  case X_QueryDeviceState:
+  default:
+    /* (What gives input, grabs, sets the focus, or changes a device, its mappings or its properties.) */
     return BadAccess;
+  case X_GetExtensionVersion: case X_ListInputDevices: case X_OpenDevice: case X_CloseDevice: case X_GetSelectedExtensionEvents:
+  case X_ChangeDeviceDontPropagateList: case X_GetDeviceDontPropagateList: case X_GetDeviceMotionEvents: case X_UngrabDevice:
+  case X_UngrabDeviceKey: case X_UngrabDeviceButton: case X_AllowDeviceEvents: case X_GetDeviceFocus: case X_GetFeedbackControl:
+  case X_GetDeviceKeyMapping: case X_GetDeviceModifierMapping: case X_GetDeviceButtonMapping: case X_DeviceBell: case X_GetDeviceControl:
+  case X_ListDeviceProperties: case X_GetDeviceProperty:
+  case X_XIChangeCursor: case X_XISetClientPointer: case X_XIGetClientPointer: case X_XIQueryVersion: case X_XIQueryDevice:
+  case X_XIGetFocus: case X_XIUngrabDevice: case X_XIAllowEvents: case X_XIListProperties:
+  case X_XIGetProperty: case X_XIGetSelectedEvents:
+    break;
+  case X_XIQueryPointer:
+    return with_keys_unseen(c, proc);
+  case X_XIPassiveUngrabDevice:
+    if (!c->swapped && LONG_ENOUGH(xXIPassiveUngrabDeviceReq) && !mine(c, ((xXIPassiveUngrabDeviceReq *)req)->grab_window)) return Success;
+    break;
+  case X_XIWarpPointer:
+    if (!has_focus(c) && !has_pointer(c)) return Success;
+    break;
   case X_SelectExtensionEvent:
     if (c->swapped) return BadAccess;
     if (LONG_ENOUGH(xSelectExtensionEventReq) && !mine(c, ((xSelectExtensionEventReq *)req)->window)) return Success;
@@ -2044,8 +2255,9 @@ static int xi_guard(ClientPtr c, int (*proc)(ClientPtr)) {
 static int guard_xi(ClientPtr c) { return xi_guard(c, xi_proc); }
 static int guard_xi_swapped(ClientPtr c) { return xi_guard(c, xi_swapped); }
 
-/* XKB's requests that change the keyboard (everyone's), Render's picture of a drawable and Composite's requests on a
-   window, for a confined client: what they come to (GO_ON, or the answer). */
+/* XKB's requests that change the keyboard (everyone's), Render's picture of a drawable, Composite's requests on a
+   window, and what of RandR, XFixes and Present changes or tells what is not the client's, for a confined client: what
+   they come to (GO_ON, or the answer). */
 static int confine_ext(ClientPtr c, int major) {
   void *req = c->requestBuffer;
   int minor = ((xReq *)req)->data;
@@ -2064,17 +2276,172 @@ static int confine_ext(ClientPtr c, int major) {
     if (c->swapped || c->req_len < 3) return BadAccess;
     return mine(c, words[minor == X_CompositeCreateRegionFromBorderClip ? 2 : 1]) ? GO_ON : BadAccess;
   }
+  if (major == randr_base)
+    switch (minor) {
+    case X_RRConfigureOutputProperty: case X_RRChangeOutputProperty: case X_RRDeleteOutputProperty: case X_RRCreateMode: case X_RRDestroyMode:
+    case X_RRAddOutputMode: case X_RRDeleteOutputMode: case X_RRSetCrtcTransform: case X_RRSetPanning: case X_RRSetOutputPrimary:
+    case X_RRSetProviderOffloadSink: case X_RRSetProviderOutputSource: case X_RRConfigureProviderProperty: case X_RRChangeProviderProperty:
+    case X_RRDeleteProviderProperty: case X_RRSetMonitor: case X_RRDeleteMonitor: case X_RRCreateLease: case X_RRFreeLease:
+      return BadAccess;
+    }
+  if (major == xfixes_base && (minor == X_XFixesChangeCursorByName || minor == X_XFixesCreatePointerBarrier)) return BadAccess;
+  if (major == present_base && minor == X_PresentSelectInput)
+    return !c->swapped && LONG_ENOUGH(xPresentSelectInputReq) && !mine(c, ((xPresentSelectInputReq *)req)->window) ? BadAccess : GO_ON;
   return GO_ON;
 }
+static int ext_guard(ClientPtr c, int major, int (*proc)(ClientPtr)) {
+  int r;
+  if (confined_client(c) && c->req_len >= 1) {
+    if ((r = confine_ext(c, major)) != GO_ON) return r;
+    if (major == xkb_base && ((xReq *)c->requestBuffer)->data == X_kbGetState) return with_keys_unseen(c, proc);
+  }
+  return proc(c);
+}
 static int guard_ext(ClientPtr c) {
-  int major = ((xReq *)c->requestBuffer)->reqType, r;
-  if (confined_client(c) && c->req_len >= 1 && (r = confine_ext(c, major)) != GO_ON) return r;
-  return ext_proc[major](c);
+  int major = ((xReq *)c->requestBuffer)->reqType;
+  return ext_guard(c, major, ext_proc[major]);
 }
 static int guard_ext_swapped(ClientPtr c) {
-  int major = ((xReq *)c->requestBuffer)->reqType, r;
-  if (confined_client(c) && c->req_len >= 1 && (r = confine_ext(c, major)) != GO_ON) return r;
-  return ext_swapped[major](c);
+  int major = ((xReq *)c->requestBuffer)->reqType;
+  return ext_guard(c, major, ext_swapped[major]);
+}
+
+/* ---- XACE's hooks: what a confined client reaches of what is not its own ---- */
+
+/* A resource looked up, for what the request does with it (dixaccess.h). */
+static void x_resource(CallbackListPtr *list, void *data, void *call) {
+  XaceResourceAccessRec *a = call;
+  Mask may;
+  int request;
+  void *window;
+  if (!confined_client(a->client) || mine(a->client, a->id)) return;
+  request = a->client->majorOp;
+  if (a->rtype == RT_WINDOW) {
+    /* (Properties, events and messages are looked at by name and kind: confine_core, x_property, x_receive, x_send.) */
+    may = DixGetAttrAccess | DixListPropAccess | DixGetPropAccess | DixSetPropAccess | DixListAccess | DixReceiveAccess | DixSendAccess;
+    if (is_root(a->id)) may |= DixAddAccess | DixRemoveAccess;
+    if (request == X_WarpPointer || request == X_UngrabButton) may |= DixReadAccess;
+  }
+  else if (dixLookupResourceByType(&window, a->id, RT_WINDOW, serverClient, DixGetAttrAccess) == Success)
+    /* (An extension's list of who hears of a window, RandR's of the root's say: the window itself was looked at first.) */
+    return;
+  else if (CLIENT_ID(a->id) == 0)
+    /* (The server's own: the default colormap, the root's cursor, visuals, RandR's outputs, SYNC's clocks.) */
+    may = ~(Mask) (DixDestroyAccess | DixWriteAccess);
+  else
+    may = 0;
+  if (a->access_mode & ~may) a->status = BadAccess;
+}
+
+/* The properties of other clients' windows that are read in the ordinary way: XDND's and Motif's of a window dragged
+   over, those a toolkit asks of any window, and a settings manager's. */
+static const char *const public_names[] = {
+  "XdndAware", "XdndProxy", "XdndTypeList", "XdndActionList", "XdndActionDescription", "_MOTIF_DRAG_RECEIVER_INFO", "WM_STATE",
+  "_NET_WM_WINDOW_TYPE", "_NET_FRAME_EXTENTS", "_XSETTINGS_SETTINGS",
+};
+static void x_property(CallbackListPtr *list, void *data, void *call) {
+  XacePropertyAccessRec *a = call;
+  XID id = a->pWin->drawable.id;
+  Atom name = (*a->ppProp)->propertyName;
+  const char *n;
+  if (!confined_client(a->client) || mine(a->client, id) || is_lent(a->client, id, name)) return;
+  if (CLIENT_ID(id) == 0) {
+    if (!cut_buffer(name) || !clipboard_refused(a->client)) return;
+  }
+  else if ((n = NameForAtom(name)))
+    for (size_t i = 0; i < sizeof public_names / sizeof *public_names; i++)
+      if (!strcmp(n, public_names[i])) return;
+  a->status = BadMatch;  /* (as a property that is not there) */
+}
+
+/* Whether the client is dragging: it holds the pointer, with a button down (a press in its window), or did a moment ago. */
+static Bool dragging(ClientPtr c) {
+  DeviceIntPtr p = inputInfo.pointer;
+  GrabPtr g = p ? p->deviceGrab.grab : NULL;
+  CARD32 now = GetTimeInMillis();
+  if (g && p->button && p->button->buttonsDown && one_program(c, clients[CLIENT_ID(g->resource)])) {
+    standing(c)->drag_until = now + DRAG_MS;
+    return TRUE;
+  }
+  return standing(c)->drag_until && (INT32) (standing(c)->drag_until - now) > 0;
+}
+
+/* SendEvent. (Key, button and motion events: send_event_guard.) */
+static Bool may_send(ClientPtr c, WindowPtr w, const xEvent *e) {
+  int type = e->u.u.type & 0177;
+  XID id = w->drawable.id;
+  const char *n;
+  if (mine(c, id)) return TRUE;
+  if (is_root(id))
+    return type == ClientMessage ? mine(c, e->u.clientMessage.window) : type == UnmapNotify ? mine(c, e->u.unmapNotify.window) :
+           type == ConfigureNotify ? mine(c, e->u.configureNotify.window) : type == ConfigureRequest && mine(c, e->u.configureRequest.window);
+  if (type == SelectionNotify) return is_lent(c, id, None);
+  if (type != ClientMessage || !(n = NameForAtom(e->u.clientMessage.u.l.type))) return FALSE;
+  if (!strcmp(n, "XdndStatus") || !strcmp(n, "XdndFinished")) return TRUE;
+  return (!strcmp(n, "XdndEnter") || !strcmp(n, "XdndPosition") || !strcmp(n, "XdndLeave") || !strcmp(n, "XdndDrop")) && dragging(c);
+}
+static void x_send(CallbackListPtr *list, void *data, void *call) {
+  XaceSendAccessRec *a = call;
+  ClientPtr to = wClient(a->pWin);
+  if (!a->client) return;
+  if (confined_client(a->client) && !may_send(a->client, a->pWin, a->events)) {
+    a->status = BadAccess;
+    return;
+  }
+  /* (A drag come over a confined client's window: it may ask for what is dragged.) */
+  if (confined_client(to) && (a->events->u.u.type & 0177) == ClientMessage && a->events->u.clientMessage.u.l.type == atom("XdndEnter"))
+    standing(to)->dragged_by = a->client->index;
+}
+
+/* A drag begins (a program took XdndSelection): it has come over nobody's windows. */
+static void new_drag(void) {
+  for (int i = 1; i < currentMaxClients; i++)
+    if (clients[i]) standing(clients[i])->dragged_by = 0;
+}
+
+/* An event about a window, to a client that selected it. */
+static void x_receive(CallbackListPtr *list, void *data, void *call) {
+  XaceReceiveAccessRec *a = call;
+  XID id;
+  if (!a->client || !confined_client(a->client) || !a->pWin) return;
+  id = a->pWin->drawable.id;
+  if (CLIENT_ID(id) == 0 || mine(a->client, id)) return;
+  switch (a->events->u.u.type & 0177) {
+  case CreateNotify: case DestroyNotify: case UnmapNotify: case MapNotify: case ReparentNotify: case ConfigureNotify: case GravityNotify: case CirculateNotify:
+    return;
+  case PropertyNotify:
+    if (is_lent(a->client, id, a->events->u.property.atom)) return;
+  }
+  a->status = BadAccess;
+}
+
+static void x_client(CallbackListPtr *list, void *data, void *call) {
+  XaceClientAccessRec *a = call;
+  if (confined_client(a->client) && !one_program(a->client, a->target) && (a->access_mode & ~DixGetAttrAccess)) a->status = BadAccess;
+}
+
+/* The server's own settings: its font path, who may connect. */
+static void x_server(CallbackListPtr *list, void *data, void *call) {
+  XaceServerAccessRec *a = call;
+  if (confined_client(a->client) && (a->access_mode & ~DixGetAttrAccess)) a->status = BadAccess;
+}
+
+/* The keys' state (XKB's events, by xkb-state-events.patch, and KeymapNotify). */
+static void x_device(CallbackListPtr *list, void *data, void *call) {
+  XaceDeviceAccessRec *a = call;
+  if ((a->access_mode & DixReadAccess) && a->client && confined_client(a->client) && a->dev && IsKeyboardDevice(a->dev) && !has_focus(a->client) && !has_pointer(a->client))
+    a->status = BadAccess;
+}
+
+/* The first confined client of a server generation: from now the hooks are asked. */
+static void confine_from_now(void) {
+  if (any_confined) return;
+  any_confined = TRUE;
+  if (!XaceRegisterCallback(XACE_RESOURCE_ACCESS, x_resource, NULL) || !XaceRegisterCallback(XACE_PROPERTY_ACCESS, x_property, NULL) ||
+      !XaceRegisterCallback(XACE_SEND_ACCESS, x_send, NULL) || !XaceRegisterCallback(XACE_RECEIVE_ACCESS, x_receive, NULL) ||
+      !XaceRegisterCallback(XACE_CLIENT_ACCESS, x_client, NULL) || !XaceRegisterCallback(XACE_SERVER_ACCESS, x_server, NULL) ||
+      !XaceRegisterCallback(XACE_DEVICE_ACCESS, x_device, NULL))
+    FatalError("Xossys: cannot hold confined clients\n");
 }
 
 /* The desktop gave the keyboard to `to`'s window: any grab a confined client other than `to` holds ends, so that what
@@ -2084,7 +2451,7 @@ static void end_confined_grabs(ClientPtr to) {
   for (DeviceIntPtr d = inputInfo.devices; d; d = d->next) {
     GrabPtr g = d->deviceGrab.grab;
     ClientPtr holder = g ? clients[CLIENT_ID(g->resource)] : NULL;
-    if (holder && holder != to && confined_client(holder)) (*d->deviceGrab.DeactivateGrab)(d);
+    if (holder && confined_client(holder) && !(to && one_program(holder, to))) (*d->deviceGrab.DeactivateGrab)(d);
   }
 }
 
@@ -2099,7 +2466,12 @@ static void note_client(CallbackListPtr *list, void *data, void *call) {
       a.sun_path[0] == 0 && !memcmp(a.sun_path + 1, CONFINED_PEER, sizeof CONFINED_PEER - 1)) {
     const char *name = a.sun_path + sizeof CONFINED_PEER;
     size_t len = n - offsetof(struct sockaddr_un, sun_path) - sizeof CONFINED_PEER;
-    dixSetPrivate(&c->devPrivates, &confined_key, declares_clipboard(name, len) ? CONFINED_CLIPBOARD : CONFINED);
+    struct ucred cred;
+    socklen_t size = sizeof cred;
+    confine_from_now();
+    standing(c)->confined = TRUE;
+    standing(c)->clipboard = declares_clipboard(name, len);
+    standing(c)->pid = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &size) == 0 ? cred.pid : 0;
   }
 }
 
@@ -2133,9 +2505,14 @@ static int wrap_extension(const char *name) {
 static void guard_confined(void) {
   static const int core[] = { X_CreateWindow, X_ReparentWindow, X_ChangeWindowAttributes, X_GrabPointer, X_GrabKeyboard,
     X_GrabButton, X_GrabKey, X_SetInputFocus, X_GrabServer, X_SetSelectionOwner, X_QueryKeymap, X_GetImage, X_CopyArea, X_CopyPlane,
-    X_ChangeKeyboardMapping, X_SetModifierMapping, X_SetPointerMapping };
+    X_ChangeKeyboardMapping, X_SetModifierMapping, X_SetPointerMapping, X_ClearArea, X_PolyPoint, X_PolyLine, X_PolySegment, X_PolyRectangle,
+    X_PolyArc, X_FillPoly, X_PolyFillRectangle, X_PolyFillArc, X_PutImage, X_PolyText8, X_PolyText16, X_ImageText8, X_ImageText16,
+    X_MapSubwindows, X_UnmapSubwindows, X_DestroySubwindows, X_CirculateWindow, X_KillClient, X_ChangeProperty, X_DeleteProperty,
+    X_RotateProperties, X_GetProperty, X_ConvertSelection, X_WarpPointer, X_QueryPointer };
   ExtensionEntry *e;
-  if (!dixRegisterPrivateKey(&confined_key, PRIVATE_CLIENT, 0) || !AddCallback(&ClientStateCallback, note_client, NULL))
+  any_confined = FALSE;  /* (a new generation has no hooks) */
+  memset(lent, 0, sizeof lent);
+  if (!dixRegisterPrivateKey(&confined_key, PRIVATE_CLIENT, sizeof(Standing)) || !AddCallback(&ClientStateCallback, note_client, NULL))
     FatalError("Xossys: cannot mark confined clients\n");
   if (ProcVector[X_SendEvent] != guard_send_event) {
     send_event_proc = ProcVector[X_SendEvent]; ProcVector[X_SendEvent] = guard_send_event;
@@ -2154,6 +2531,9 @@ static void guard_confined(void) {
   xkb_base = wrap_extension(XkbName);
   render_base = wrap_extension(RENDER_NAME);
   composite_base = wrap_extension(COMPOSITE_NAME);
+  randr_base = wrap_extension(RANDR_NAME);
+  xfixes_base = wrap_extension(XFIXES_NAME);
+  present_base = wrap_extension(PRESENT_NAME);
 }
 
 void xossys_shm_init(void);

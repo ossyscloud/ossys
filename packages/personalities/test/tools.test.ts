@@ -106,7 +106,9 @@ describe.skipIf(!ready)("the everyday tools", () => {
       "neomutt -v | head -1; alpine -v 2>&1 | head -1",
       "printf 'From a@b Mon Jan  1 00:00:00 2026\\nFrom: a@b\\nSubject: Hello there\\n\\nbody\\n\\n' > mb",
       "HOME=/tmp TERM=xterm neomutt -n -F /dev/null -f /tmp/mb -e 'set folder=/tmp' -e 'push q'; echo status=$?; grep -c '^Status: O' mb",
+      // (Its temporary files are where confined programs have nothing, unless the user says otherwise: ADR 0178.)
+      "unset TMPDIR; { neomutt -n -F /dev/null -Q tmp_dir; TMPDIR=/tmp neomutt -n -F /dev/null -Q tmp_dir; } | grep -o '= .*'",
     ].join("\n"));
-    expect(shown).toMatch(/^NeoMutt 20260616\n[\s\S]*Alpine 2\.26[\s\S]*Hello there[\s\S]*1 kept, 0 deleted[\s\S]*status=0\n1\n$/);
+    expect(shown).toMatch(/^NeoMutt 20260616\n[\s\S]*Alpine 2\.26[\s\S]*Hello there[\s\S]*1 kept, 0 deleted[\s\S]*status=0\n1\n= "\/tmp\/\.ossys\/neomutt"\n= "\/tmp"\n$/);
   }, 60_000);
 });

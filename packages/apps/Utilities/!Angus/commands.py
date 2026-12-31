@@ -81,11 +81,15 @@ def may_copy(files, size):
 
 
 def is_now(path):
-    """What is at a path: ["file", mode, digest], ["link", where to], ["folder"], ["other"], or None."""
+    """What is at a path: ["file", mode, digest], ["link", where to], ["folder"], ["other"], or None.
+    (OSSys does not say where a link leads that a confined program made, as a command of Angus's is: ADR 0180. It is ["link", None, and what tells it from another].)"""
     try:
         st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
-            return ["link", os.readlink(path)]
+            try:
+                return ["link", os.readlink(path)]
+            except PermissionError:
+                return ["link", None, st.st_ino, st.st_mtime_ns]
         if stat.S_ISDIR(st.st_mode):
             return ["folder"]
         if not stat.S_ISREG(st.st_mode):

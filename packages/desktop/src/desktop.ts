@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isProfileOption, isStoredOption, openBlobCache, parseBarLayout, PROFILE_OPTION, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -30,6 +30,7 @@ import type { Pointing } from "./pointing.ts";
 import type { Touch } from "./touch.ts";
 import { isLines, linesField } from "./lines.ts";
 import { notePasted } from "./pasted.ts";
+import { keepViewerSize, viewerSize, type Size } from "./viewer-sizes.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -631,7 +632,7 @@ export class Desktop {
    * Whose each window is (ADR 0135): what the Wimp module said of its owner, and the marks drawn from it: in its title
    * bar, at its corner while it has none, and the frame of a system window asking a secret. Never anything the program said.
    */
-  readonly #owners = new Map<number, { owner: Owner | null; bar: HTMLElement; corner?: HTMLElement; ring?: HTMLElement }>();
+  readonly #owners = new Map<number, { owner: Owner | null; bar: HTMLElement; corner?: HTMLElement }>();
   /** Whether the theme in effect has been tried on probe windows (marksSurvive), or waits for the desktop to be shown. */
   #marksTried = false;
   /** The last press on the page: when, and in which window (none: elsewhere). */
@@ -682,7 +683,7 @@ export class Desktop {
   /** What desktop.window-shadows says ("" for the style's own: Modern on, Classic off). */
   #shadowsOption = "";
   /** For a window whose toggle size icon has made it large: where it was, and its size, to put back. */
-  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number } }>();
+  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number }; viewer?: { path: string; size: Size | undefined } }>();
   #nextGroup = 1;
   /**
    * Workspaces: how many (desktop.workspaces, else 4 in Modern and 1 in
@@ -1076,6 +1077,8 @@ export class Desktop {
         terminal: (window) => this.#open.get(id(window))?.terminal ?? null,
         windows: () => [...this.#open.values()].map((w) => w.el),
         resized: (window) => this.#resizers.get(id(window))?.(),
+        moved: (window, sized) => { if (sized) this.#resizers.get(id(window))?.(); this.#changed(id(window)); },
+        fitForm: (window) => this.#fitForm(window),
         switcher: () => this.#tapSwitcher(),
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
@@ -1084,6 +1087,18 @@ export class Desktop {
       // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
       this.#themeChanged();
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
+  }
+
+  /**
+   * Larger title bars, menus, tabs, scroll bars and rows (#desktop[data-large], page.css): the option desktop.large-furniture,
+   * "on" or "off", or unset as the device has it, which is so where the main pointer is a finger. (A phone has them always.)
+   */
+  #furniture(): void {
+    const said = this.#options.get("desktop.large-furniture"), large = said === "on" || (said !== "off" && matchMedia("(pointer: coarse)").matches);
+    if (large === this.#root.hasAttribute("data-large")) return;
+    this.#root.toggleAttribute("data-large", large);
+    for (const id of this.#open.keys()) this.#holdLeast(id);
+    this.#touch?.refit();
   }
 
   /** The window that fills the screen, if any (set-full-screen, desktop 0.43.0, ADR 0172). */
@@ -1150,13 +1165,14 @@ export class Desktop {
     }, { capture: true, passive: true });
     const coarse = matchMedia("(pointer: coarse)");
     if (coarse.matches) this.#fingers();
-    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); });
+    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); this.#furniture(); });
+    this.#furniture();
     root.dataset.style = "classic";
     root.dataset.windowShadows = "off";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
     // (A browser told that it has seen the Welcome window, as the tests' configuration tells theirs, has: !Welcome.)
     if (!this.#options.has("welcome.seen") && localStorage.getItem("ossys-welcome") === "seen") this.#options.set("welcome.seen", "on");
-    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (typeof name === "string") this.#unsaved.add(name); } catch { /* none kept */ }
+    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (this.#options.has(name)) this.#unsaved.add(name); } catch { /* none kept */ }
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
     window.addEventListener("keydown", (event) => {
@@ -1335,7 +1351,7 @@ export class Desktop {
     // window took them, and Back (an entry of the page's own put under the history once the user has pressed
     // something: browsers pass over one put there before) are asked about with no question of the browser's.
     // (Unset, it is on once a finger has pressed: a phone's Back and its gestures leave a page too easily.)
-    const guarded = () => (this.#options.get("desktop.ask-leaving") ?? (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
+    const guarded = () => (this.#options.get("desktop.ask-leaving") || (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
     const leaving = (how: string) => { this.#leaving = `${how} ${Date.now()}`; this.#send({ type: "hotkey", name: `leaving ${this.#leaving}` }); };
     window.addEventListener("beforeunload", (event) => { if (guarded()) { event.preventDefault(); setTimeout(() => leaving("close"), 300); } });
     window.addEventListener("keydown", (event) => {
@@ -1594,6 +1610,7 @@ export class Desktop {
     for (const [w] of this.#restacked) this.#open.get(w)!.el.style.zIndex = String(++this.#top);
     if (l.workspace > 0 && l.workspace !== Number(win.el.dataset.workspace ?? 0)) this.#moveToWorkspace(id, l.workspace);
     if (l.text) win.terminal?.write(new TextEncoder().encode(`${l.text.replace(/\n/g, "\r\n")}\r\n`));
+    this.#touch?.placed(win.el);
     // (Windows that were tabs of one frame share one again, as they were.)
     if (l.group > 0) this.#regroup(id, l);
     if (l.iconised) this.#iconise(id);
@@ -1701,7 +1718,7 @@ export class Desktop {
         // (Nor this: whether a start the user waits for is under way.)
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
-        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.device" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
         // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
         if (command.name === "system.leave") {
           if (command.value !== this.#leaving || !command.value) return;
@@ -1718,12 +1735,13 @@ export class Desktop {
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
           return;
         }
-        this.#options.set(command.name, command.value);
         // (Marked unsaved first: a tab that ends between the two writes then has the name marked, never the value unmarked.)
-        if (isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
+        // (Not one set to what it was, as the Wimp module has it too.)
+        if (this.#options.get(command.name) !== command.value && isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
           this.#unsaved.add(command.name);
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
         }
+        this.#options.set(command.name, command.value);
         try { localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options])); } catch { /* kept for this session only */ }
         this.onOptionsStored?.([...this.#options]);
         this.#applyOption(command.name, command.value);
@@ -1764,6 +1782,7 @@ export class Desktop {
         return;
       }
       case "sprites": return this.#addSprites(command.sprites, command.system ? "system" : "applied");
+      case "profile": return this.#useProfile(command.profile, command.values);
       case "supply": {
         // Files a program hands over, a piece at a time (a call carries at most a mebibyte): taken when the last has come.
         const set = this.#supplying.get(command.what) ?? { files: new Map<string, Uint8Array[]>(), bytes: 0 };
@@ -2056,7 +2075,10 @@ export class Desktop {
         return;
       case "window-help": {
         const win = this.#open.get(command.id);
-        if (win) win.el.dataset.help = command.text;
+        if (!win) return;
+        win.el.dataset.help = command.text;
+        // (The Filer says a new viewer's folder after its toolbar and before its items: it is given its size before it is filled.)
+        if (!win.sized) this.#keptSize(command.id, win);
         return;
       }
       case "notify": return this.#notices.show(command);
@@ -2350,6 +2372,29 @@ export class Desktop {
   /** The stored options changed since the Filer last wrote the Choices files, for the Wimp module to be told at the start (UNSAVED_OPTION). */
   unsavedOption(): [string, string] { return [UNSAVED_OPTION, [...this.#unsaved].join("\n")]; }
 
+  /**
+   * Another profile is in use (ADR 0182): its options and its name kept in one write, so that a tab lost at any moment has
+   * one profile or the other whole; then the look, once. (Nothing changed here in the profile left waits by now: the Wimp
+   * module sees to that, or the profile is gone and what waited goes with it.)
+   */
+  #useProfile(profile: string, values: [string, string][]): void {
+    const waited = [...this.#unsaved].filter(isProfileOption);
+    for (const name of waited) this.#unsaved.delete(name);
+    for (const [name, value] of values) if (value) this.#options.set(name, value); else this.#options.delete(name);
+    if (profile) this.#options.set(PROFILE_OPTION, profile); else this.#options.delete(PROFILE_OPTION);
+    try {
+      localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options]));
+      if (waited.length) localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved]));
+    } catch { /* kept for this session only */ }
+    this.onOptionsStored?.([...this.#options]);
+    // (First what several of them go by together, so that no window leaves its frame or its workspace on the way.)
+    this.#modern = this.#options.get("desktop.style") === "Modern";
+    this.#tabsOption = this.#options.get("windows.tabs") ?? "";
+    this.#workspacesOption = this.#options.get("desktop.workspaces") ?? "";
+    for (const [name, value] of values) this.#applyOption(name, value);
+    void this.#look();
+  }
+
   /** The options kept from earlier sessions, for the Wimp module to be told at the start. */
   storedOptions(): [string, string][] {
     // (Not stored: what this browser can frame, for !Browse to choose how to show a page.)
@@ -2394,6 +2439,7 @@ export class Desktop {
         return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
       case "sound.beep": this.#beep = value === "on"; return;
+      case "desktop.large-furniture": return this.#furniture();
       case "windows.textures": root.classList.toggle("no-textures", value === "off"); return;
       // The desktop style: the one place on the page that style-dependent behaviour looks.
       case "desktop.style":
@@ -2432,8 +2478,10 @@ export class Desktop {
       case "display.scale":
         this.#scale = Math.min(3, Math.max(0.5, (parseInt(value, 10) || 100) / 100));
         root.style.setProperty("zoom", String(this.#scale));
+        this.#touch?.measure();
         // Forms stay all on the screen at the new size, as when they opened (Configure's Zoom is in a tall pane).
         for (const { el } of this.#open.values()) if (el.dataset.kind === "form") { this.#fitForm(el); this.#keepInRoom(el); }
+        this.#touch?.refit();
         return this.#themeChanged();
     }
   }
@@ -2676,7 +2724,7 @@ export class Desktop {
       // rest are the row at the foot.)
       const here = c.kind === "button" && c.options?.[0] === "here", before = body.lastElementChild as HTMLElement | null;
       // (And "between": the buttons stand in a column between the control listed before them and the one after, the
-      // three side by side: two lists, and what moves a row from one to the other.)
+      // three kept together as one row of the form (the page's sheet stacks them): two lists, and what moves a row from one to the other.)
       const open = before?.classList.contains("side-by-side") && before.dataset.open === "1" ? before : null;
       if (c.kind === "button" && c.options?.[0] === "between" && before) {
         el.classList.add("here");
@@ -3083,8 +3131,8 @@ export class Desktop {
   /** A window's frame: title bar, close button, resize corner. `resized` is called as its content changes size. */
   /**
    * What the Wimp module (or the page, for its own windows) says of a window's owner, drawn in its marks (ADR 0135):
-   * the title bar's always, the corner's while it has no title bar, and for a system window asking a secret its frame,
-   * which also holds it above every program's window while it has the keyboard.
+   * the title bar's always, the corner's while it has no title bar, and a system window
+   * asking a secret is held above every program's window while it has the keyboard.
    */
   #setOwner(id: number, owner: Owner, who?: number): void {
     const marks = this.#owners.get(id);
@@ -3094,10 +3142,6 @@ export class Desktop {
     if (who !== undefined) this.#ownerWho.set(id, who);
     drawOwner(marks.bar, owner);
     if (marks.corner) drawOwner(marks.corner, owner);
-    const win = this.#open.get(id);
-    if (owner.system && owner.secret) {
-      if (!marks.ring) { marks.ring = ownerHost("ring"); win?.el.append(marks.ring); }
-    } else if (marks.ring) { marks.ring.remove(); delete marks.ring; }
     this.#placeMarks(id);
     this.#full.redraw(id);
     this.#holdSecret();
@@ -3130,8 +3174,8 @@ export class Desktop {
   ownerOf(id: number): string { return ownerWords(this.#owners.get(id)?.owner ?? null); }
 
   /**
-   * Tries the theme in effect on probe windows (marksSurvive, owner-mark.ts): one under which a window's mark or the
-   * frame of a system window asking a secret cannot be seen is not kept, the page's own look taking its place, and
+   * Tries the theme in effect on probe windows (marksSurvive, owner-mark.ts): one under which a window's mark
+   * cannot be seen is not kept, the page's own look taking its place, and
    * the user is told. Tried again when the desktop is first shown, if it was not shown when the theme came.
    */
   #tryMarks(name: string): void {
@@ -3213,10 +3257,13 @@ export class Desktop {
         Object.assign(content.style, { width: was.width, height: was.height });
         if (was.width === "") { const win = this.#open.get(id); if (win) this.#fit(win, was.outer.w, was.outer.h); }
         this.#was.delete(id);
+        // (A directory viewer put back: what was remembered of its folder before is too.)
+        if (was.viewer) keepViewerSize(was.viewer.path, was.viewer.size);
       } else {
         // (The size is noted in pixels: a terminal has no set size until it is first resized.)
         const now = getComputedStyle(content);
-        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight } });
+        const path = this.#viewerPath(id);
+        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight }, viewer: path === null ? undefined : { path, size: viewerSize(path) } });
         const extra = { w: el.offsetWidth - content.clientWidth, h: el.offsetHeight - content.clientHeight };
         // Icons and tables grow only as far as it takes to show everything; the rest fill the desktop.
         const fits = kind === "icons" || kind === "table";
@@ -3228,6 +3275,7 @@ export class Desktop {
         if ((!fits && !most) || el.offsetLeft + want.w + extra.w > this.#windows.clientWidth || el.offsetTop + want.h + extra.h > this.#windows.clientHeight) Object.assign(el.style, { left: "0px", top: "0px" });
         content.style.width = `${want.w}px`;
         content.style.height = `${want.h}px`;
+        if (path !== null) keepViewerSize(path, want);
       }
       requestAnimationFrame(() => { resized(); this.#changed(id); });
       // The button took the keyboard when it was pressed: give it back to the window.
@@ -3258,7 +3306,10 @@ export class Desktop {
       if (due) return;
       due = true;
       requestAnimationFrame(() => { due = false; resized(); });
-    }, el, content);
+    }, el, content, () => {
+      const path = this.#viewerPath(id);
+      if (path !== null) keepViewerSize(path, { w: parseFloat(content.style.width), h: parseFloat(content.style.height) });
+    });
     // (A window made smaller than its title bar's tools, or its toolbar's widest control, is widened once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
     return el;
@@ -4781,6 +4832,31 @@ export class Desktop {
     if (!pinboard && !win.sized) { win.sized = true; this.#firstSize(id, win, items.length); }
   }
 
+  /** The folder a directory viewer in a window of its own shows (its help is the whole path); null for any other window, and for a tab. */
+  #viewerPath(id: number): string | null {
+    const win = this.#open.get(id), path = win?.el.dataset.help;
+    return win?.el.dataset.kind === "icons" && !win.group && path?.startsWith("/") ? path : null;
+  }
+
+  /**
+   * A new viewer of a folder whose viewer the user has sized opens at that size, in place of its first size: no larger
+   * than the desktop (what is remembered stays as it is), and moved up or left if it would not be all on it.
+   */
+  #keptSize(id: number, win: Win): void {
+    const path = this.#viewerPath(id), { el, content } = win;
+    if (path === null || this.#touch?.small || content.style.height !== "" || el.hidden) return;
+    const size = viewerSize(path, true);
+    if (!size) return;
+    win.sized = true;
+    const now = getComputedStyle(content), room = { w: this.#windows.clientWidth, h: this.#windows.clientHeight };
+    const extra = { w: el.offsetWidth - parseFloat(now.width), h: el.offsetHeight - parseFloat(now.height) };
+    content.style.width = `${Math.max(MIN_WIDTH, Math.min(size.w, room.w - extra.w))}px`;
+    content.style.height = `${Math.max(MIN_HEIGHT, Math.min(size.h, room.h - extra.h))}px`;
+    el.style.left = `${Math.max(0, Math.min(el.offsetLeft, room.w - el.offsetWidth))}px`;
+    el.style.top = `${Math.max(0, Math.min(el.offsetTop, room.h - el.offsetHeight))}px`;
+    requestAnimationFrame(() => { this.#resizers.get(id)?.(); this.#changed(id); });
+  }
+
   /**
    * A viewer's first size: as tall as its items need, when the desktop has the room below where it opened (as RISC OS's
    * Filer opens a directory). Only when nothing has sized it (a tab's frame, a session's place), and it is not asked
@@ -5063,8 +5139,8 @@ export class Desktop {
           // opened on the other side if it would run off the left or the right.
           const place = () => {
             const led = el.querySelector<HTMLElement>(":scope > .menu-panel, :scope > .menu-info");
-            // (On a phone a submenu opens within its menu, page.css, which is moved up to hold it.)
-            if (this.#touch?.small) { menuFits(menu); return; }
+            // (On a phone, and in a menu a tablet has no room for, a submenu opens within its menu, page.css, which is moved up to hold it.)
+            if (this.#menu?.hasAttribute("data-within")) { menuFits(menu); return; }
             if (!led || led.offsetParent === null) return;
             Object.assign(led.style, { top: "", left: "", right: "" });
             const edge = this.#root.getBoundingClientRect();
@@ -5098,6 +5174,9 @@ export class Desktop {
     // a choice is not the window losing the keyboard, and typing goes on there after it.)
     menu.addEventListener("mousedown", (event) => { if (!(event.target as HTMLElement).closest("input")) event.preventDefault(); });
     this.#root.append(menu);
+    // (A phone's menu is no taller than the screen and holds its submenus: page.css. So is a tablet's that would not fit.)
+    const row = menu.querySelector<HTMLElement>(".entry")?.offsetHeight ?? 0, high = this.#root.clientHeight;
+    menu.toggleAttribute("data-within", !!this.#touch?.coarse && (this.#touch.small || menu.offsetHeight > high || [...menu.querySelectorAll(".menu-panel")].some((p) => p.childElementCount * row > high)));
     // Where the button was pressed, moved in if it would run off the screen. Near the right
     // edge, submenus open to the left.
     // A menu from the icon bar sits above the bar, as on RISC OS.
@@ -5118,6 +5197,7 @@ export class Desktop {
     if (again) return;
     const menu = document.createElement("div");
     menu.className = "menu-panel menu";
+    menu.toggleAttribute("data-within", this.#touch?.small === true);
     menu.setAttribute("role", "menu");
     menu.dataset.for = select.dataset.name ?? "";
     const heading = document.createElement("div");
@@ -5229,7 +5309,7 @@ export class Desktop {
   }
 
   /** Follows a drag that starts on `handle`, reporting how far the pointer has moved. */
-  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win): void {
+  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win, done?: () => void): void {
     handle.addEventListener("pointerdown", (down) => {
       if (down.button !== 0 || (down.target as HTMLElement).closest("button")) return;
       down.preventDefault();
@@ -5237,11 +5317,13 @@ export class Desktop {
       if (this.#touch?.small) return;
       const from = { left: win.offsetLeft, top: win.offsetTop, width: sized.clientWidth, height: sized.clientHeight };
       handle.setPointerCapture(down.pointerId);
-      const onMove = (e: PointerEvent) => move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from);
+      let moved = false;
+      const onMove = (e: PointerEvent) => { moved = true; move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from); };
       const end = () => {
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
+        if (moved) done?.();
         this.refocus();
       };
       handle.addEventListener("pointermove", onMove);

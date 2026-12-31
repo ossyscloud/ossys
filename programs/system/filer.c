@@ -13,6 +13,7 @@
        filer backdrop [<picture> [--scaled|--tiled|--centred] | --texture <name> | --none]
                                            the desktop's background: say what it is, or set it
        filer pin <path> [<x> <y>]          pin it on the pinboard     filer unpin <path>     filer pins
+       filer profile list | use <profile> | new <name> | copy <profile> <name> | rename <profile> <name> | delete <profile>
 
    An application's !Boot is a shell script of these. The command itself does nothing but pass
    its words to the running Filer, over the local socket "@ossys-filer" (an abstract name), as

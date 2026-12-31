@@ -29,7 +29,7 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(windows(page)).toHaveCount(0);
   await expect(page.locator('#iconbar .icon[data-icon-name="OSSys"]')).toBeVisible();
   // The Supervisor started the desktop and is waiting at its prompt behind it.
-  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
+  await expect(page.locator("#console-text")).toHaveText(/^OSSys v[0-9.]+(_\d+)? supervisor\n\n\*$/);
 });
 
 // ADR 0135: every window carries whose it is, drawn by the page from the kernel's account; a program that calls its
@@ -50,19 +50,18 @@ test("whose each window is: a program's window carries its own name, Sign in by 
   const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Sign in$/ }) });
   const cover = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: /^Cover$/ }) });
   await expect(mark(form)).toHaveAttribute("aria-label", "Window of signin.py, a program of yours", { timeout: 30_000 });
-  // (One mark, no frame: a ring is a second.)
   await expect(form.locator("ossys-owner")).toHaveCount(1);
   // The canvas's own drawing, all of it black, is under its mark: the mark is what is at its middle.
   await expect(mark(cover)).toHaveAttribute("aria-label", "Window of signin.py, a program of yours");
   const atMark = await mark(cover).evaluate((host) => { const r = host.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host; });
   expect(atMark).toBe(true);
-  // Configure's Network pane asks a token: the system asking a secret, with its frame, held above the program's windows.
+  // Configure's Network pane asks a token: the system asking a secret, held above the program's windows.
   await term.locator(".titlebar .title").click();
   await page.keyboard.insertText("'/apps/!Configure/!Run' Network &");
   await page.keyboard.press("Enter");
   const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Network configuration$/ }) });
   await expect(mark(pane)).toHaveAttribute("aria-label", "Window of OSSys: Configure", { timeout: 60_000 });
-  await expect(pane.locator("ossys-owner")).toHaveCount(2);
+  await expect(pane.locator("ossys-owner")).toHaveCount(1);
   await pane.locator('input[data-name="network.token"]').click();
   expect(Number(await pane.evaluate((el) => el.style.zIndex))).toBeGreaterThan(Number(await cover.evaluate((el) => el.style.zIndex)));
   // The window switcher says whose each window is in the same words.
@@ -788,7 +787,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeVisible();
-  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.5\.2(_\d+)?$/]);
+  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: [0-9.]+(_\d+)?$/]);
   // Sessions are kept in /home: with /home in memory only, Suspend... says so instead of asking for a name.
   await page.locator('.menu .entry[data-text="Suspend..."]').click();
   await expect(box(page)).toContainText("while /home is in memory only");
@@ -943,6 +942,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
     expect(await sh(page, term, "mkdir '!Wait' && printf '#!/bin/sh\\necho ran >> /tmp/proj/ran\\nexec sleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run'")).toBe("");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
+    expect(await sh(page, term, "ln -s $'\\001\\002notes.txt' guest")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
     // kept of its window, the picture among it, makes it again at the resume.)
@@ -1230,6 +1230,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(textOf(again)).toContainText(`done-go pid-${pid}`, { timeout: 20_000 });
     await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
     expect(await sh(page, again, "pwd; readlink link")).toBe("/tmp/proj\nnotes.txt\n");
+    // (A link marked as a confined program's is one again: ADR 0180.)
+    expect(await sh(page, again, "readlink guest; stat -c '%a %s' guest link")).toBe("notes.txt\n1777 9\n777 9\n");
     // (A terabyte's holes were kept by their sizes alone, not read through, and are holes again round the four bytes written.)
     expect(await sh(page, again, "stat -c '%s %b' sparse; dd if=sparse bs=1M skip=500000 count=1 2>/dev/null | head -c 4; echo")).toBe("1099511627776 128\ndeep\n");
     // /run's files are kept as /tmp's are.
@@ -2133,7 +2135,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   const before = (await page.locator("#console-text").textContent()) ?? "";
   await page.keyboard.type("supervisor");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
+  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v[0-9.]+(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
   await expect(textOf(term)).toHaveText(/\/home {14}ramfs {10}MemFS\n[^]*\*$/);
@@ -2376,7 +2378,7 @@ test("!Configure sets the desktop up: panes with Default, Cancel and Set; settin
   await item(viewer(page, "/apps"), "!Configure").dblclick();
   const config = viewer(page, "Configuration");
   // (A personality's own section, which a component in the image may bring, comes after System: none is assumed.)
-  await expect(config.locator(".window-text")).toHaveText(/^Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nNetwork\nStorage\nAngus\nScheduled tasks\nCheckpointing\nSystem\n(?:[^\n]+\n)*?Terminal\nCPU load\nTask list\nClock\nMail$/, { timeout: 60_000 });
+  await expect(config.locator(".window-text")).toHaveText(/^Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nProfiles\nNetwork\nStorage\nAngus\nScheduled tasks\nCheckpointing\nSystem\n(?:[^\n]+\n)*?Terminal\nCPU load\nTask list\nClock\nMail$/, { timeout: 60_000 });
   const pane = page.locator('.window[data-kind="form"]');
   const backdrop = () => page.locator("#desktop").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await backdrop()).toBe("rgb(138, 138, 138)");
@@ -3492,14 +3494,14 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no OpenGL\))/);
   // What's new: a link beside the version, and an entry of the menu, each opening the release notes in a new tab at this
   // version's release (the development server's page shows what is not yet released too).
-  await expect(entry.locator(".menu-info a").first()).toHaveAttribute("href", /\/changelog\.html#1\.5$/);
+  await expect(entry.locator(".menu-info a").first()).toHaveAttribute("href", /\/changelog\.html#[0-9.]+$/);
   // And the Source code page and the page's notices of others' work (ADR 0111), links alike.
   await expect(entry.locator(".menu-info a").nth(1)).toHaveAttribute("href", /\/source\.html$/);
   await expect(entry.locator(".menu-info a").nth(2)).toHaveAttribute("href", /\/THIRD-PARTY-NOTICES\.txt$/);
   const tab = page.context().waitForEvent("page");
   await page.locator('.menu .entry[data-text="What\'s new..."]').click();
   const notes = await tab;
-  await expect(notes).toHaveURL(/\/changelog\.html#1\.5$/);
+  await expect(notes).toHaveURL(/\/changelog\.html#[0-9.]+$/);
   await expect(notes.locator("h1")).toHaveText("What's new in OSSys");
   await expect(notes.locator("h2.unreleased")).toContainText("not yet released");
   await notes.close();
@@ -3953,9 +3955,11 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // Two lists: those enabled, with Disable greyed until a row that may be disabled is chosen (never POSIX's), and those disabled.
   const row = (list: string, text: RegExp) => pane.locator(`input[data-name="${list}"]`).and(pane.locator("label", { hasText: text }).locator("input"));
   const disable = pane.locator('button[data-name="pers-disable"]');
-  await expect(row("pers-on", /^POSIX programs \(1\.5\.2\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
+  await expect(row("pers-on", /^POSIX programs \([0-9.]+\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
+  // (The lists are one above the other, their rows wrapping: the pane is no wider than the other sections'.)
+  expect((await pane.boundingBox())!.width).toBeLessThan(600);
   const enabled = pane.locator("fieldset.control.radio").first();
   // A row clicked is answered by the pane's owner, which sets the form's controls out again some tens of milliseconds
   // later: the lists are new elements then. `answered` waits for that, by a mark on the list that was there. Without

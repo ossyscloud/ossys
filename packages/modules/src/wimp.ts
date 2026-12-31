@@ -2,10 +2,10 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopChoosingImpl, type DesktopPointingImpl, type DesktopSight, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, type BarPlace, type Caller, type DesktopChoosingImpl, type DesktopControl, type DesktopDetail, type DesktopError, type DesktopEvent, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopHandedOver, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopKeys, type DesktopKind, type DesktopPlacedControl, type DesktopPointingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopRow, type DesktopSight, type DesktopTerminalStyle, type DesktopTypingImpl, type DesktopWindow, type DesktopWindowImpl, type DesktopWindowText, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
-import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
 import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
@@ -185,7 +185,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.64.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.65.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -248,8 +248,10 @@ export default {
     let nextId = 1;
     // A session's programs (pids from SESSION_PIDS) number their windows and icons from SESSION_NUMBERS,
     // apart from boot's: a frozen program's are made again under theirs at a resume, above any made since.
-    let sessionId = SESSION_NUMBERS;
-    const numberFor = (owner: number) => (owner >= SESSION_PIDS ? sessionId++ : nextId++);
+    // (From a thousand for each pid up to the first such program's: pids begin at a number of the run's own, so what was
+    // opened in one run before a session's resume there has not the numbers of what was frozen in another.)
+    let sessionId = 0;
+    const numberFor = (owner: number) => (owner < SESSION_PIDS ? nextId++ : (sessionId ||= SESSION_NUMBERS + (owner % 1_000_000) * 1000, sessionId++));
     const queues = new Map<number, Queue>();
     const queue = (owner: number): Queue => {
       let q = queues.get(owner);
@@ -1296,7 +1298,7 @@ export default {
           return;
         }
         if (e.type === "system") {
-          if (e.name === "system.graphics" || e.name === "system.power") {
+          if (e.name === "system.graphics" || e.name === "system.power" || e.name === DEVICE_OPTION) {
             pageFound.set(e.name, e.value);
             pageHeard.get(e.name)?.(e.value);
           }
@@ -1701,6 +1703,21 @@ export default {
       return true;
     };
 
+    /** Options have been set, all of them stored by now: what follows here from some of them, and their watchers told. `counted` and `was`: the workspaces and the style before. */
+    const optionsTold = (names: string[], counted: number, was: ReturnType<typeof styleOf>) => {
+      // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
+      if (workspaces() !== counted) {
+        workspace = Math.min(workspace, workspaces() - 1);
+        tellWorkspace();
+      }
+      placeIconised();
+      for (const name of names) if (name !== "desktop.style") optionSet(name);
+      if (!names.includes("desktop.style")) return;
+      // (Presets and the bar's layout are never set by a style, but while one is unset it reads as the style's.)
+      if (styleOf(options.get("desktop.style") ?? "") !== was) for (const unset of [...Object.keys(STYLE_DEFAULTS[was]!), BAR_LAYOUT]) if (!options.get(unset) && !names.includes(unset)) optionSet(unset);
+      optionSet("desktop.style");
+    };
+
     /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
     const isFiler = async (caller: Caller) => caller.kind !== "process" || (await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id);
     /** What the Filer started each program as (STARTED_OPTION): the words, tabs between. */
@@ -1783,6 +1800,8 @@ export default {
       return { report, resume, shells, programs, inShells, servers, ordinary, windows: kept.map((w) => ({ id: w.number, task: taskNames.get(w.owner) ?? "?", kind: w.kind, shell: w.shell })) };
     };
 
+    /** What became of each tree of a thaw, for the Filer: "<pid> thawed", or "<pid> <why>\t<its programs>", a line each. */
+    const treesSaid = (trees: Thawed["trees"]) => trees.map((t) => (t.why ? `${t.root} ${oneLine(t.why)}\t${oneLine((t.names ?? []).join(", "))}` : `${t.root} thawed`)).join("\n");
     /** The services declared (none if the Services module is not there). */
     const serviceList = async (): Promise<SystemServiceInfo[]> => {
       try { return await (await ctx.lookup("ossys:system/services@0.2")).listAsync(); } catch { return []; }
@@ -2664,14 +2683,15 @@ export default {
             : name === "system.update" ? (updateReady ? "ready" : updateCheck)
             // (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.)
             // (And whether it is on battery: "mains", "battery", or "unknown" where the browser does not say.)
-            : name === "system.graphics" || name === "system.power" ? fromPage(name)
+            : name === "system.graphics" || name === "system.power" || name === DEVICE_OPTION ? fromPage(name)
             : name === "system.reduced-motion" ? reducedMotion()
             : name === "display.density" ? density
             : name === "system.account" ? account
             // (The system's version and build: a suspended session's processes resume exactly only on the same.)
             : name === "system.version" ? OSSYS_VERSION
             // (Every stored option, as the two files of $CHOICES keep them.)
-            : name === CHOICES_OPTION ? JSON.stringify(choicesOf(options))
+            : name === CHOICES_OPTION ? JSON.stringify(choicesOf(options, options.has(PROFILE_OPTION)))
+            : name === PROFILE_OPTIONS_OPTION ? JSON.stringify(Object.fromEntries(PROFILE_OPTIONS.map((n) => [n, options.get(n) ?? ""])))
             : name === UNSAVED_OPTION ? [...unsaved].join("\n")
             // (What the style in use sets an option to, for Configure's Default.)
             : name.startsWith("style.") ? STYLES[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? STYLE_DEFAULTS[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? ""
@@ -2737,13 +2757,32 @@ export default {
             if (name === "system.notifications") return display?.send({ type: "option", name, value });
             // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
             if (name === "system.sessions-kept") return display?.send({ type: "option", name, value });
-            // Not an option to keep either: the Filer has written the Choices files whole, holding this text of system.choices.
+            // Not an option to keep either: the Filer has written the Choices files, with what this part of system.choices holds.
             // What it holds as it is now is saved; the page is told which names, and forgets them too.
             if (name === SAVED_OPTION) {
-              const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "");
+              const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "", options.has(PROFILE_OPTION));
               if (saved.length === 0) return;
               for (const n of saved) unsaved.delete(n);
               display?.send({ type: "option", name, value: saved.join("\n") });
+              return;
+            }
+            // (And another profile, chosen: the Filer's alone to say, once what was changed here is in the file of the one
+            // left. Nothing changes while some of it is not, unless that profile is gone. It reads system.profile to know.)
+            if (name === PROFILE_USE_OPTION) {
+              const use = profileUseOf(value);
+              if (!use || !(await isFiler(caller))) return;
+              const waiting = [...unsaved].filter(isProfileOption);
+              if (waiting.length > 0 && !use.dropped) return;
+              for (const n of waiting) unsaved.delete(n);
+              const counted = workspaces(), was = styleOf(options.get("desktop.style") ?? "");
+              const changed = [...use.options].filter(([n, v]) => (options.get(n) ?? "") !== v);
+              for (const [n, v] of use.options) if (v) options.set(n, v); else options.delete(n);
+              if (use.profile) options.set(PROFILE_OPTION, use.profile); else options.delete(PROFILE_OPTION);
+              if (display) display.options = [...options];
+              screen({ type: "profile", profile: use.profile, values: changed });
+              optionsTold(changed.map(([n]) => n), counted, was);
+              for (const heard of display?.optionListeners ?? []) for (const [n, v] of changed) heard(n, v);
+              optionSet(PROFILE_OPTION);
               return;
             }
             // Read-only names: what modules and the page say, and what reads differently, are never stored,
@@ -2752,8 +2791,9 @@ export default {
             const counted = workspaces();
             const motion = reducedMotion();
             const was = styleOf(options.get("desktop.style") ?? "");
+            // (Set to what it was is no change: another browser's newer value in the file is not written over for it.)
+            if (!options.has(name) || options.get(name) !== value) unsaved.add(name);
             options.set(name, value);
-            unsaved.add(name);
             // The host's copy is what modules without a desktop read (the Net module reads network.*).
             if (display) display.options = [...options];
             // A style sets its own theme and nothing else: its presets are only what is read while they are unset, so
@@ -2761,8 +2801,8 @@ export default {
             const presets = name === "desktop.style" ? Object.entries(STYLES[styleOf(value)]!) : [];
             if (name === "desktop.style") {
               for (const [preset, to] of presets) {
+                if (options.get(preset) !== to) unsaved.add(preset);
                 options.set(preset, to);
-                unsaved.add(preset);
                 display?.send({ type: "option", name: preset, value: to });
               }
               if (display) display.options = [...options];
@@ -2771,16 +2811,7 @@ export default {
             // (A program started as soon as this returns has the new zone: the page answers with its rule.)
             if (name === "time.zone" && display) await new Promise<void>((heard) => { zoneHeard = heard; setTimeout(heard, 1000); });
             if (name === "video.browser-decoder") await setVideoDecoder();
-            // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
-            if (workspaces() !== counted) {
-              workspace = Math.min(workspace, workspaces() - 1);
-              tellWorkspace();
-            }
-            placeIconised();
-            for (const [preset] of presets) optionSet(preset);
-            // (Presets and the bar's layout are never set by a style, but while one is unset it reads as the style's.)
-            if (name === "desktop.style" && styleOf(value) !== was) for (const unset of [...Object.keys(STYLE_DEFAULTS[was]!), BAR_LAYOUT]) if (!options.get(unset)) optionSet(unset);
-            optionSet(name);
+            optionsTold([...presets.map(([preset]) => preset), name], counted, was);
             if (reducedMotion() !== motion) optionSet("system.reduced-motion");
             for (const heard of display?.optionListeners ?? []) heard(name, value);
           },
@@ -3040,7 +3071,7 @@ export default {
             // A window whose shell's tree did not come back goes again.
             const back = new Set(thawed.trees.filter((t) => !t.why).map((t) => t.root));
             const out = made.flatMap((m) => (back.has(m.shell) ? [{ window: m.win as unknown as DesktopWindow, shell: m.shell }] : (m.win.shut(true), [])));
-            said(thawed.trees.map((t) => `${t.root} ${t.why || "thawed"}`).join("\n") || "0 nothing was frozen");
+            said(treesSaid(thawed.trees) || "0 nothing was frozen");
             return ok(out);
           },
           async reseal(name, newName) {
@@ -3077,9 +3108,11 @@ export default {
           async resumePrograms(name, caller) {
             if (!display) return err("no-display");
             if (!SESSION_NAME.test(name)) return err("invalid");
+            const said = (text: string) => { options.set("system.resumed-programs", text); };
+            said("");
             const key = await snapshotKey(ctx.host);
             const api = await checkpoint();
-            if (typeof key === "string" || typeof api === "string") { ctx.log(`resume: the desktop programs will be started again: ${typeof key === "string" ? key : api}`); return ok([]); }
+            if (typeof key === "string" || typeof api === "string") { const why = typeof key === "string" ? key : api as string; said(`0 ${oneLine(why)}`); ctx.log(`resume: the desktop programs will be started again: ${why}`); return ok([]); }
             const made: Window[] = [];
             // The services the programs were connected to (the X server) stopped first, given back to Services after.
             const giveBack = await resumeServices(name);
@@ -3099,8 +3132,10 @@ export default {
               for (const line of thawed.report) ctx.log(`resume: ${line}`);
               const back = thawed.trees.filter((t) => !t.why).map((t) => t.root);
               await giveBack(new Set(back));
+              said(treesSaid(thawed.trees));
               return ok(back);
             } catch (e) {
+              said(`0 ${oneLine(e instanceof Error ? e.message : String(e))}`);
               await giveBack(new Set());
               for (const w of made) w.shut(true);
               ctx.log(`resume: the desktop programs will be started again: ${e instanceof Error ? e.message : String(e)}`);

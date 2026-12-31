@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fitPixel, fitPlace, FsOpenFlags, type Caller, type Client, type DesktopSession, type DesktopWimp, type FsFileswitch, type KernelCore, type KernelProcess, type KernelModules, type SystemEnv } from "@ossys/abi";
+import { fitPixel, fitPlace, FsOpenFlags, type Caller, type Client, type DesktopSession, type DesktopWimp, type FsFileswitch, type KernelCore, type KernelProcess, type KernelModules, type SystemEnv, isStoredOption, PROFILE_OPTIONS } from "@ossys/abi";
 import { Kernel, OSSYS_VERSION, type ModuleInstance } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
@@ -1616,6 +1616,43 @@ describe("Wimp", () => {
     const left = (await wimp.getOptionAsync("system.choices-unsaved")).split("\n");
     expect(left).toContain("clock.style");
     expect(left).not.toContain("time.zone");
+    // Set again to what it is: no change. A file left out of the report was not written: what is unsaved of it stays so.
+    await wimp.setOptionAsync("time.zone", "UTC");
+    expect((await wimp.getOptionAsync("system.choices-unsaved")).split("\n")).not.toContain("time.zone");
+    await wimp.setOptionAsync("clock.style", "");
+    await wimp.setOptionAsync("system.choices-saved", '{"boot": {}}');
+    expect((await wimp.getOptionAsync("system.choices-unsaved")).split("\n")).toContain("clock.style");
+  });
+
+  it("changes profile at once: the options a profile holds replaced or unset, all others left, and none while a change to the one left is unsaved", async () => {
+    // (Nothing about accounts, permissions, the network or storage may ever be a profile's.)
+    expect(PROFILE_OPTIONS.filter((n) => !isStoredOption(n) || /^(network|storage|personalities|sessions|compute|chat|mail|pia|angus|time|git)\./.test(n))).toEqual([]);
+    const use = (profile: string, options: Record<string, string>, more = {}) => wimp.setOptionAsync("system.profile-use", JSON.stringify({ profile, options, ...more }));
+    const saved = async () => wimp.setOptionAsync("system.choices-saved", await wimp.getOptionAsync("system.choices"));
+    for (const [n, v] of [["desktop.style", "Modern"], ["filer.sort", "Date"], ["mail.tenant", "x"]] as const) await wimp.setOptionAsync(n, v);
+    const phone = { "desktop.style": "Classic", "desktop.workspaces": "2", "mail.tenant": "y", "network.mode": "off" };
+    await use("phone", phone);
+    expect([await wimp.getOptionAsync("system.profile"), await wimp.getOptionAsync("filer.sort")]).toEqual(["", "Date"]);
+    await saved();
+    const watch = await other.watchOptionsAsync(["filer.", "windows.tabs", "system.profile"]);
+    expect(watch.ok).toBe(true);
+    await use("../x", phone);
+    await use("phone", phone);
+    expect(host.displayed.at(-1)).toEqual({ type: "profile", profile: "phone", values: expect.arrayContaining([["filer.sort", ""], ["desktop.theme", ""], ["desktop.workspaces", "2"]]) });
+    expect((host.displayed.at(-1) as unknown as { values: string[][] }).values.map(([n]) => n)).not.toContain("mail.tenant");
+    const heard: string[] = [];
+    for (let e = await other.pollAsync(0); e.ok && e.value.kind !== "none"; e = await other.pollAsync(0)) if (e.value.kind === "option-changed") heard.push(e.value.text);
+    expect(heard).toEqual(expect.arrayContaining(["filer.sort", "windows.tabs", "system.profile"]));
+    expect(await Promise.all(["system.profile", "stored.filer.sort", "mail.tenant", "network.mode", "desktop.workspaces"].map((n) => wimp.getOptionAsync(n)))).toEqual(["phone", "", "x", "", "2"]);
+    // The profile's file holds what is its, every option named; Desktop.json the rest. One not written (left out) stays unsaved.
+    await wimp.setOptionAsync("filer.sort", "Size");
+    const parts = JSON.parse(await wimp.getOptionAsync("system.choices")) as Record<"boot" | "desktop" | "profile", Record<string, string>>;
+    expect([parts.desktop["filer.sort"], parts.profile["filer.sort"], parts.profile["clock.style"], parts.desktop["mail.tenant"]]).toEqual([undefined, "Size", "", "x"]);
+    await wimp.setOptionAsync("system.choices-saved", JSON.stringify({ desktop: parts.desktop }));
+    expect(await wimp.getOptionAsync("system.choices-unsaved")).toBe("filer.sort");
+    // (Deleted elsewhere: what waited for it goes with it.)
+    await use("", { "filer.sort": "Type" }, { dropped: true });
+    expect(await Promise.all(["system.profile", "filer.sort", "system.choices-unsaved"].map((n) => wimp.getOptionAsync(n)))).toEqual(["", "Type", ""]);
   });
 
   it("*desktop shows the desktop, and killing the module clears it away", async () => {

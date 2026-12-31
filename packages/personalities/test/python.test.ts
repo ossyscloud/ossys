@@ -763,7 +763,7 @@ if card and os.path.exists("/tmp/card"):
     sys.exit("ggml_webgpu: Device error! Reason: 3, Message: too large")
 print('{"ready": true}', flush=True)
 asked = json.loads(input())["measure"]
-print(json.dumps({"measured": {"tokens": 512, "read": 1000 if card else 100, "write": 50, "first": 2, "words": "the same"}}), flush=True)
+print(json.dumps({"measured": {"tokens": 512, "read": 1000 if card else 100, "write": 50, "first": 2, "words": "", "wrote": [5] * 40, "gaps": [0] * 40}}), flush=True)
 input()
 `));
     await put("tmp/card.py", new TextEncoder().encode(`
