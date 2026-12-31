@@ -732,14 +732,14 @@ describe("ask, on llama.cpp", () => {
       say ask -m /tmp/small.gguf < /tmp/q
       python -c 'print(9000 * "?")' > /tmp/q
       say ask -m /tmp/small.gguf < /tmp/q
-      say ask Is it so?
+      say ask -m granite-4.1-3b Is it so?
     `));
     const all = s.run("/bin/bash /tmp/ask.sh", 100_000);
-    // (Typed while bash runs, for the last, which asks whether to download a model.)
+    // (Typed while bash runs, for the last, which asks whether to download the model it names.)
     s.host.type("n\r");
     const said = (await all).replace(/\(reading[^)]*\)/g, "").replaceAll("\r\x1b[K", "");
     expect(said).toMatch(/Yes\.\n=0 *\nYes\.\n=0 *\nYes\.\n=0 *\n=1 ask: that is too long: ask takes about 5,000 words/);
-    expect(said).toMatch(/=1 ask needs a language model[^]*Apache-2\.0[^]*1\.02 GB[^]*nothing was downloaded/);
+    expect(said).toMatch(/=1 ask needs a language model[^]*Apache-2\.0[^]*2\.1 GB[^]*nothing was downloaded/);
   }, 120_000);
 
   it("uses the graphics card where the answer should come sooner by it, and not where it fails", async () => {

@@ -1,16 +1,18 @@
 // llama-talk (/usr/bin/llama-talk): a language model held in memory for a conversation, for !Angus (ADR 0170). OSSys's
 // own (BSD-3-Clause), linked with llama.cpp's library.
 //
-//   llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]
+//   llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens]
 //
 // -b: tokens read at a time: few by the processor, so that a long text is soon given up when a line comes; a graphics card
-// wants more. -k: what of the model stays on the processor when there is a card (ossys.localmodel says why).
+// wants more.
 //
 // Standard input: a line of JSON for each question, the whole conversation, {"messages": [{"role", "content"}, ...]}.
 // What of it is the same as last time is not read again. With "begun": "..." the answer goes on from there.
 // {"measure": {"text", "question", "tokens", "seconds", "follow"}}: how fast it is here. It reads the text, no more than so many
 // tokens or seconds, then the question, and writes up to 64 tokens. With "follow" (the "wrote" of the other of processor and
 // card) it is given those tokens in place of its own, and says of each by how much another had the better score with it.
+// {"times": {"text", "read", "write"}}: where the time goes by the card, for a program started with OSSYS_WEBGPU_TIMES=1 (docs/ref/graphics.md): so many
+// tokens of the text read, so many written after them, and some of both again with each shader timed by itself.
 // The conversation is put as the model's own template has it, told not to think first. Standard output, a line of JSON each:
 //   {"ready": true, "context": n}             once the model is in memory
 //   {"text": "..."}                           a piece of the answer
@@ -19,6 +21,7 @@
 //   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "...",
 //                 "wrote": [token, ...], "gaps": [score, ...]}}   ("first": the first piece, read once before, uncounted: a card's programs are
 //                                             made then; "gaps": 0 where its own choice was the same)
+//   {"timed": {"reading": {...}, "writing": {...}}}   (each: "tokens", "ms", what webgpu/ossys.h names, "stage": [ms, ...], "shaders": "ms count name\n...", for "shaders_tokens")
 //   {"error": "..."}
 // A line that comes during an answer stops it; one with no messages does nothing else. The end of the input ends the program.
 #include "chat.h"
@@ -36,6 +39,7 @@
 #include <poll.h>
 #include <string>
 #include <vector>
+#include <webgpu/ossys.h>
 
 using json = nlohmann::ordered_json;
 
@@ -70,17 +74,16 @@ static size_t whole(const std::string & s) {
 }
 
 int main(int argc, char ** argv) {
-    const char * path = nullptr, * keep = nullptr;
+    const char * path = nullptr;
     int n_ctx = 4096, threads = 4, step = 128;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "-m")) path = argv[i + 1];
         else if (!strcmp(argv[i], "-c")) n_ctx = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-t")) threads = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-b")) step = atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "-k")) keep = argv[i + 1];
     }
     if (!path || n_ctx < 2 * ANSWER || threads < 1 || step < 1) {
-        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]   (lines of JSON; !Angus runs it)\n", stderr);
+        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens]   (lines of JSON; !Angus runs it)\n", stderr);
         return 2;
     }
     std::ios::sync_with_stdio(false);
@@ -90,8 +93,6 @@ int main(int argc, char ** argv) {
     llama_model_params mp = llama_model_default_params();
     // (All of it on a card, if this program was given one: OSSYS_WEBGPU=0 says that it is not.)
     mp.n_gpu_layers = -1;
-    llama_model_tensor_buft_override kept[] = { { keep, ggml_backend_cpu_buffer_type() }, { nullptr, nullptr } };
-    if (keep) mp.tensor_buft_overrides = kept;
     // (Read once: OSSys's mmap of a file is a copy, so mapping it would hold it twice.)
     mp.load_mode = LLAMA_LOAD_MODE_NONE;
     llama_model * model = llama_model_load_from_file(path, mp);
@@ -258,6 +259,65 @@ int main(int argc, char ** argv) {
         say({{"measured", {{"tokens", read}, {"read", read / std::max(reading, 1e-6)}, {"write", timed / std::max(writing, 1e-6)}, {"first", first}, {"words", words}, {"wrote", wrote}, {"gaps", gaps}}}});
     };
 
+    auto times = [&](const json & j) {
+        auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        std::vector<llama_token> text = tokens_of(j.at("text").get<std::string>(), true);
+        const int read = std::min(j.at("read").get<int>(), n_ctx / 2), write = std::clamp(j.at("write").get<int>(), 1, 256);
+        while (!text.empty() && (int) text.size() < read) text.insert(text.end(), text.begin(), text.begin() + (long) std::min(text.size(), (size_t) read - text.size()));
+        struct ossysWebGPUTimes t;
+        std::vector<char> shaders(4096);
+        if ((int) text.size() < read || read < 1 || !ossysWebGPUTimesRead(&t, nullptr, 0, false)) { say({{"error", "nothing is measured here"}}); return; }
+        bool failed = false;
+        auto reading = [&] {
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1);
+            held.clear();
+            llama_sampler_reset(sampler);
+            for (int at = 0; at < read && !failed; at += step) {
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_BEFORE);
+                failed = !feed(text.data() + at, std::min(step, read - at));
+                llama_synchronize(ctx);
+            }
+        };
+        auto writing = [&](int n) {
+            for (int i = 0; i < n && !failed; i++) {
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_OWN);
+                llama_token next = llama_sampler_sample(sampler, ctx, -1);
+                piece_of(next);
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_BEFORE);
+                failed = !feed(&next, 1);
+                llama_synchronize(ctx);
+            }
+        };
+        // Once unmeasured: the card's programs are made then. Then each alone.
+        reading();
+        writing(4);
+        json out;
+        auto measured = [&](int tokens, auto && work, bool apart) {
+            ossysWebGPUTimesRead(&t, nullptr, 0, apart);
+            const double from = now();
+            work();
+            const double ms = now() - from;
+            ossysWebGPUTimesRead(&t, shaders.data(), shaders.size(), false);
+            json m = {{"tokens", tokens}, {"ms", ms}};
+#define PUT(name) m[#name] = t.name;
+            PUT(wakes) PUT(busy) PUT(replay) PUT(submitting) PUT(groups) PUT(writing) PUT(commands) PUT(submits) PUT(dispatches) PUT(groups_made) PUT(writes) PUT(write_bytes) PUT(waits)
+            PUT(read_bytes) PUT(waited) PUT(copying) PUT(ring_bytes) PUT(card_busy) PUT(card_idle) PUT(card_passes) PUT(asked)
+            m["stage"] = std::vector<double>(t.stage, t.stage + OSSYS_WEBGPU_STAGES);
+            return m;
+        };
+        out["reading"] = measured(read, reading, false);
+        out["writing"] = measured(write, [&] { writing(write); }, false);
+        const int few = std::min(write, 16);
+        json by = measured(few, [&] { writing(few); }, true);
+        out["writing"]["shaders"] = shaders.data(); out["writing"]["shaders_tokens"] = few;
+        by = measured(read, reading, true);
+        out["reading"]["shaders"] = shaders.data(); out["reading"]["shaders_tokens"] = read;
+        llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1);
+        held.clear();
+        if (failed) say({{"error", "the model stopped working"}});
+        else say({{"timed", out}});
+    };
+
     std::string line;
     while (std::getline(std::cin, line)) {
         Said said;
@@ -265,6 +325,7 @@ int main(int argc, char ** argv) {
         try {
             json j = json::parse(line);
             if (j.contains("measure")) { measure(j["measure"]); continue; }
+            if (j.contains("times")) { times(j["times"]); continue; }
             if (!j.contains("messages")) continue;
             begun = j.value("begun", "");
             for (const auto & m : j["messages"]) said.emplace_back(m.at("role").get<std::string>(), m.at("content").get<std::string>());

@@ -8,7 +8,8 @@
 // objects it names are of the kind it needs, and how much memory the program has on the GPU. What the numbers mean
 // (sizes, offsets, usages, the shader's text) is the browser's to check, and it does: an error is passed on in its
 // words. A ring that makes no sense ends the service; the program is told that there is no helper any more.
-import { ABOUT, ANSWER, CTL, DO, EVENT, FEATURES, G, LANGUAGE, LIMITS, OP } from "./webgpu.ts";
+import { ABOUT, ANSWER, CTL, DO, EVENT, FEATURES, G, LANGUAGE, LIMITS, OP, TIMES } from "./webgpu.ts";
+import type { Times } from "./webgpu-times.ts";
 
 /** The most memory a program may have in buffers on the GPU: as much again as it may have of the ordinary kind. */
 export const MOST_BYTES = 4 * 2 ** 30;
@@ -29,12 +30,12 @@ export interface Host {
   ctl: SharedArrayBuffer;
   memory: { readonly buffer: ArrayBufferLike };
   gpu: GPU;
-  /** Firefox before 164 looks for finished work every 100 ms, but at once at a submission: empty ones are made while something is waited for. */
-  poke?: boolean;
+  /** Firefox before 164 looks for finished work every 100 ms, Chrome every one or two, but at once at a submission: empty ones are made while something is waited for. */
+  poke?: Poke | undefined;
   mostBytes?: number;
 }
 
-export async function serve({ ctl, memory, gpu, poke = false, mostBytes = MOST_BYTES }: Host): Promise<void> {
+export async function serve({ ctl, memory, gpu, poke, mostBytes = MOST_BYTES }: Host): Promise<void> {
   const c = new Int32Array(ctl);
   for (let asked = 0; ;) {
     const waited = Atomics.waitAsync(c, CTL.ASKED, asked);
@@ -58,10 +59,15 @@ export async function serve({ ctl, memory, gpu, poke = false, mostBytes = MOST_B
   }
 }
 
+/** How the browser is asked whether the card has finished, where it does not say so by itself at once (`#settle`). */
+type Poke = "without rest" | "at rest between";
+/** How long a wait is asked after (`#settle`), and how much longer than it should a pause may last (milliseconds). */
+const ASKS_MS = 64, COARSE_MS = 2;
+
 class Server {
   readonly #memory: Host["memory"];
   readonly #gpu: GPU;
-  readonly #poke: boolean;
+  readonly #poke: Poke | undefined;
   readonly #most: number;
   readonly #size: number;
   /** The ring, from its first word. (A shared memory's words stay where they are when it grows.) */
@@ -75,8 +81,14 @@ class Server {
   /** The command being done: its words, and where the reading of them is. */
   #c = new Uint32Array(0);
   #i = 0;
+  readonly #pause = new Int32Array(new SharedArrayBuffer(4));
+  /** Pauses in a row that lasted much longer than they were to; and whether pausing was given up for that. */
+  #slow = 0;
+  #coarse = false;
+  /** A measurement, where the program asked for one. */
+  #times: Times | null = null;
 
-  constructor(memory: Host["memory"], gpu: GPU, at: number, size: number, poke: boolean, most: number) {
+  constructor(memory: Host["memory"], gpu: GPU, at: number, size: number, poke: Poke | undefined, most: number) {
     this.#memory = memory; this.#gpu = gpu; this.#size = size; this.#poke = poke; this.#most = most;
     this.#w = new Int32Array(memory.buffer, at, G.RING + size);
     this.#u8 = new Uint8Array(memory.buffer);
@@ -104,7 +116,7 @@ class Server {
         if ((first & 255) !== OP.PAD) {
           // (Copied out first: the program's other threads may write there meanwhile.)
           this.#c = new Uint32Array(w.slice(G.RING + at, G.RING + at + length).buffer);
-          const more = this.#do(first & 255, 1);
+          const more = this.#times ? this.#timed(this.#times, first & 255) : this.#do(first & 255, 1);
           if (more) await more;
         }
         head = (head + length) | 0;
@@ -115,8 +127,17 @@ class Server {
       }
       Atomics.notify(w, G.HEAD);
       const waited = Atomics.waitAsync(w, G.BELL, bell);
-      if (waited.async) { await waited.value; turned = performance.now(); }
+      if (waited.async) { await waited.value; turned = performance.now(); this.#times?.add(TIMES.WAKES, 1); }
     }
+  }
+  /** `#do`, timed. */
+  #timed(t: Times, op: number): Promise<void> | void {
+    const from = performance.now(), length = this.#c.length, more = this.#do(op, 1), took = performance.now() - from;
+    if (op === OP.TIMES_READ) return more;
+    t.add(TIMES.BUSY, took); t.add(TIMES.COMMANDS, 1); t.add(TIMES.RING_BYTES, length * 4);
+    if (op === OP.SUBMIT) t.add(TIMES.REPLAY, took);
+    else if (op === OP.BIND_GROUP) { t.add(TIMES.GROUPS, took); t.add(TIMES.GROUPS_MADE, 1); } else if (op === OP.WRITE) { t.add(TIMES.WRITING, took); t.add(TIMES.WRITES, 1); t.add(TIMES.WRITE_BYTES, length * 4 - 24); }
+    return more;
   }
 
   /** The service is over: everything is let go, and whoever waits looks again. */
@@ -210,12 +231,30 @@ class Server {
       new Uint8Array(to.buffer, to.byteOffset + (at + 1) * 4, text.length).set(text);
     });
   }
-  /** What the browser promised, for a caller that waits: with empty submissions meanwhile where that is what makes it look. */
+  /** What the browser promised, for a caller that waits: with empty submissions meanwhile, since that is what makes the browser look
+   * whether the card has finished. (Firefox looks ten times a second otherwise. Chrome's GPU process looks every one or two
+   * milliseconds, and after every command it is sent: asked a few times a millisecond, at rest between, the answer comes some two
+   * milliseconds sooner, which a model that writes word by word waits for several times a word; asked without rest it comes far later.) */
   async #settle<T>(promise: Promise<T>, device: GPUDevice): Promise<T> {
-    if (!this.#poke) return promise;
     let done = false;
     const mark = () => { done = true; };
     promise.then(mark, mark);
+    if (!this.#poke) return promise;
+    if (this.#poke === "at rest between") {
+      for (const since = performance.now(); !done && !this.#coarse;) {
+        this.#times?.add(TIMES.ASKED, 1);
+        device.queue.submit([]);
+        await turn();
+        // (By the pause: a timer of a worker's is four milliseconds at the least. For a long wait what is saved is nothing.)
+        const now = performance.now();
+        if (done || now - since > ASKS_MS) break;
+        Atomics.wait(this.#pause, 0, 0, Math.max(0.2, (now - since) / 32));
+        if (performance.now() - now > (now - since) / 32 + COARSE_MS) this.#slow++; else this.#slow = 0;
+        // (A system whose shortest pause is many milliseconds: the answers would wait behind the pauses.)
+        if (this.#slow >= 8) this.#coarse = true;
+      }
+      return promise;
+    }
     // (Close together at first, for what takes a millisecond; then by the clock, so that a long wait does not take a processor.)
     for (const since = performance.now(); !done;) {
       device.queue.submit([]);
@@ -289,7 +328,8 @@ class Server {
           device = this.#next();
           const to = this.#words(this.#next(), ANSWER.WORDS), d = this.#held.get(device);
           if (d?.kind !== "device") { this.#answer(to, ENDED.FAILED, "there is no such device"); return; }
-          this.#settle((d.it as GPUDevice).queue.onSubmittedWorkDone(), d.it as GPUDevice).then(() => this.#answer(to, ENDED.OK), (e: unknown) => this.#answer(to, ENDED.FAILED, said(e)));
+          const from = performance.now();
+          this.#settle((d.it as GPUDevice).queue.onSubmittedWorkDone(), d.it as GPUDevice).then(() => { this.#waited(from); this.#answer(to, ENDED.OK); }, (e: unknown) => this.#answer(to, ENDED.FAILED, said(e)));
           return;
         }
         case OP.DESTROY: {
@@ -304,6 +344,16 @@ class Server {
           const inner = this.#next() & 255;
           if (inner === OP.INDIRECT) throw new Senseless("a command within a command within a command");
           return this.#do(inner, 1);
+        }
+        case OP.TIMES: {
+          const at = this.#next();
+          if (at % 8 !== 0) throw new Senseless("an address that is not a double's");
+          this.#part(at, TIMES.HELPER_END * 8);
+          return import("./webgpu-times.ts").then((m) => { this.#times = new m.Times(this.#memory.buffer, at); });
+        }
+        case OP.TIMES_READ: {
+          const text = this.#part(this.#next(), this.#next()), apart = this.#next() === 1, device = [...this.#held.values()].find((h) => h.kind === "device");
+          return this.#times?.read(device ? device.it as GPUDevice : null, text, apart);
         }
         default: throw new Senseless(`no command has the number ${op}`);
       }
@@ -336,6 +386,7 @@ class Server {
       if (name && adapter && (adapter.limits as unknown as Record<string, unknown>)[name] !== undefined) requiredLimits[name] = value;
     }
     if (!adapter) { this.#answer(to, ENDED.FAILED, "there is no such adapter"); return; }
+    if (this.#times && adapter.features.has("timestamp-query")) requiredFeatures.push("timestamp-query");
     void (async () => {
       try {
         const d = await within(adapter.requestDevice({ label, requiredFeatures, requiredLimits }), DEVICE_MS);
@@ -368,14 +419,18 @@ class Server {
     } catch (e) { this.#event(G.ERROR, id, KIND.VALIDATION, said(e)); }
   }
 
+  #waited(from: number): void { this.#times?.add(TIMES.WAITS, 1); this.#times?.add(TIMES.WAITED, performance.now() - from); }
+
   #submit(d: GPUDevice): void {
+    const times = this.#times;
+    if (times?.apart) { this.#submitApart(d, times); return; }
     const done: GPUCommandBuffer[] = [];
     let encoder: GPUCommandEncoder | null = null, pass: GPUComputePassEncoder | null = null;
     const commands = () => (encoder ??= d.createCommandEncoder());
     const inPass = () => { if (!pass) throw new Error("a compute pass's command outside a pass"); return pass; };
     while (this.#i < this.#c.length) {
       switch (this.#next()) {
-        case DO.PASS: pass = commands().beginComputePass(); break;
+        case DO.PASS: pass = commands().beginComputePass(times?.pass(d)); break;
         case DO.PIPELINE: inPass().setPipeline(this.#get("pipeline", this.#next())); break;
         case DO.BIND: {
           const index = this.#next(), group = this.#next(), n = this.#next();
@@ -383,7 +438,7 @@ class Server {
           inPass().setBindGroup(index, group === 0 ? null : this.#get("group", group), Array.from(this.#c.subarray(this.#i, this.#i += n)));
           break;
         }
-        case DO.DISPATCH: { const x = this.#next(), y = this.#next(); inPass().dispatchWorkgroups(x, y, this.#next()); break; }
+        case DO.DISPATCH: { const x = this.#next(), y = this.#next(); inPass().dispatchWorkgroups(x, y, this.#next()); times?.add(TIMES.DISPATCHES, 1); break; }
         case DO.END: inPass().end(); pass = null; break;
         case DO.COPY: { const from = this.#get("buffer", this.#next()), at = this.#wide(), to = this.#get("buffer", this.#next()), there = this.#wide(); commands().copyBufferToBuffer(from, at, to, there, this.#wide()); break; }
         case DO.CLEAR: { const b = this.#get("buffer", this.#next()), at = this.#wide(); commands().clearBuffer(b, at, this.#wide()); break; }
@@ -391,7 +446,42 @@ class Server {
         default: throw new Senseless("a submission with a command of no known number");
       }
     }
+    if (!times) { d.queue.submit(done); return; }
+    this.#send(d, times, done);
+  }
+  #send(d: GPUDevice, times: Times, done: GPUCommandBuffer[]): void {
+    const from = performance.now();
     d.queue.submit(done);
+    times.add(TIMES.SUBMITTING, performance.now() - from);
+    times.add(TIMES.SUBMITS, 1);
+    times.submitted(d);
+  }
+  /** A submission with each dispatch in a pass of its own, timed under its pipeline's name. */
+  #submitApart(d: GPUDevice, times: Times): void {
+    const done: GPUCommandBuffer[] = [];
+    let encoder = d.createCommandEncoder(), pipeline: GPUComputePipeline | null = null;
+    const groups = new Map<number, [GPUBindGroup, number[]]>();
+    while (this.#i < this.#c.length) {
+      switch (this.#next()) {
+        case DO.PASS: case DO.END: break;
+        case DO.PIPELINE: pipeline = this.#get("pipeline", this.#next()); break;
+        case DO.BIND: { const index = this.#next(), group = this.#get("group", this.#next()), n = this.#next(); groups.set(index, [group, Array.from({ length: n }, () => this.#next())]); break; }
+        case DO.DISPATCH: {
+          const x = this.#next(), y = this.#next(), z = this.#next(), pass = encoder.beginComputePass(times.pass(d, pipeline!.label));
+          pass.setPipeline(pipeline!);
+          for (const [index, [group, offsets]] of groups) pass.setBindGroup(index, group, offsets);
+          pass.dispatchWorkgroups(x, y, z);
+          pass.end();
+          times.add(TIMES.DISPATCHES, 1);
+          break;
+        }
+        case DO.COPY: { const from = this.#get("buffer", this.#next()), at = this.#wide(), to = this.#get("buffer", this.#next()), there = this.#wide(); encoder.copyBufferToBuffer(from, at, to, there, this.#wide()); break; }
+        case DO.CLEAR: { const b = this.#get("buffer", this.#next()), at = this.#wide(); encoder.clearBuffer(b, at, this.#wide()); break; }
+        case DO.FINISH: done.push(encoder.finish()); encoder = d.createCommandEncoder(); break;
+        default: throw new Senseless("a submission with a command of no known number");
+      }
+    }
+    this.#send(d, times, done);
   }
 
   /** A buffer mapped, copied to where the program said, and given back to the GPU: the program reads its copy for as long as it likes. */
@@ -400,9 +490,13 @@ class Server {
     this.#part(at, size);
     if (h?.kind !== "buffer") { this.#answer(to, ENDED.FAILED, "there is no such buffer"); return; }
     const b = h.it as GPUBuffer, d = this.#held.get(h.device)?.it as GPUDevice;
+    const from = performance.now();
     this.#settle(b.mapAsync(1 /* GPUMapMode.READ */, offset, size), d).then(() => {
+      this.#waited(from);
+      const mapped = this.#times ? performance.now() : 0;
       this.#part(at, size).set(new Uint8Array(b.getMappedRange(offset, size)));
       b.unmap();
+      if (this.#times) { this.#times.add(TIMES.COPYING, performance.now() - mapped); this.#times.add(TIMES.READ_BYTES, size); }
       this.#answer(to, ENDED.OK);
     }).catch((e: unknown) => this.#answer(to, ENDED.FAILED, said(e)));
   }

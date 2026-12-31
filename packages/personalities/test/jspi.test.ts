@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { enter, jspi, promising, shim } from "../src/jspi.ts";
-import { ANSWER, CTL, EVENT, G, OP } from "../src/webgpu.ts";
+import { ANSWER, CTL, EVENT, G, OP, TIMES } from "../src/webgpu.ts";
 import { serve } from "../src/webgpu-serve.ts";
 
 // (module (import "g" "swap" (func (param i32 i32) (result i32))) (func (export "run") (result i32) i32.const 1 i32.const 2 call 0))
@@ -26,8 +26,9 @@ test.runIf(jspi)("a program is suspended at a swap however it was compiled, and 
 });
 
 /** A GPU that keeps what it is given, and the ring of a program's (webgpu.ts), written to by hand. */
-function gpuHelper(mostBytes: number) {
+function gpuHelper(mostBytes: number, poke?: "at rest between") {
   const memory = new WebAssembly.Memory({ initial: 4, maximum: 4, shared: true }), ctl = new SharedArrayBuffer(CTL.SIZE * 4), c = new Int32Array(ctl);
+  const asks = { left: 3, done: () => {} };
   const made: { size: number; data: Uint8Array; destroyed: boolean }[] = [];
   const device = Object.assign(new EventTarget(), {
     lost: new Promise<never>(() => {}), limits: { maxBindGroups: 4 }, features: new Set(["shader-f16"]), destroy: () => {},
@@ -36,12 +37,12 @@ function gpuHelper(mostBytes: number) {
       made.push(b);
       return b;
     },
-    queue: { writeBuffer: (b: { data: Uint8Array }, at: number, data: Uint8Array) => b.data.set(data, at), submit: () => {}, onSubmittedWorkDone: () => Promise.resolve() },
+    queue: { writeBuffer: (b: { data: Uint8Array }, at: number, data: Uint8Array) => b.data.set(data, at), submit: (l: unknown[]) => { if (l.length === 0 && --asks.left === 0) asks.done(); }, onSubmittedWorkDone: () => (poke ? new Promise<void>((r) => { asks.done = r; }) : Promise.resolve()) },
   });
   const adapter = { limits: device.limits, features: device.features, info: { vendor: "test", isFallbackAdapter: false }, requestDevice: () => Promise.resolve(device) };
   const gpu = { wgslLanguageFeatures: new Set(["fragment_depth"]), requestAdapter: () => Promise.resolve(adapter) };
   c[CTL.ALIVE] = 1;
-  void serve({ ctl, memory, gpu: gpu as unknown as GPU, mostBytes });
+  void serve({ ctl, memory, gpu: gpu as unknown as GPU, mostBytes, poke });
   const w = new Int32Array(memory.buffer, 1024), bytes = new Uint8Array(memory.buffer);
   const introduce = async (ring: number, words: number) => {
     c[CTL.RING] = ring; c[CTL.WORDS] = words;
@@ -105,6 +106,17 @@ test("the GPU's helper takes only what lies in the program's memory, and counts 
   await h.put(OP.READ, 77, 0, 0, 4, DATA, ANSWERED);
   expect(answer[ANSWER.STATUS]).toBe(3);
   expect(h.c[CTL.ALIVE]).toBe(1);
+});
+
+test("the GPU's helper has a browser that must be asked say that the card has finished, and tells what it did if it is to", async () => {
+  const h = gpuHelper(1000, "at rest between"), { answer, at } = await h.ready(), TIMED = 130 * 1024;
+  await h.put(OP.TIMES, TIMED);
+  await new Promise((r) => setTimeout(r, 50));    // (its part is fetched)
+  answer.fill(0);
+  await h.put(OP.WORK_DONE, 2, at);
+  await expect.poll(() => answer[ANSWER.STATUS]).toBe(1);
+  const f = new Float64Array(h.bytes.buffer, TIMED, TIMES.HELPER_END);
+  expect([f[TIMES.ASKED], f[TIMES.WAITS], f[TIMES.COMMANDS]]).toEqual([3, 1, 1]);
 });
 
 test.each<[string, number[]]>([

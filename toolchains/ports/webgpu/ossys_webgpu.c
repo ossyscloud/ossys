@@ -35,7 +35,7 @@ __attribute__((import_module("ossys"), import_name("webgpu"))) int __ossys_webgp
 
 enum { HEAD = 0, TAIL = 1, BELL = 2, SEEN = 3, EVENTS = 4, LANGUAGE = 5, ERROR = 16, LOST = 280, RING = 544, RING_WORDS = 1 << 16 };
 enum { EVENT_STATE = 0, EVENT_DEVICE = 1, EVENT_KIND = 2, EVENT_LENGTH = 3, EVENT_TEXT = 4, EVENT_MOST = 1024 };
-enum { OP_PAD, OP_ADAPTER, OP_DEVICE, OP_BUFFER, OP_WRITE, OP_WRITE_FROM, OP_SHADER, OP_PIPELINE, OP_LAYOUT_OF, OP_BIND_GROUP, OP_SUBMIT, OP_READ, OP_WORK_DONE, OP_DESTROY, OP_RELEASE, OP_INDIRECT };
+enum { OP_PAD, OP_ADAPTER, OP_DEVICE, OP_BUFFER, OP_WRITE, OP_WRITE_FROM, OP_SHADER, OP_PIPELINE, OP_LAYOUT_OF, OP_BIND_GROUP, OP_SUBMIT, OP_READ, OP_WORK_DONE, OP_DESTROY, OP_RELEASE, OP_INDIRECT, OP_TIMES, OP_TIMES_READ };
 enum { DO_PASS = 1, DO_PIPELINE, DO_BIND, DO_DISPATCH, DO_END, DO_COPY, DO_CLEAR, DO_FINISH };
 /** Data up to this many bytes goes in the ring; more is read from where it lies, and waited for. */
 #define INLINE_BYTES 4096
@@ -49,6 +49,33 @@ static int refused = 1;  // -errno: why there is no helper; 1: not asked yet
 static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER, list_lock = PTHREAD_MUTEX_INITIALIZER, ask_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool gone;  // the helper has been found to be there no longer
 
+// ---- Where the time goes (webgpu/ossys.h): nothing but a look at `times` where it was not asked for ----
+
+static struct ossysWebGPUTimes *times;
+static enum ossysWebGPUStage stage;
+static double since;
+static double now_exactly(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
+static void turn_to(enum ossysWebGPUStage next) {
+  double now = now_exactly();
+  times->stage[stage] += now - since;
+  since = now;
+  stage = next;
+}
+#define TURN_TO(next) do { if (__builtin_expect(times != NULL, 0)) turn_to(next); } while (0)
+/** A command is being made: what came before was the program's own. */
+#define ENCODING() do { if (__builtin_expect(times != NULL, 0) && stage != OSSYS_WEBGPU_ENCODING && stage != OSSYS_WEBGPU_HANDING) turn_to(OSSYS_WEBGPU_ENCODING); } while (0)
+static bool put(int op, const uint32_t *head, unsigned n, const void *data, unsigned bytes, int when);
+static void time_it(void) {
+  const char *want = getenv("OSSYS_WEBGPU_TIMES");
+  struct ossysWebGPUTimes *t;
+  if (!want || *want != '1' || !(t = aligned_alloc(16, (sizeof *t + 15) & ~(size_t)15))) return;
+  memset(t, 0, sizeof *t);
+  if (!put(OP_TIMES, (uint32_t[]){(uint32_t)(uintptr_t)t}, 1, NULL, 0, 2)) return;
+  since = now_exactly();
+  times = t;
+}
+void ossysWebGPUTimesStage(enum ossysWebGPUStage next) { TURN_TO(next); }
+
 /** Asks for the helper, once. */
 static bool connected(void) {
   pthread_mutex_lock(&ask_lock);
@@ -60,7 +87,7 @@ static bool connected(void) {
       else {
         memset((void *)r, 0, RING * 4);
         refused = __ossys_webgpu(1, (void *)r, RING_WORDS);
-        if (refused == 0) ring = r;
+        if (refused == 0) { ring = r; time_it(); }
       }
     }
   }
@@ -131,6 +158,7 @@ enum { LATER, NOW, TAKEN };  // the helper wakes for it with the next that wants
 /** A command into the ring, whole: `n` words of `head` and then `bytes` of `data`. */
 static bool put(int op, const uint32_t *head, unsigned n, const void *data, unsigned bytes, int when) {
   if (!ring || atomic_load(&gone)) return false;
+  ENCODING();
   unsigned words = 1 + n + (bytes + 3) / 4;
   static uint32_t rung;  // where the tail was at the last bell
   if (words > RING_WORDS / 4) {
@@ -149,7 +177,10 @@ static bool put(int op, const uint32_t *head, unsigned n, const void *data, unsi
   uint32_t tail = atomic_load(&ring[TAIL]), at = tail & (RING_WORDS - 1), pad = at + words > RING_WORDS ? RING_WORDS - at : 0;
   if (tail + pad + words - atomic_load(&ring[HEAD]) > RING_WORDS) {
     bell();
-    if (!taken(tail + pad + words - RING_WORDS)) { pthread_mutex_unlock(&ring_lock); return false; }
+    TURN_TO(OSSYS_WEBGPU_HANDING);
+    bool room = taken(tail + pad + words - RING_WORDS);
+    TURN_TO(OSSYS_WEBGPU_ENCODING);
+    if (!room) { pthread_mutex_unlock(&ring_lock); return false; }
   }
   uint32_t *w = (uint32_t *)&ring[RING];
   if (pad) { w[at] = OP_PAD | pad << 8; tail += pad; at = 0; }
@@ -160,7 +191,11 @@ static bool put(int op, const uint32_t *head, unsigned n, const void *data, unsi
   atomic_store(&ring[TAIL], tail);
   if (when != LATER || tail - rung > RING_WORDS / 4) { rung = tail; bell(); }
   pthread_mutex_unlock(&ring_lock);
-  return when != TAKEN || taken(tail);
+  if (when != TAKEN) return true;
+  TURN_TO(OSSYS_WEBGPU_HANDING);
+  bool ok = taken(tail);
+  TURN_TO(OSSYS_WEBGPU_ENCODING);
+  return ok;
 }
 
 // ---- Lists of words, for commands of no set length ----
@@ -187,6 +222,22 @@ static void add_text(struct words *l, WGPUStringView s) {
   for (unsigned i = 0; i < words; i++) ADD(l, 0);
   if (n) memcpy(l->w + at, s.data, n);
 }
+bool ossysWebGPUTimesRead(struct ossysWebGPUTimes *out, char *shaders, size_t room, bool apart) {
+  if (!times) return false;
+  enum ossysWebGPUStage was = stage;
+  turn_to(was);
+  char none[4];
+  if (!shaders) { shaders = none; room = sizeof none; }
+  struct ossysWebGPUTimes *t = times;
+  times = NULL;     // (the reading itself is not timed)
+  bool ok = put(OP_TIMES_READ, (uint32_t[]){(uint32_t)(uintptr_t)shaders, (uint32_t)room, apart}, 3, NULL, 0, TAKEN);
+  *out = *t;
+  memset(t, 0, sizeof *t);
+  times = t;
+  stage = was;
+  since = now_exactly();
+  return ok;
+}
 static bool send(int op, struct words *l, int when) {
   bool ok = put(op, l->w, l->n, NULL, 0, when);
   free(l->w);
@@ -204,9 +255,9 @@ struct about { uint32_t limits[32][2]; uint32_t features, flags, subgroup_min, s
 
 struct WGPUInstanceImpl { struct object o; };
 struct WGPUAdapterImpl { struct object o; struct about about; };
-struct WGPUDeviceImpl { struct object o; struct about about; WGPUDeviceLostCallbackInfo lost; WGPUUncapturedErrorCallbackInfo error; bool told; struct WGPUDeviceImpl *next; };
+struct WGPUDeviceImpl { struct object o; struct about about; WGPUDeviceLostCallbackInfo lost; WGPUUncapturedErrorCallbackInfo error; bool told; atomic_uint sent, done; struct WGPUDeviceImpl *next; };
 struct WGPUQueueImpl { struct object o; };
-struct WGPUBufferImpl { struct object o; uint64_t size; WGPUBufferUsage usage; char *map; size_t map_room, map_offset, map_size; atomic_int map_state; };
+struct WGPUBufferImpl { struct object o; uint64_t size; WGPUBufferUsage usage; char *map; size_t map_room, map_offset, map_size; atomic_int map_state; atomic_uint used; };
 struct WGPUShaderModuleImpl { struct object o; };
 #define GROUPS 8
 struct WGPUComputePipelineImpl { struct object o; WGPUBindGroupLayout layouts[GROUPS]; };
@@ -321,6 +372,8 @@ struct future {
   union { WGPURequestAdapterCallback adapter; WGPURequestDeviceCallback device; WGPUBufferMapCallback map; WGPUQueueWorkDoneCallback work; } call;
   void *one, *two;
   struct object *object;  // the adapter or device asked for, the buffer mapped
+  WGPUDevice device;      // (MAP and WORK) once it is answered, the submissions of this device up to
+  uint32_t upto;          // this one have been worked through (`worked`)
   struct future *next;
 };
 static struct future *futures;
@@ -373,9 +426,23 @@ static bool pending(uint64_t id) {
   pthread_mutex_unlock(&list_lock);
   return r;
 }
+// Learning that the card has finished costs a browser some milliseconds (Chrome's GPU process looks every one or two), and a round
+// trip to the helper besides; llama.cpp asks before each of a graph's inputs is written. So the submissions of a device are
+// counted, and it is not asked again about those known to be done: `done` is the last known, by an answer to OnSubmittedWorkDone
+// or by the mapping of a buffer that a submission used (a queue works in order, so all before it are done too). What was only
+// written since is not waited for: a write is in its place before whatever comes after it.
+static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
+static void worked(WGPUDevice d, uint32_t upto) {
+  uint32_t was = atomic_load(&d->done);
+  while ((int32_t)(upto - was) > 0 && !atomic_compare_exchange_weak(&d->done, &was, upto)) {}
+}
 static void complete(struct future *f) {
   WGPUStringView text = view(f->answer.text, f->answer.length);
   bool ok = f->answer.status == 1;
+  if (f->device) {
+    if (ok) worked(f->device, f->upto);
+    ossys_wgpu_release(f->device);
+  }
   switch (f->what) {
     case GET_ADAPTER:
       if (ok) {
@@ -416,6 +483,7 @@ WGPUWaitStatus wgpuInstanceWaitAny(WGPUInstance instance, size_t count, WGPUFutu
   uint64_t start = now_ms(), since = 0;
   uint32_t seen = 0;
   if (count == 0) return WGPUWaitStatus_Success;
+  TURN_TO(OSSYS_WEBGPU_WAITING);
   for (;;) {
     uint32_t was = atomic_load(&ring[EVENTS]);
     events();
@@ -427,9 +495,9 @@ WGPUWaitStatus wgpuInstanceWaitAny(WGPUInstance instance, size_t count, WGPUFutu
       if (f || !pending(infos[i].future.id)) { infos[i].completed = true; any = true; }
     }
     for (struct future *f; (f = finished(0, false));) complete(f);
-    if (any) return WGPUWaitStatus_Success;
+    if (any) { TURN_TO(OSSYS_WEBGPU_BETWEEN); return WGPUWaitStatus_Success; }
     uint64_t gone_by = now_ms() - start, left = timeout == UINT64_MAX ? UINT64_MAX : timeout / 1000000 > gone_by ? timeout / 1000000 - gone_by : 0;
-    if (left == 0) return WGPUWaitStatus_TimedOut;
+    if (left == 0) { TURN_TO(OSSYS_WEBGPU_BETWEEN); return WGPUWaitStatus_TimedOut; }
     wait_word(&ring[EVENTS], was, left < 1000 ? left : 1000);
     if (atomic_load(&ring[EVENTS]) == was && !alive(&since, &seen)) fail_all();
   }
@@ -619,6 +687,8 @@ WGPUFuture wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode mode, size_t offset
   }
   buffer->map_offset = offset;
   buffer->map_size = size;
+  ossys_wgpu_add_ref(f->device = (WGPUDevice)buffer->o.parent);
+  f->upto = atomic_load(&buffer->used);
   return put(OP_READ, (uint32_t[]){buffer->o.id, WIDE(offset), (uint32_t)size, ADDRESS(buffer->map), ADDRESS(&f->answer)}, 6, NULL, 0, NOW) ? r : asked(f, false);
 }
 void const *wgpuBufferGetConstMappedRange(WGPUBuffer buffer, size_t offset, size_t size) {
@@ -651,13 +721,25 @@ WGPUFuture wgpuQueueOnSubmittedWorkDone(WGPUQueue queue, WGPUQueueWorkDoneCallba
   struct future *f = future(WORK, info.mode, info.userdata1, info.userdata2, NULL);
   f->call.work = info.callback;
   WGPUFuture r = {f->id};
+  WGPUDevice d = (WGPUDevice)queue->o.parent;
+  uint32_t sent = atomic_load(&d->sent);
+  if (atomic_load(&d->done) == sent && !atomic_load(&gone)) { answer_here(f, WGPUQueueWorkDoneStatus_Success, ""); return r; }
+  ossys_wgpu_add_ref(f->device = d);
+  f->upto = sent;
   return put(OP_WORK_DONE, (uint32_t[]){queue->o.parent->id, ADDRESS(&f->answer)}, 2, NULL, 0, NOW) ? r : asked(f, false);
 }
 void wgpuQueueSubmit(WGPUQueue queue, size_t count, WGPUCommandBuffer const *commands) {
   struct words l = {0};
   ADD(&l, queue->o.parent->id);
   for (size_t i = 0; i < count; i++) add(&l, commands[i]->words.w, commands[i]->words.n);
+  // (Counted once it is in the ring, and in the ring's order.)
+  WGPUDevice d = (WGPUDevice)queue->o.parent;
+  pthread_mutex_lock(&submit_lock);
   send(OP_SUBMIT, &l, NOW);
+  uint32_t number = atomic_load(&d->sent) + 1;
+  for (size_t i = 0; i < count; i++) for (unsigned k = 0; k < commands[i]->n; k++) if (commands[i]->kept[k]->kind == BUFFER) atomic_store(&((WGPUBuffer)commands[i]->kept[k])->used, number);
+  atomic_store(&d->sent, number);
+  pthread_mutex_unlock(&submit_lock);
   events();
 }
 
@@ -728,6 +810,7 @@ WGPUBindGroup wgpuDeviceCreateBindGroup(WGPUDevice device, WGPUBindGroupDescript
 
 WGPUCommandEncoder wgpuDeviceCreateCommandEncoder(WGPUDevice device, WGPUCommandEncoderDescriptor const *descriptor) {
   (void)descriptor;
+  ENCODING();
   return make(sizeof(struct WGPUCommandEncoderImpl), ENCODER, device);
 }
 static uint32_t keep(WGPUCommandEncoder e, void *object) {

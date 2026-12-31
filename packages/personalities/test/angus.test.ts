@@ -1009,19 +1009,12 @@ print("".join("ny"[l.may_have_faster(f'graphics card: maker "{m}", kind "{k}"\n'
 on = {"power": "mains", "card": CARD}
 l.keep(t(S, quick)); l.keep(t(S, bad)); l.keep(t(S, bit, "battery")); print(len(l.results()["tests"]), l.known(on)["card"] == bad, l.known({**on, "power": ""}), l.known(on, time.time() + 31 * 86400), l.known({"power": "battery", "card": CARD})["card"] == bit)
 open(l.RESULTS, "w").write("{"); print(l.known(on)); os.unlink(l.RESULTS)
-# The models to choose from; those that need to keep tensors of their own off a card, and the others are given no pattern. Deleting takes all, and what was found.
+# The models to choose from. Deleting takes all, and what was found.
 opts = {}; l.option = lambda name: opts.get(name, ""); picks = []
 for opts[l.CHOSEN] in ("", "larger", "gemma-4-e2b", "/etc/passwd"): picks.append(l.chosen().gb)
 for m in l.OFFERED: open(m.path, "w").close()
-print(picks, l.of("/tmp/" + l.OFFERED[1].name).keep, l.of("/tmp/x.gguf"), l.remove(), l.remove(), os.listdir(l.MODELS))
-print([m.choice for m in l.OFFERED if m.keep], len({m.choice for m in l.OFFERED}) == len(l.OFFERED), all(m.maker in m.facts[0][1] and m.converted in m.facts[0][1] for m in l.OFFERED))
-class Seen(Exception): pass
-def seen(argv, **k): raise Seen("-k" in argv)
-P = l.subprocess.Popen; l.subprocess.Popen = seen
-for path in (l.OFFERED[0].path, l.OFFERED[2].path):
-    try: l.Talk(path, True)
-    except Seen as e: print(e, end=" ")
-l.subprocess.Popen = P
+print(picks, l.of("/tmp/" + l.OFFERED[1].name).short, l.of("/tmp/x.gguf"), l.remove(), l.remove(), os.listdir(l.MODELS))
+print(len({m.choice for m in l.OFFERED}) == len(l.OFFERED), all(m.maker in m.facts[0][1] and m.converted in m.facts[0][1] for m in l.OFFERED))
 # A browser that gives too little memory: it is said before anything is fetched, and nothing is.
 from ossys import localmodels as lm
 probe, lm.PROBE = lm.PROBE, "print(1024)"; lm.given.clear()
@@ -1081,9 +1074,9 @@ print(a.converse(m, [{"role": "user", "text": "x"}], lambda t: None, stop)["end"
       "How fast it is here is tested at your first question: under a minute, once. | The faster is then used, the processor or the graphics card.",
       "yynnnnnn",
       "2 True None None True", "None",
-      String.raw`['1.02 GB', '2.1 GB', '2.84 GB', '1.02 GB'] blk\.6\.ffn_down None 7 0 []`,
-      "['', 'larger'] True True",
-      "True False Granite 4.1 3B needs 2.7 GB of memory, and this browser gives a program only 1.0 GB now. Close some programs or tabs, or choose a model that needs less in Configure, Angus | Not here | []", "True True True",
+      String.raw`['1.02 GB', '2.1 GB', '2.84 GB', '1.02 GB'] granite-4.1-3b None 7 0 []`,
+      "True True",
+      "Granite 4.1 3B needs 2.7 GB of memory, and this browser gives a program only 1.0 GB now. Close some programs or tabs, or choose a model that needs less in Configure, Angus | Not here | []", "True True True",
       "well | All of it. stop | processor card | ", "well | All of it. stop |  | ",
       "well | All of it. stop | processor cardlow | ", "well | All of it. stop | card | ", "well | All of it. stop | processor | ",
       "lost | Half of it. stop | processor card processor | The graphics card failed during this answer, so the processo", "well | All of it. stop |  | ", "it failed during an answer: gone",

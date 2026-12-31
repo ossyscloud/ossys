@@ -22,7 +22,9 @@ some of them better at sums and reasoning, some quicker: <a href="Angus.html#ins
 so it is never sent to Dropbox or wherever your files are kept.</li>
 <li><code>ask --remove</code> deletes what was downloaded. Logging out of OSSys deletes it too. The browser may clear it when the disk is
 nearly full; <code>ask</code> then offers to download it again.</li>
-<li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory.</li>
+<li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory. For one of the seven, its name does:
+<code>ask -m qwen3.5-2b --get</code> downloads it, <code>ask -m qwen3.5-2b "..."</code> asks it, whichever is chosen in Configure
+(<code>ask --help</code> says how they are written).</li>
 </ul>
 
 <h2 id="card">The graphics card</h2>
@@ -45,6 +47,7 @@ question. Configure &#9656; Angus names the card that was timed.</li>
 <h2 id="limits">Limits</h2>
 <p>A text can be about 5,000 words at a time. The model reads before it answers: a thousand
 words may take half a minute, five thousand a few minutes. Each question stands alone: it does not remember the last one. Ctrl-C stops
-an answer. <code>ask --speed</code> measures how fast the model reads and writes on this computer, by the processor and by the graphics card.</p>
+an answer. <code>ask --speed</code> measures how fast the model reads and writes on this computer, by the processor and by the graphics card.
+<code>ask --times</code> shows where the time goes on the graphics card, as a table to copy; it is sent nowhere.</p>
 </body>
 </html>

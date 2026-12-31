@@ -43,6 +43,8 @@ Not yet released. This section is not shown on the public page.
 - Five more models for `ask` and Angus to use inside OSSys: Qwen3.5 2B and 4B, MiniCPM5 2B, Gemma 4 E2B and Ministral 3 3B. Choose one in Configure's Angus, which says who made each, what it takes and what it is good for. The one you have unless you choose is as before.
 - Before a model is downloaded, OSSys says so if this browser will not give it the memory.
 - The test of the graphics card compares more of a model's words before the card is trusted with it.
+- Models inside OSSys write faster on the graphics card in Chrome and Edge. `ask --times` shows where the time goes, as a table to copy.
+- Both Granite models run wholly on the graphics card, and write faster by it. `ask -m granite-4.1-3b` asks a model by name, whichever is chosen in Configure.
 
 ### 1.6.0 (30 December 2026)
 

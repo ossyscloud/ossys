@@ -5,7 +5,10 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
 - the processor's memory is taken in pieces of 1.5 GiB at most, so that a model over 2 GiB can be read;
 - llama-completion passes --reasoning and --chat-template-kwargs to the model's template, and a system message with the question,
   not first alone, which some templates refuse;
-- "larger than 4 GiB" is not nothing on a 32-bit computer: every table marked for reading as it is wanted was, which needs mmap.
+- "larger than 4 GiB" is not nothing on a 32-bit computer: every table marked for reading as it is wanted was, which needs mmap;
+- a product whose model asks for a wide accumulator (`prec_policy`, as for the Vulkan back end) is given what it is multiplied by in
+  32 bits by the WebGPU shaders, not 16 (at most 65,504), and Granite asks for it for ffn_down, which passes that (ADR 0196). To be
+  carried to a newer llama.cpp whole: it is the part from "=== The 16-bit range" on. Other products keep their shaders.
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -81,7 +81,11 @@
@@ -85,9 +88,6 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
 +#if !defined(__EMSCRIPTEN__) && !defined(__wasi__) && !defined(__ossys__)
          && adapter.HasFeature(wgpu::FeatureName::ImplicitDeviceSynchronization)
  #endif
-On branch main
-Your branch is ahead of 'a/main' by 24 commits.
-  (use "git push" to publish your local commits)
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -3195,6 +3195,11 @@
@@ -168,3 +168,189 @@ Your branch is ahead of 'a/main' by 24 commits.
                  inputs.messages = chat_msgs;
                  inputs.add_generation_prompt = !params.prompt.empty();
                  inputs.force_pure_content = params.force_pure_content_parser;
+=== The 16-bit range of the WebGPU matrix products ===
+--- a/src/models/granite.cpp
++++ b/src/models/granite.cpp
+@@ -94,6 +94,8 @@
+         if (n_expert == 0) {
+             layer.ffn_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd,   n_ff}, 0);
+             layer.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {  n_ff, n_embd}, 0);
++            // OSSys: what goes into some of these is beyond the range of F16 (as in glm4.cpp)
++            prec_policy.set_acc(layer.ffn_down, GGML_PREC_BF16);
+             layer.ffn_up   = create_tensor(tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd,   n_ff}, 0);
+ 
+             // optional MLP bias
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -78,7 +78,15 @@
+             SRC1_TYPE(0.0),
+             SRC1[src1_idx/VEC_SIZE],
+             global_n < params.n && global_k < params.k);
++#if defined(SHMEM_SRC1_F32) && defined(VEC)
++        for (var i = 0u; i < 4u; i++) {
++            shmem_src1[elem_idx + i] = f32(src1_val[i]);
++        }
++#elif defined(SHMEM_SRC1_F32)
++        shmem_src1[elem_idx] = f32(src1_val);
++#else
+         store_shmem(SHMEM_TYPE(src1_val), TILE_SRC0_SHMEM + elem_idx);
++#endif
+     }
+ }
+ #endif // INIT_SRC1_SHMEM_FLOAT
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -63,7 +63,12 @@
+ const TILE_SRC0_SHMEM = TILE_K * WORKGROUP_SIZE_M * TILE_M;
+ const TILE_SRC1_SHMEM = TILE_K * WORKGROUP_SIZE_N * TILE_N;
+ 
++#ifdef SHMEM_SRC1_F32
++var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM>;
++var<workgroup> shmem_src1: array<f32, TILE_SRC1_SHMEM>;
++#else
+ var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
++#endif
+ 
+ @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
+ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+@@ -132,7 +137,11 @@
+             for (var tn = 0u; tn < TILE_N; tn++) {
+                 let src1_n = local_n * TILE_N + tn;
+                 let src1_idx = src1_n * TILE_K + k_inner;
++#ifdef SHMEM_SRC1_F32
++                let src1_val = shmem_src1[src1_idx];
++#else
+                 let src1_val = shmem[TILE_SRC0_SHMEM + src1_idx];
++#endif
+                 for (var tm = 0u; tm < TILE_M; tm++) {
+                       acc[tm][tn] += f32(src0_tile[tm]) * f32(src1_val);
+                 }
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl
+@@ -200,6 +200,10 @@
+             let src1q_idx = src1q_idx_base + col * (params.k / Q8_BLOCK_SIZE) + block;
+             b_qs_cols[col] = repack_b_qs(src1q_idx, inner_id);
+             b_ds_cols[col] = repack_b_dm(src1q_idx);
++#ifdef SRC1_SUMS_F32
++            // (q8_1.s is F16: the sum of what this thread has instead, times what it is divided by below)
++            b_ds_cols[col].y = b_ds_cols[col].x * THREADS_PER_BLOCK * f32(dot4I8Packed(b_qs_cols[col][0], 0x01010101u) + dot4I8Packed(b_qs_cols[col][1], 0x01010101u));
++#endif
+         }
+         for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+             let output_row = row_base + row;
+@@ -473,6 +477,12 @@
+             let src1q_idx = src1q_idx_base + col * (params.k / Q8_BLOCK_SIZE) + (block * BLOCK_SIZE + ELEMS_PER_THREAD * tid) / Q8_BLOCK_SIZE;
+             b_qs_cols[col] = repack_b_qs(src1q_idx, tid);
+             b_ds_cols[col] = repack_b_dm(src1q_idx);
++#ifdef SRC1_SUMS_F32
++            // (q8_1.s is F16: the sum of what this thread has instead, times what it is divided by below)
++            b_ds_cols[col].y = b_ds_cols[col].x * (Q8_BLOCK_SIZE / ELEMS_PER_THREAD) *
++                f32(dot4I8Packed(b_qs_cols[col][0], 0x01010101u) + dot4I8Packed(b_qs_cols[col][1], 0x01010101u) +
++                    dot4I8Packed(b_qs_cols[col][2], 0x01010101u) + dot4I8Packed(b_qs_cols[col][3], 0x01010101u));
++#endif
+         }
+         for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+             let output_row = row_base + row;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1025,6 +1025,12 @@
+ 
+ /** Matrix Multiplication **/
+ 
++// OSSys: whether src1 may be beyond the range of F16, by the accumulator the model asked for
++inline bool ggml_webgpu_mul_mat_src1_f32(const ggml_tensor * dst) {
++    const ggml_prec prec = ggml_prec_get_acc(dst);
++    return dst->op == GGML_OP_MUL_MAT && dst->src[1]->type == GGML_TYPE_F32 && (prec == GGML_PREC_F32 || prec == GGML_PREC_BF16);
++}
++
+ struct ggml_webgpu_mul_mat_vec_pipeline_key {
+     ggml_type src0_type;
+     ggml_type src1_type;
+@@ -1033,11 +1039,12 @@
+     bool      use_mmvq;
+     bool      src_overlap;
+     uint32_t  wg_size;
++    bool      sums_f32;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_vec_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+                num_cols == other.num_cols && use_mmvq == other.use_mmvq && src_overlap == other.src_overlap &&
+-               wg_size == other.wg_size;
++               wg_size == other.wg_size && sums_f32 == other.sums_f32;
+     }
+ };
+ 
+@@ -1051,6 +1058,7 @@
+         ggml_webgpu_hash_combine(seed, key.use_mmvq);
+         ggml_webgpu_hash_combine(seed, key.src_overlap);
+         ggml_webgpu_hash_combine(seed, key.wg_size);
++        ggml_webgpu_hash_combine(seed, key.sums_f32);
+         return seed;
+     }
+ };
+@@ -1082,10 +1090,12 @@
+     int       vectorized;
+     int       use_subgroup_matrix;
+     bool      src_overlap;
++    bool      src1_f32;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+-               use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap;
++               use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
++               src1_f32 == other.src1_f32;
+     }
+ };
+ 
+@@ -1097,6 +1107,7 @@
+         ggml_webgpu_hash_combine(seed, key.vectorized);
+         ggml_webgpu_hash_combine(seed, key.use_subgroup_matrix);
+         ggml_webgpu_hash_combine(seed, key.src_overlap);
++        ggml_webgpu_hash_combine(seed, key.src1_f32);
+         return seed;
+     }
+ };
+@@ -2335,6 +2346,10 @@
+         key.use_mmvq    = ggml_webgpu_can_use_mmvq(context.src0, context.src1, context.src1->ne[1],
+                                                    context.supports_dot_product, context.vendor);
+         key.src_overlap = src_overlap;
++        // (these take q8_1's sums; all else that is F16 there has room enough)
++        const ggml_type type0 = context.src0->type;
++        key.sums_f32 = key.use_mmvq && ggml_webgpu_mul_mat_src1_f32(context.dst) &&
++                       ((type0 >= GGML_TYPE_Q4_0 && type0 <= GGML_TYPE_Q5_1) || type0 == GGML_TYPE_Q4_K || type0 == GGML_TYPE_Q5_K);
+ 
+         // short rows leave most threads idle (K = 1024 = 4 Q4_K blocks of 16 threads)
+         // use the smallest power-of-two workgroup that covers the row
+@@ -2497,6 +2512,10 @@
+             defines.push_back("MMVQ");
+             defines.push_back("Q8_1_T");
+         }
++        if (key.sums_f32) {
++            defines.push_back("SRC1_SUMS_F32");
++            variant += "_sums_f32";
++        }
+ 
+         if (key.src_overlap) {
+             defines.push_back("SRC_OVERLAP");
+@@ -2532,7 +2551,9 @@
+                                    (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
+                                       1 :
+                                       0;
+-        key.use_subgroup_matrix = context.supports_subgroup_matrix;
++        // (the subgroup matrices' elements are F16)
++        key.src1_f32            = ggml_webgpu_mul_mat_src1_f32(context.dst);
++        key.use_subgroup_matrix = context.supports_subgroup_matrix && !key.src1_f32;
+         key.src_overlap         = src_overlap;
+ 
+         auto it = mul_mat_fast_pipelines.find(key);
+@@ -2543,6 +2564,10 @@
+         const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
+         std::vector<std::string> defines;
+         std::string              variant = key.use_subgroup_matrix ? "mul_mat_subgroup_matrix" : "mul_mat_reg_tile";
++        if (key.src1_f32) {
++            defines.push_back("SHMEM_SRC1_F32");
++            variant += "_src1_f32";
++        }
+ 
+         // src1 type
+         switch (context.src1->type) {
