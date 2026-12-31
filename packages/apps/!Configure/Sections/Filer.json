@@ -17,6 +17,7 @@
     ["tick", "filer.hidden", "Show hidden files", "off", null],
     ["heading", "", "Directory windows", "", null],
     ["radio", "filer.open", "Opening a directory shows it in", "@style.filer.open", [["This window", "replace"], ["A new window", "window"], ["A new tab", "tab"]]],
+    ["tick", "filer.resize", "Resize the window to each directory's own size", "off", null],
     ["tick", "windows.tabs", "Tabs enabled", "@style.windows.tabs", null],
     ["tick", "filer.toolbar", "Toolbar", "@style.filer.toolbar", null],
     ["tick", "filer.status", "Status line", "@style.filer.status", null],

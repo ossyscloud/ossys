@@ -2076,9 +2076,11 @@ export class Desktop {
       case "window-help": {
         const win = this.#open.get(command.id);
         if (!win) return;
+        const was = win.el.dataset.help ?? "";
         win.el.dataset.help = command.text;
-        // (The Filer says a new viewer's folder after its toolbar and before its items: it is given its size before it is filled.)
+        // (The Filer says a viewer's folder after its toolbar and before its items: it is given its size before it is filled.)
         if (!win.sized) this.#keptSize(command.id, win);
+        else if (was.startsWith("/") && was !== command.text && this.#options.get("filer.resize") === "on") this.#keptSize(command.id, win, true);
         return;
       }
       case "notify": return this.#notices.show(command);
@@ -4840,14 +4842,16 @@ export class Desktop {
 
   /**
    * A new viewer of a folder whose viewer the user has sized opens at that size, in place of its first size: no larger
-   * than the desktop (what is remembered stays as it is), and moved up or left if it would not be all on it.
+   * than the desktop (what is remembered stays as it is), and moved up or left if it would not be all on it. `goes`: a
+   * viewer that is open goes to another folder (filer.resize); one whose folder has no size of its own stays as it is.
    */
-  #keptSize(id: number, win: Win): void {
+  #keptSize(id: number, win: Win, goes = false): void {
     const path = this.#viewerPath(id), { el, content } = win;
-    if (path === null || this.#touch?.small || content.style.height !== "" || el.hidden) return;
+    if (path === null || this.#touch?.small || (content.style.height !== "" && !goes) || el.hidden || this.#full.fills(id)) return;
     const size = viewerSize(path, true);
     if (!size) return;
     win.sized = true;
+    this.#was.delete(id);
     const now = getComputedStyle(content), room = { w: this.#windows.clientWidth, h: this.#windows.clientHeight };
     const extra = { w: el.offsetWidth - parseFloat(now.width), h: el.offsetHeight - parseFloat(now.height) };
     content.style.width = `${Math.max(MIN_WIDTH, Math.min(size.w, room.w - extra.w))}px`;

@@ -52,7 +52,7 @@ export const PROFILE_OPTIONS: readonly string[] = Object.entries({
   desktop: "ask-leaving glass-titles iconset kind-colours large-furniture style theme window-shadows workspaces",
   display: "scale",
   edit: "line-numbers",
-  filer: "display hidden icon-size open open-icons reverse single-click small-icon-size sort status thumbnail-size thumbnails toolbar",
+  filer: "display hidden icon-size open open-icons resize reverse single-click small-icon-size sort status thumbnail-size thumbnails toolbar",
   fonts: "desktop",
   help: "tools",
   iconbar: "background background-custom height icon-size layout names spacing transparency",

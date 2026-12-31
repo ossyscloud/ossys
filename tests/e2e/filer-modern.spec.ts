@@ -141,6 +141,18 @@ test("a viewer opens at the size the user last gave that folder's, no larger tha
   await expect(item(home, "inner.txt")).toBeVisible();
   expect(await size()).toEqual(given);
   expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("ossys-viewer-sizes")!) as [string][]).map((k) => k[0]))).toEqual(["/home"]);
+  // With filer.resize on it takes each folder's own size as it goes, and one without keeps what is there.
+  await page.evaluate(() => { const k = "ossys-viewer-sizes", kept = JSON.parse(localStorage.getItem(k)!) as unknown[]; localStorage.setItem(k, JSON.stringify([...kept, ["/home/docs", 360, 210]])); });
+  const term = await openTerminal(page);
+  await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('filer.resize', 'on')"`);
+  await term.locator(".close").click();
+  await bar(home, "up").click();
+  home = viewer(page, "/home");
+  await expect(item(home, "a.txt")).toBeVisible();
+  await expect.poll(size).toEqual(given);
+  await item(home, "docs").dblclick();
+  home = viewer(page, "/home/docs");
+  await expect.poll(size).toEqual([360, 210]);
   // A smaller screen: all of it is on it, and what is remembered stays.
   const screen = page.viewportSize()!;
   await again({ width: 520, height: 330 });
