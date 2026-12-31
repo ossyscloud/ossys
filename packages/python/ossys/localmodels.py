@@ -11,19 +11,20 @@ ACTS = " It can be wrong. In Angus it can look in folders, read files and open t
 
 
 class Model:
-    """One of the models offered. `keep`: which of its tensors stay on the processor when a graphics card has the rest, as a pattern
-    (llama.cpp's WebGPU shaders multiply matrices in 16-bit numbers, the greatest 65,504: what a model multiplies has to be measured,
-    over many texts, before a card can be trusted with it, ADR 0167); "" where nothing need. `needs`: MiB measured while it answers,
+    """One of the models offered. (llama.cpp's WebGPU shaders hold what a matrix is multiplied by in 16 bits, the greatest 65,504, but
+    where a model's code in it asks for more, as Granite's does here: what another model multiplies has to be measured, over many texts,
+    before a card can be trusted with it, ADR 0167.) `needs`: MiB measured while it answers,
     8,192 tokens held. `converted`: who made the file, where not the maker. `plain`: put by `ask` as it always was, without a
     system message and without the template's own. `acts`: whether Angus lets it look in folders, read files and open things (ADR 0194: those that did well enough)."""
 
-    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, keep="", converted="", plain=False, acts=False):
+    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, converted="", plain=False, acts=False):
         self.choice, self.title, self.maker, self.line, self.size, self.sha256 = choice, title, maker, line + (ACTS if acts else UNSURE), size, sha256
-        self.memory, self.needs, self.keep, self.converted, self.plain = memory, needs, keep, converted, plain
+        self.memory, self.needs, self.converted, self.plain = memory, needs, converted, plain
         self.name, self.url = file, f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
         self.path, self.gb = f"{MODELS}/{file}", f"{size / 1e9:.2f} GB".replace("0 GB", " GB")
         self.by = f"made by {maker}{f'; the file converted by {converted}' if converted else ''}"
         self.about, self.acts = about, acts
+        self.short = title.lower().replace(" ", "-")  # what `ask -m` calls it
 
     @property
     def facts(self):
@@ -41,17 +42,17 @@ class Model:
         return os.path.exists(self.path)
 
 
-# (Granite: why no larger: ADR 0176. What goes into the products kept back is up to 176,000 and 41,000 in the first, 26,500
-# in the second, whose result is 38,600: too near. The greatest in any product of the others: 127, 4,606, 187, 1,446 and 2,174.)
+# (Granite: why no larger: ADR 0176. What goes into its products is up to 184,548 in the first and 29,597 in the second: more than 16
+# bits hold, or near it, so that llama.cpp is changed for it here. In any product of the others: 127, 4,606, 187, 1,446 and 2,174.)
 OFFERED = [
     Model("", "Granite 4.0 1B", "IBM", "1.6 billion parameters; English and eleven other languages",
           "Quick: right for short questions and for rewording or summing up a text. It often gets sums, dates and reasoning wrong.",
           "ibm-granite/granite-4.0-1b-GGUF", "638f3dd95f5183fadecdc7b57064b5f7eb6f8b87", "granite-4.0-1b-Q4_K_M.gguf",
-          1023645440, "22ec0f9cc99a90185312de3c882c84e7bd6789bdd050389844380a01a831d7f1", "1.5 to 2 GB", 1750, r"blk\.(4|39)\.ffn_down", plain=True),
+          1023645440, "22ec0f9cc99a90185312de3c882c84e7bd6789bdd050389844380a01a831d7f1", "1.5 to 2 GB", 1750, plain=True),
     Model("larger", "Granite 4.1 3B", "IBM", "3.4 billion parameters; English and eleven other languages",
           "Better than Granite 4.0 1B at sums, dates and reasoning, and about half as fast.",
           "ibm-granite/granite-4.1-3b-GGUF", "ab4701481089b58a082ef63cc1cee738887293ff", "granite-4.1-3b-Q4_K_M.gguf",
-          2099501664, "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29", "2.5 to 3 GB", 2800, r"blk\.6\.ffn_down", plain=True, acts=True),
+          2099501664, "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29", "2.5 to 3 GB", 2800, plain=True, acts=True),
     Model("qwen3.5-2b", "Qwen3.5 2B", "Alibaba's Qwen team", "2 billion parameters; many languages",
           "Quick and light: good for short questions and rewording, weak at programming.",
           "unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",

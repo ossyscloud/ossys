@@ -75,7 +75,7 @@ def download(model, progress, stopped=lambda: False):
 # ---- How fast it is here, and by what ----
 
 RESULTS = MODELS + "/faster.json"
-VERSION = 3             # of llama.cpp here and of the test, as far as speed goes: another number has everything tested again
+VERSION = 4             # of llama.cpp here and of the test, as far as speed goes: another number has everything tested again
 KEEP_DAYS = 30          # a result is good for
 TYPICAL = (600, 200)    # tokens read and written, in the question the choice is made for where none is given
 MAINS, BATTERY = 1 / 0.9, 2.0   # so many times as fast the card must be: on battery only if it is done in half the time
@@ -201,9 +201,7 @@ class Talk:
 
     def __init__(self, path, card=False, power="", n=0, holds=HOLDS):
         self.card, self.power, self.holds, self.errors = card, power, holds, tempfile.TemporaryFile()
-        keep = (of(path) or OFFERED[0]).keep
-        # (An empty pattern would keep everything.)
-        more = ["-b", "512", *(["-k", keep] if keep else [])] if card else []
+        more = ["-b", "512"] if card else []
         try:
             self.process = subprocess.Popen(["/usr/bin/llama-talk", "-m", path, "-t", str(n or threads()), *(["-c", str(holds)] if holds != HOLDS else []), *more], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=self.errors, env=environment(card, power))
