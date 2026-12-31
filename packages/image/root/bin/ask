@@ -10,7 +10,9 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
   -f <file>     the text (more than one -f: one after another); or give it on standard input
   -m <model>    another model for this once: a GGUF file, or one of those offered by its
                 name in small letters with hyphens: granite-4.0-1b, granite-4.1-3b,
-                qwen3.5-2b ... (with --get, --speed and --times too)
+                qwen3.5-2b ... (with --get, --speed and --times too). qwen3.5-9b is on
+                trial: better, 5.7 GB to download, and only by a graphics card with
+                8 GB of memory of its own
   -t <number>   how many threads to use
   --processor   uses the processor, or
   --card        the graphics card, whichever is the faster here. Without either, ask
@@ -35,7 +37,7 @@ import signal
 import subprocess
 import sys
 
-from ossys.localmodel import (NO_SHORT, OFFERED, QUESTION, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
+from ossys.localmodel import (NO_SHORT, OFFERED, QUESTION, TRIAL, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
                               threads)
 
 KEPT = """
@@ -157,7 +159,9 @@ def answer(model, threads, prompt, card):
         if card and (why := failure(errors)):
             if written:
                 print()
-                fail(f"the graphics card failed in the middle of the answer ({why}). ask --processor does without it.")
+                fail(f"the graphics card failed in the middle of the answer ({why})." + ("" if own and own.room else " ask --processor does without it."))
+            if own and own.room:
+                fail(f"the graphics card failed: {why}. {own.title} is too large for the processor: use a smaller model (-m).")
             print(f"(the graphics card failed, so the processor is used: {why})", file=sys.stderr)
             card = False
             continue
@@ -188,8 +192,10 @@ def speed(model, threads, own):
     card = subprocess.run(["webgpuinfo", "--test"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print("  " + card.stdout.strip().replace("\n", "\n  "))
     print(f"\nThis takes some minutes. {cpus} processors; tokens (words or parts of words) a second, the middle of three.", flush=True)
-    print("\nBy the processor:", flush=True)
-    status = table(model, [n for n in (1, 2, 4, 6, 8, 12) if n <= cpus], "128", False)
+    status = 0
+    if not (own and own.room):
+        print("\nBy the processor:", flush=True)
+        status = table(model, [n for n in (1, 2, 4, 6, 8, 12) if n <= cpus], "128", False)
     print("\nBy the graphics card:", flush=True)
     if card.returncode != 0:
         print("  not measured: " + ("programs have none here (see above)" if card.stdout.startswith("none") else "it did not pass its test (see above)"))
@@ -197,7 +203,7 @@ def speed(model, threads, own):
         print(f"  not measured: {NO_SHORT}")
     else:
         status = table(model, [threads], "128,512", True) or status
-        for tokens in (100, 1000, 7000) if own else ():
+        for tokens in (100, 1000, 7000) if own and not own.room else ():
             chosen, why = choose(model, threads, tokens, again=tokens == 100)
             print(f"\nFor a text of {tokens} tokens ask uses the {'graphics card: ' if chosen else 'processor: '}{why}", end="")
         if not own:
@@ -214,7 +220,7 @@ def times(model, threads, own):
     info = card_info()
     if why := no_card(info):
         fail(why)
-    print("(under two minutes; close busy programs first)", file=sys.stderr, flush=True)
+    print(f"({'some' if own and own.room else 'under two'} minutes; close busy programs first)", file=sys.stderr, flush=True)
     text = (__doc__ + open(__file__, encoding="utf-8").read())[:6000]
 
     def run(line, timed):
@@ -285,7 +291,7 @@ def main():
     if args.help:
         print(__doc__.strip())
         return 0
-    named = next((m for m in OFFERED if m.short == args.m), None)
+    named = next((m for m in OFFERED + TRIAL if m.short == args.m), None)
     offered = named or chosen()
     model = offered.path if named else args.m or offered.path
     if args.remove:
@@ -320,6 +326,10 @@ def main():
         if args.get:
             return 0
     own = of(model)
+    if own and own.room:
+        if args.processor:
+            fail(f"{own.title} is too large for a program's own memory: only the graphics card can run it.")
+        args.card = True
     if args.speed:
         return speed(model, args.t, own)
     if args.times:

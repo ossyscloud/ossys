@@ -1627,7 +1627,7 @@ print(a.converse(m, [{"role": "user", "text": "x"}], lambda t: None, stop)["end"
       "well | All of it. stop | processor card | ", "well | All of it. stop |  | ",
       "well | All of it. stop | processor cardlow | ", "well | All of it. stop | card | ", "well | All of it. stop | processor | ",
       "lost | Half of it. stop | processor card processor | The graphics card failed during this answer, so the processo", "well | All of it. stop |  | ", "it failed during an answer: gone",
-      "dies | All of it. stop | processor card processor | ", "it failed: too large",
+      "dies | All of it. stop | processor card processor | ", "it failed: there is not enough memory on it",
       "wrong | All of it. stop | processor card processor | ", "it gives other words than the processor with this model",
       "nearly | All of it. stop | processor card | ", "",
       "well | All of it. stop | processor | The graphics card was not tried: programs may not use it. It", "well | All of it. stop | processor | ",

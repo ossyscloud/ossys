@@ -16,7 +16,7 @@ const char *ossysWebGPUWhy(void);
 size_t ossysWebGPUBrowser(WGPUAdapter adapter, char *text, size_t room);
 
 /** The most memory a program may have in buffers on the graphics card (the personality's MOST_BYTES). */
-#define OSSYS_WEBGPU_MEMORY (UINT64_C(4) << 30)
+#define OSSYS_WEBGPU_MEMORY (UINT64_C(16) << 30)
 
 /** Where the time goes, for a program started with OSSYS_WEBGPU_TIMES=1 in its environment (docs/ref/graphics.md). Milliseconds, counts and
  * bytes. The helper's part is written by it (webgpu.ts, TIMES); a program's time is in one stage or another, so `stage` adds up to all of it. */

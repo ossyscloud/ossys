@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from .localmodels import MODELS, OFFERED, less, refusal  # noqa: F401 (for those who have this module)
+from .localmodels import MODELS, OFFERED, TRIAL, less, refusal  # noqa: F401 (for those who have this module)
 
 CHOSEN = "angus.local-model"     # the option that names one of these, by its `choice`
 
@@ -23,13 +23,13 @@ def chosen():
 
 
 def of(path):
-    """The model offered that the file at `path` is, by its name; None for any other."""
-    return next((m for m in OFFERED if m.name == os.path.basename(path)), None)
+    """The model offered, or on trial, that the file at `path` is, by its name; None for any other."""
+    return next((m for m in OFFERED + TRIAL if m.name == os.path.basename(path)), None)
 
 
 def remove():
     """Deletes every model downloaded, and what was found of their speed. How many there were."""
-    there = [m for m in OFFERED if m.here()]
+    there = [m for m in OFFERED + TRIAL if m.here()]
     for path in [m.path for m in there] + [RESULTS]:
         if os.path.exists(path):
             os.remove(path)
@@ -139,6 +139,10 @@ def may_have_faster(info):
 def failure(errors):
     """What went wrong with the graphics card, from what the program said ("...Device error! Reason: 3, Message: a buffer of...")."""
     line = next((line for line in errors.splitlines() if "webgpu" in line.lower() and re.search("rror|ail|lost|timed out", line)), "")
+    if "Reason: 3," in line:    # (WebGPU's out-of-memory: in many words of the browser's own)
+        return "there is not enough memory on it"
+    if "nstance reference no longer" in line:    # (all that is told when the browser's graphics process has ended)
+        return "the browser lost it"
     return line.rpartition("essage: ")[2].rpartition("ggml_webgpu: ")[2].strip()[:300]
 
 
