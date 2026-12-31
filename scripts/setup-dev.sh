@@ -17,6 +17,8 @@
 #   wasi-sdk, at the version toolchains/wasi-sdk/install.sh pins (with its SHA-256)
 #   Binaryen, at the version toolchains/binaryen/install.sh pins, into this checkout's .cache (pnpm sysroot would
 #          fetch it there anyway); only when run from a git checkout
+#   (Not Go: tools/ossys-helper/build.sh, the only thing that needs it, fetches the version toolchains/go/install.sh
+#          pins into .cache at its first run)
 #   Playwright's Chromium and Firefox, at the version of @playwright/test in package.json
 #   <prefix>/env.sh, which sets PATH, WASI_SDK_PATH and PLAYWRIGHT_BROWSERS_PATH: source it in each shell
 #

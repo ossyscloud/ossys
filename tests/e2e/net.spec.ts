@@ -1,10 +1,12 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { startWsServer, type WsServer } from "../../packages/modules/src/node/ws-server.ts";
 import { keyPair, WgPeer } from "../../packages/personalities/test/wg-peer.ts";
-import { toFront, typeCommand } from "@ossys/test-kit/e2e";
+import { openTerminal, toFront, typeCommand } from "@ossys/test-kit/e2e";
 
 // Networking in the browser: the Net module in a worker of its own, sockets in the
 // POSIX layer, and the tools in the image.
@@ -300,4 +302,57 @@ test("Configure has a Network pane: mode, relay, token, and what carries traffic
   await pane.locator('button[data-name="set"]').click();
   await expect(pane).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("ossys-options"))).toContain('["network.mode","Off"]');
+});
+
+test("OSSys Helper is paired from Configure's Network section at the user's word in the app, carries programs' connections after a reload too, and is forgotten", async ({ page }) => {
+  const program = new URL("../../.cache/helper/ossys-helper", import.meta.url).pathname;
+  test.skip(!existsSync(program), "tools/ossys-helper/build.sh has not been run");
+  test.setTimeout(180_000);
+  // (Its usual port, where OSSys looks for it: one test at a time, over both browsers.)
+  let said = "";
+  let app: ReturnType<typeof spawn> | undefined;
+  const folder = mkdtempSync(join(tmpdir(), "ossys-helper-"));
+  await expect(async () => {
+    app?.kill();
+    said = "";
+    app = spawn(program, ["--folder", folder], { stdio: ["pipe", "pipe", "ignore"] });
+    app.stdout!.on("data", (d) => { said += String(d); });
+    await expect.poll(() => said, { timeout: 1000 }).toContain("listens on");
+  }).toPass({ timeout: 90_000 });
+  try {
+    const desk = async () => {
+      await page.goto("/");
+      await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 30_000 });
+      const term = await openTerminal(page);
+      return async (line: string, timeout = 30_000) => { await toFront(term); return typeCommand(page, term.locator(".window-text"), line, timeout); };
+    };
+    let run = await desk();
+    await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+    const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Network configuration" }) });
+    await pane.locator('button[data-name="helper-pair"]').click({ timeout: 60_000 });
+    await expect(pane).toContainText(/shows the number \d{3} \d{3}\./, { timeout: 20_000 });
+    const number = /shows the number (\d{3} \d{3})/.exec(await pane.innerText())![1]!;
+    expect(said).toContain(`${new URL(page.url()).origin}, in `);
+    expect(said).toContain(`It shows the number ${number}.`);
+    await page.waitForTimeout(1600);
+    app!.stdin!.write("yes\n");
+    await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
+    await pane.locator('button[data-name="test"]').click();
+    await expect(pane).toContainText("Now: Using OSSys Helper 0.1.0 on this computer.", { timeout: 20_000 });
+    // (What this browser keeps has no token to be read in it.)
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/helper.{0,40}[\w-]{43}/i);
+    run = await desk();
+    expect(await run("netstatus")).toContain("Using OSSys Helper 0.1.0 on this computer.");
+    // This computer is not reached until it is ticked in the app.
+    expect(await run("nc -w 3 127.0.0.1 9 </dev/null; echo status=$?")).toMatch(/status=[1-9]/);
+    app!.stdin!.write('{"do":"state"}\n');
+    await expect.poll(() => said).toContain('"refused":[{"to":"127.0.0.1:9"');
+    await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+    await pane.locator('button[data-name="helper-forget"]').click({ timeout: 60_000 });
+    await expect(pane).toContainText("Forgotten, here and in OSSys Helper", { timeout: 20_000 });
+    await expect.poll(() => { app!.stdin!.write('{"do":"state"}\n'); return said; }, { timeout: 10_000 }).toContain('"sites":[]');
+  } finally {
+    app?.kill();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

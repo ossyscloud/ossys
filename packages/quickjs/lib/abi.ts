@@ -1014,6 +1014,28 @@ export interface FsFilesystem extends Handle {
   root(): FsDescriptor;
 }
 
+// ---- ossys:helper/pairing@0.1.0 ------------------------------------------------------
+
+export interface HelperState {
+  paired: boolean;
+  connected: boolean;
+  number: string;
+  message: string;
+}
+
+/** OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
+export interface HelperPairing extends Handle {
+  status(): HelperState;
+  /** Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
+  pair(): string;
+  /** Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
+  outcome(): void;
+  /** Leaves off asking: the app's window asks no more. */
+  cancel(): void;
+  /** Forgets the pairing here, and has the app forget it if it is running. */
+  forget(): void;
+}
+
 // ---- ossys:fs/host@0.1.0 -------------------------------------------------------------
 
 /** A connected folder: its name under /host, whether it may be written to, and whether the browser allows it now (false: it was remembered from an earlier visit and the browser wants the user to allow it again, which choose-from-host "allow:<name>" asks). */
@@ -2283,6 +2305,9 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
   "ossys:fs/filesystem@0.11": FsFilesystem;
+  "ossys:helper/pairing@0.1.0": HelperPairing;
+  "ossys:helper/pairing@0.0": HelperPairing;
+  "ossys:helper/pairing@0.1": HelperPairing;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -2463,6 +2488,7 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:fs/fileswitch@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1],[\"result\",null,1],[\"record\",[[\"path\",\"string\"],[\"filesystem\",\"string\"],[\"readOnly\",\"bool\"]]],[\"list\",4]],\"funcs\":{\"root\":[\"root\",[],2],\"register\":[\"register\",[\"string\",0],3],\"unregister\":[\"unregister\",[\"string\"],3],\"mount\":[\"mount\",[\"string\",\"string\",\"bool\"],3],\"unmount\":[\"unmount\",[\"string\"],3],\"mounts\":[\"mounts\",[],5],\"getDir\":[\"get-dir\",[],\"string\"],\"setDir\":[\"set-dir\",[\"string\"],3],\"watcher\":[\"watcher\",[],0]},\"resources\":{}}",
   "ossys:fs/locks@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/locks@0.11.0#lock-owner\"],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"shared\",\"exclusive\",\"unlocked\"]],[\"enum\",[\"again\",\"deadlock\",\"intr\",\"invalid\"]],[\"result\",null,3],[\"result\",\"u32\",3],[\"record\",[[\"type\",2],[\"start\",\"u64\"],[\"len\",\"u64\"],[\"pid\",\"s32\"]]],[\"option\",6],[\"result\",7,3]],\"funcs\":{\"newOwner\":[\"new-owner\",[\"bool\"],0]},\"resources\":{\"lock-owner\":{\"flock\":[\"flock\",[1,2,\"s32\"],4],\"lock\":[\"lock\",[1,2,\"u64\",\"u64\",\"s32\"],5],\"test\":[\"test\",[1,2,\"u64\",\"u64\"],8],\"release\":[\"release\",[1],5]}}}",
   "ossys:fs/filesystem@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1]],\"funcs\":{\"root\":[\"root\",[],2]},\"resources\":{}}",
+  "ossys:helper/pairing@0.1.0": "{\"types\":[[\"record\",[[\"paired\",\"bool\"],[\"connected\",\"bool\"],[\"number\",\"string\"],[\"message\",\"string\"]]],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"status\":[\"status\",[],0],\"pair\":[\"pair\",[],1],\"outcome\":[\"outcome\",[],2],\"cancel\":[\"cancel\",[],null],\"forget\":[\"forget\",[],2]},\"resources\":{}}",
   "ossys:fs/host@0.1.0": "{\"types\":[[\"record\",[[\"name\",\"string\"],[\"writable\",\"bool\"],[\"allowed\",\"bool\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1],\"disconnect\":[\"disconnect\",[\"string\"],\"bool\"]},\"resources\":{}}",
   "ossys:io/console@0.2.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"]],\"funcs\":{\"open\":[\"open\",[],0]},\"resources\":{}}",
   "ossys:io/terminals@0.2.0": "{\"types\":[[\"record\",[[\"dev\",\"u64\"],[\"path\",\"string\"],[\"foreground\",\"u32\"],[\"session\",\"u32\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1]},\"resources\":{}}",

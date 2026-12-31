@@ -307,9 +307,9 @@ export async function plainHttp(open: (to: Endpoint, events: StreamEvents) => Pr
 export interface ModelNet {
   readonly config: { mode: string };
   readonly tunnel: Tunnel | null;
-  readonly relay: { readonly site: boolean } | null;
+  /** A relay on the user's own computer (OSSys Helper, or ossys-netd), never the site's; null with none to be had. */
+  nearRelay(): Promise<Pick<Transport, "openStream"> | null>;
   refresh(): void;
-  transport(): Promise<Result<Transport, NetError>>;
   resolve(name: string, family: number): Promise<Result<Uint8Array[], NetError>>;
   readonly changing: AbortSignal | null;
   road(url: string): Promise<{ road: "browser" | "service" | "refused"; change: AbortSignal | null }>;
@@ -393,9 +393,9 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     if (!ip) return "unreachable";
     let by: Pick<Transport, "openStream"> | null = net.tunnel?.on && net.tunnel.routes(ip) ? net.tunnel : null;
     if (!by) {
-      const t = await net.transport();
-      if (!t.ok || t.value.kind !== "relay" || net.relay?.site) return "needs-helper";
-      by = net.tunnel?.routes(ip) ? net.tunnel : t.value; // (a tunnel may have come to carry it meanwhile)
+      const relay = await net.nearRelay();
+      if (!relay) return "needs-helper";
+      by = net.tunnel?.routes(ip) ? net.tunnel : relay; // (a tunnel may have come to carry it meanwhile)
     }
     const head = `${method} ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\nAccept: */*\r\n${headers.map(([n, v]) => `${n}: ${v}\r\n`).join("")}${method === "GET" ? "" : `Content-Length: ${body.length}\r\n`}\r\n`;
     return plainHttp((to, events) => by.openStream(to, events), { ip, port: Number(url.port) || 80 }, head, method === "GET" ? new Uint8Array(0) : body, either(signal, net.changing));

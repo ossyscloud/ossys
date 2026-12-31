@@ -436,6 +436,10 @@ typedef struct { bool some; ossys_fs_lock_holder_t value; } ossys_fs_lock_holder
 static inline void ossys_put_fs_lock_holder_option(const ossys_fs_lock_holder_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_put_fs_lock_holder(&v->value); } }
 static inline void ossys_get_fs_lock_holder_option(ossys_fs_lock_holder_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { ossys_get_fs_lock_holder(&v->value); } }
 
+typedef struct { bool paired; bool connected; const char *number; const char *message; } ossys_helper_state_t;
+static inline void ossys_put_helper_state(const ossys_helper_state_t *v) { ossys_w_bool(v->paired); ossys_w_bool(v->connected); ossys_w_string(v->number); ossys_w_string(v->message); }
+static inline void ossys_get_helper_state(ossys_helper_state_t *v) { v->paired = ossys_r_bool(); v->connected = ossys_r_bool(); v->number = ossys_r_string(); v->message = ossys_r_string(); }
+
 typedef struct { const char *name; bool writable; bool allowed; } ossys_fs_host_folder_t;
 static inline void ossys_put_fs_host_folder(const ossys_fs_host_folder_t *v) { ossys_w_string(v->name); ossys_w_bool(v->writable); ossys_w_bool(v->allowed); }
 static inline void ossys_get_fs_host_folder(ossys_fs_host_folder_t *v) { v->name = ossys_r_string(); v->writable = ossys_r_bool(); v->allowed = ossys_r_bool(); }
@@ -3436,6 +3440,60 @@ static inline int ossys_fs_filesystem_root(ossys_handle self, ossys_handle *out,
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:helper/pairing@0.1.0 ------------------------------------------------------ */
+
+/* OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
+#define OSSYS_HELPER_PAIRING "ossys:helper/pairing@0.1"
+
+static inline int ossys_helper_pairing_status(ossys_handle self, ossys_helper_state_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "status"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_helper_state_t got; ossys_get_helper_state(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
+static inline int ossys_helper_pairing_pair(ossys_handle self, const char **out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "pair"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
+static inline int ossys_helper_pairing_outcome(ossys_handle self, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "outcome"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Leaves off asking: the app's window asks no more. */
+static inline int ossys_helper_pairing_cancel(ossys_handle self) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "cancel"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Forgets the pairing here, and has the app forget it if it is running. */
+static inline int ossys_helper_pairing_forget(ossys_handle self, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "forget"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 

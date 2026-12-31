@@ -367,6 +367,7 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
       // (A VPN tunnel kept here, its key with it, is forgotten too: said when there is one, as the task manager's question says it.)
       void keptHere("ossys-tunnel").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets every VPN tunnel kept here, with its configuration and private key."; });
       void keptHere("ossys-model").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the model chosen for Angus, with its key, what Angus may do, and the record of what it did."; });
+      void keptHere("ossys-helper").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets its pairing with OSSys Helper on this computer."; });
       buttons.replaceChildren(button("Cancel", "cancel"), button("Log out", "logout-now"));
       card.querySelector<HTMLButtonElement>('[data-do="cancel"]')!.focus();
     } else if (what === "cancel") { root.remove(); showSuspended(name, gate, lost); }

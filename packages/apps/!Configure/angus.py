@@ -71,7 +71,7 @@ WHERE = {
     "anthropic": ["What you write to Angus and show it, with the conversation so far, is sent to Anthropic (api.anthropic.com).", "It charges your account there."],
     "openrouter": ["What you write to Angus and show it, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
     "compatible": ["What you write to Angus and show it, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
-                   "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs the helper ossys-netd running: see Help."],
+                   "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs OSSys Helper (its home network ticked) or ossys-netd running: see Help."],
     "inside": ["What you write to Angus and show it goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers."],
 }
 

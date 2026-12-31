@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
+import { networkInterfaces } from "node:os";
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub, type TunnelTunnel, type TunnelTunnels } from "@ossys/abi";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type HelperPairing, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub, type TunnelTunnel, type TunnelTunnels } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -69,6 +71,7 @@ async function server(serve: (s: TcpSocket) => void): Promise<number> {
   return (s.address() as { port: number }).port;
 }
 const echoServer = () => server((c) => c.pipe(c));
+const freePort = async () => { const p = await echoServer(); for (const v of servers.splice(-1)) await new Promise((r) => v.close(r)); return p; };
 
 async function open(kind: "stream" | "datagram" | "icmp" = "stream"): Promise<NetSocket> {
   const r = await api.createSocketAsync(false, kind);
@@ -450,6 +453,104 @@ describe("kept downloads", () => {
       expect(await findKept("alice:5001", url, { immutable: true })).not.toBeNull();
     } finally { delete (globalThis as { caches?: unknown }).caches; }
   });
+});
+
+const HELPER = new URL("../../../.cache/helper/ossys-helper", import.meta.url).pathname;
+describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/ossys-helper/build.sh)", () => {
+  const dir = mkdtempSync("/tmp/ossys-helper-test-"), other = mkdtempSync("/tmp/ossys-helper-test-");
+  afterAll(() => { for (const d of [dir, other]) rmSync(d, { recursive: true }); });
+  let running: ReturnType<typeof spawn> | undefined, said = "";
+  const type = (line: string) => running!.stdin!.write(`${line}\n`);
+  const start = async (port: number, folder = dir) => {
+    said = "";
+    running = spawn(HELPER, ["--port", String(port), "--folder", folder], { stdio: ["pipe", "pipe", "ignore"] });
+    running.stdout!.on("data", (d) => { said += String(d); });
+    await expect.poll(() => said).toContain("listens on");
+  };
+  const stop = async () => { const p = running; running = undefined; if (p) { const gone = new Promise((r) => p.once("exit", r)); p.kill(); await gone; } };
+  afterEach(stop);
+
+  it("is paired at the user's word in its window, tried first, stood in for while it is away and used again when it is back; its port and the home network are kept from programs; forgotten", async () => {
+    const port = await freePort();
+    let tries = 0;
+    await boot([["network.token", "sesame"]], undefined, (r) => {
+      const p = r.port();
+      return { ...p, webSocket: (url, protocols) => (new URL(url).port === "7678" ? (tries++, new WebSocket(url.replace("7678", String(port)), { headers: { Origin: "https://ossys.test" } } as unknown as string[]) as unknown as WebSocketLike) : p.webSocket(url, protocols)) };
+    });
+    let helper!: HelperPairing, tunnel!: TunnelTunnel;
+    await kernel!.install({
+      manifest: { title: "Pairer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:helper/pairing@0.1", "ossys:tunnel/tunnel@0.4"] },
+      init: async (ctx) => { helper = await ctx.lookup("ossys:helper/pairing@0.1") as never; tunnel = await ctx.lookup("ossys:tunnel/tunnel@0.4") as never; return {}; },
+    });
+    expect(await helper.pairAsync()).toMatchObject({ ok: false, error: expect.stringContaining("did not answer") });
+    await start(port);
+    const number = await helper.pairAsync();
+    expect(number).toMatchObject({ ok: true });
+    await expect.poll(() => said).toContain(`https://ossys.test, in a browser, asks to use this computer. It shows the number ${(number as { value: string }).value}`);
+    const outcome = helper.outcomeAsync();
+    await new Promise((r) => setTimeout(r, 1600));
+    type("yes");
+    expect(await outcome).toEqual({ ok: true, value: undefined });
+    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.1.0 on this computer." });
+    expect(host.logs.join("\n")).not.toMatch(/[\w-]{43}/);
+    // (A retry finds the tick as it was left.)
+    type('{"do":"tick","job":"network","name":"home","on":false}');
+    await expect.poll(() => said).toContain('"home":false');
+    // This computer is not reached until the user ticks it, and what the app refuses no other relay is asked for.
+    const echo = await echoServer(), before = relay.received.length;
+    expect(await (await open()).connectAsync({ ip: LOOP, port: echo }, false)).toEqual({ ok: false, error: "access" });
+    expect(relay.received.length).toBe(before);
+    type('{"do":"tick","job":"network","name":"home","on":true}');
+    await expect.poll(() => said).toContain('"home":true');
+    await connected(echo);
+    expect(await (await open()).connectAsync({ ip: LOOP, port: 7678 }, false)).toEqual({ ok: false, error: "access" });
+    // Closed: what is opened next goes by the other relay, never waiting for this one.
+    await stop();
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toMatch(/Using fake-relay.*OSSys Helper, on this computer, is not in use: OSSys Helper is not running/);
+    const cost: number[] = [];
+    for (let i = 0; i < 20; i++) { const t = performance.now(); await connected(echo); cost.push(performance.now() - t); }
+    expect(Math.max(...cost)).toBeLessThan(200);
+    if (process.env.OSSYS_TIMES) console.log("a connection with the app away, ms:", cost.map((c) => c.toFixed(1)).join(" "), "tries", tries);
+    // Back: found without a reload, by the connections that go meanwhile.
+    await start(port);
+    await expect.poll(async () => { const at = relay.received.length; await connected(echo); return relay.received.length === at; }, { timeout: 8000, interval: 200 }).toBe(true);
+    // With a tunnel on (whose service is not here), what it carries never goes outside it, whichever relay is beneath and as they change.
+    const key = Buffer.alloc(32, 7).toString("base64");
+    let outside = 0;
+    // (To this machine by an address of its own: the loopback ones are never a tunnel's.)
+    const mine = Object.values(networkInterfaces()).flat().find((a) => a?.family === "IPv4" && !a.internal)!.address, ip = parseIp(mine)!;
+    const w = createServer((c) => { sockets.push(c); outside++; c.end(); });
+    servers.push(w);
+    await new Promise<void>((done) => w.listen(0, mine, done));
+    const watched = (w.address() as { port: number }).port;
+    expect(await tunnel.importConfigAsync(`[Interface]\nPrivateKey = ${key}\nAddress = 10.9.0.2/32\n[Peer]\nPublicKey = ${key}\nEndpoint = 192.0.2.1:51820\nAllowedIPs = ${mine}/32\n`)).toMatchObject({ ok: true });
+    await tunnel.setOnAsync(true);
+    // (They wait for the tunnel, which takes its time: begun, and left.)
+    const all = async () => { for (let i = 0; i < 5; i++) { await (await open()).connectAsync({ ip, port: watched }, true); await new Promise((done) => setTimeout(done, 40)); } };
+    await all();
+    await Promise.all([all(), stop()]);
+    await Promise.all([all(), start(port), helper.statusAsync()]);
+    await api.statusAsync();
+    await all();
+    await new Promise((done) => setTimeout(done, 500));
+    expect(outside).toBe(0);
+    await tunnel.clearAsync();
+    expect(await (await open()).connectAsync({ ip, port: watched }, false)).toMatchObject({ ok: true });
+    await expect.poll(() => outside).toBe(1);
+    // The site first, if the user says so.
+    host.display.options = [["network.token", "sesame"], ["network.first", "The site"]];
+    expect((await api.statusAsync()).message).toMatch(/Using fake-relay/);
+    host.display.options = [["network.token", "sesame"]];
+    // Another program on its port, or the app with this browser unknown to it, is not sent the token.
+    await stop();
+    await start(port, other);
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toMatch(/Using fake-relay.*not in use/);
+    await stop();
+    await start(port);
+    expect(await helper.forgetAsync()).toEqual({ ok: true, value: undefined });
+    await expect.poll(() => { type('{"do":"state"}'); return said; }).toContain('"sites":[]');
+    expect((await api.statusAsync()).message).not.toContain("OSSys Helper");
+  }, 60_000);
 });
 
 describe("Net over a relay", () => {
@@ -1075,7 +1176,6 @@ describe("programs' WebSockets", () => {
   afterEach(async () => { await echo?.close(); });
   const at = (path: string) => `ws://127.0.0.1:${echo.port}${path}`;
   /** A loopback port where nothing listens (one just let go). */
-  const freePort = async () => { const p = await echoServer(); for (const v of servers.splice(-1)) await new Promise((r) => v.close(r)); return p; };
   async function opened(path: string, protocols: string[] = [], headers: [string, string][] = []): Promise<NetWebsocket> {
     const net5 = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
     const r = await net5.websocketOpenAsync(at(path), protocols, headers.map(([name, value]) => ({ name, value })), 5000);

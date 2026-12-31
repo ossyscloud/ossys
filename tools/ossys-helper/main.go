@@ -1,0 +1,39 @@
+// OSSys Helper: does jobs on the user's computer for OSSys, which runs in a browser. See README.md.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+
+	"ossys-helper/internal/helper"
+	"ossys-helper/internal/network"
+	"ossys-helper/internal/system"
+)
+
+// Set by build.sh, from the file `version`.
+var version = "0"
+
+func main() {
+	port := flag.Int("port", helper.DefaultPort, "the port to listen on, on 127.0.0.1 (OSSys looks for the usual one)")
+	folder := flag.String("folder", "", "where the settings are kept, in place of the user's own folder")
+	most := flag.Int("max-connections", 32, "the most connections from pages at once")
+	background := flag.Bool("background", false, "start as an icon alone, with no window")
+	flag.Parse()
+
+	sys := system.New(*folder)
+	if !sys.First() { // (another is running, and has been asked to show its window)
+		return
+	}
+	app, err := helper.New(version, *port, *most, sys, network.New(*port, version))
+	if err != nil {
+		sys.Trouble(fmt.Sprintf("%s could not start: %v", helper.Name, err))
+		os.Exit(1)
+	}
+	ctx, end := context.WithCancel(context.Background())
+	go app.Listen(ctx, sys.Listening)
+	sys.Run(app, !*background)
+	end()
+	app.End()
+}

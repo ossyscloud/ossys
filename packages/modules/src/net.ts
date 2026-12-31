@@ -39,6 +39,11 @@
 //
 // The language model Angus talks to (ossys:model, ADR 0170), its key and its requests, are net-model.ts, loaded at that
 // interface's first call and never before.
+//
+// OSSys Helper, the app on the user's own computer (ADR 0199), is a second relay beside the first once this browser is
+// paired with it (net-helper.ts, loaded only then, or for ossys:helper): network.first says which of the two is tried first
+// ("This computer", as shipped, or "The site": the site's relay, or the one the user named). It is never waited for long
+// (`Relay.soon`): a connection it does not take at once goes the other way, and the next finds it if it has started.
 import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetEchoReply, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopConsent, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
@@ -46,7 +51,7 @@ import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
 import { clearKept, findKept, forgetShared, keepResponse, keepWanted } from "./net-keep.ts";
 import { createLocal } from "./net-local.ts";
 import { Redirects } from "./net-redirect.ts";
-import { Relay, type SiteTicket } from "./net-relay.ts";
+import { Relay, type RelayConfig, type SiteTicket } from "./net-relay.ts";
 import type { Tunnel } from "./net-tunnel.ts";
 import { browserWebSocket, checkWebSocket, WebSocket, type WsConn } from "./net-websocket.ts";
 import { DNS_ADDRESS, either, ERROR_TEXT, formatIp, isAny, localName, parseIp, sameIp, type DatagramConn, type Endpoint, type StreamConn, type Transport } from "./net-types.ts";
@@ -139,7 +144,9 @@ function waitOn(list: Set<() => void>, caller: Caller, timeoutMs: number): Promi
 }
 
 /** `site`: no relay named by the user, so the site's own if the gate gives a ticket (else the helper's default). */
-interface Config { mode: Mode; url: string; token: string; site: boolean }
+interface Config { mode: Mode; url: string; token: string; site: boolean; siteFirst: boolean }
+/** OSSys Helper's port on this computer (net-helper.ts's HELPER_PORT, whose code is not loaded for this): programs never reach it. */
+const HELPER_PORT = 7678;
 
 /** A ticket the gate may give (tools/ossys-netd/PROTOCOL.md, "Tickets"), as text: nothing else is sent in a HELLO. */
 const TICKET = /^t1\.[A-Za-z0-9_-]{1,2000}\.[A-Za-z0-9_-]{43}$/;
@@ -149,10 +156,17 @@ export class Net {
   readonly #port: NetPort | undefined;
   readonly #options: () => [string, string][];
   readonly log: (message: string) => void;
-  config: Config = { mode: "Automatic", url: DEFAULT_RELAY, token: "", site: false };
+  config: Config = { mode: "Automatic", url: DEFAULT_RELAY, token: "", site: false, siteFirst: false };
   /** Until when the gate is not asked again for a ticket (it said there is no relay for this page, or no gate answered). */
   #noSiteUntil = 0;
   relay: Relay | null = null;
+  /** OSSys Helper on this computer, once this browser is paired with it. */
+  helper: Relay | null = null;
+  useHelper(config: RelayConfig | null): void {
+    this.helper?.close();
+    this.helper = config && this.#port ? new Relay(this.#port, config, this.log) : null;
+    this.#names.clear();
+  }
   readonly browser: Browser | null;
   /** Why the relay address cannot be used, if it cannot. */
   #addressProblem: string | null = null;
@@ -216,7 +230,7 @@ export class Net {
     const o = new Map(this.#options());
     const mode = (MODES as readonly string[]).includes(o.get("network.mode") ?? "") ? o.get("network.mode") as Mode : "Automatic";
     const url = (o.get("network.relay") ?? "").trim() || DEFAULT_RELAY, token = o.get("network.token") ?? "";
-    const next: Config = { mode, url, token, site: url === DEFAULT_RELAY && token === "" };
+    const next: Config = { mode, url, token, site: url === DEFAULT_RELAY && token === "", siteFirst: o.get("network.first") === "The site" };
     const changed = next.url !== this.config.url || next.token !== this.config.token || next.site !== this.config.site;
     if (changed || next.mode !== this.config.mode) this.#names.clear();
     this.config = next;
@@ -273,26 +287,47 @@ export class Net {
     this.log(message);
   }
 
-  /** The transport to use now, connecting to the relay if it is wanted and not there yet. */
-  async transport(): Promise<Result<Transport, NetError>> {
+  /**
+   * The transport to use now, connecting to a relay if it is wanted and not there yet. `asked`: a person waits to be told
+   * which it is, so OSSys Helper is tried now even if it was not there a moment ago.
+   */
+  async transport(asked = false): Promise<Result<Transport, NetError>> {
     this.refresh();
     const { mode } = this.config;
     if (mode === "Off") { this.say("networking is off (Configure > Network)"); return err("network-down"); }
     if (!this.#port) return err("network-down");
     if (mode === "Browser only") return ok(this.browser!);
+    const { helper } = this;
+    if (helper && !this.config.siteFirst && (await helper.soon(asked)).ok) return ok(helper);
     if (this.relay) {
       const up = await this.relay.connect();
       if (up.ok) return ok(this.relay);
+      if (helper && this.config.siteFirst && (await helper.soon(asked)).ok) return ok(helper);
+      // (With no other way, one being tried is waited for: the browser may be asking the user about it.)
+      if (mode === "Relay only" && helper?.trying && (await helper.connect()).ok) return ok(helper);
       if (mode === "Relay only") { this.say(`no relay: ${this.relay.problem}`); return err(up.error === "access" || this.relay.failure === "access" ? "access" : "network-down"); }
-    } else if (mode === "Relay only") {
+    } else if (helper && ((await helper.soon(asked)).ok || (mode === "Relay only" && (await helper.connect()).ok))) return ok(helper);
+    else if (mode === "Relay only") {
       this.say(`no relay: ${this.#addressProblem ?? "there is no way to reach one"}`);
       return err("network-down");
     }
     return ok(this.browser!);
   }
 
+  /** A relay on the user's own computer, for what only that reaches (net-model.ts): OSSys Helper, else ossys-netd; never the site's. */
+  async nearRelay(): Promise<Relay | null> {
+    this.refresh();
+    if (this.config.mode === "Off" || this.config.mode === "Browser only") return null;
+    const theirs = async () => (this.relay && (await this.relay.connect()).ok && !this.relay.site ? this.relay : null);
+    const helper = async () => (this.helper && (await this.helper.soon()).ok ? this.helper : null);
+    // (One the user named goes on doing what it did; the site's never does it.)
+    return this.config.site ? (await helper()) ?? theirs() : (await theirs()) ?? helper();
+  }
+
   async status(): Promise<NetStatus> {
-    const t = await this.transport();
+    const t = await this.transport(true);
+    const { helper } = this;
+    const beside = helper && !helper.ready ? ` OSSys Helper, on this computer, is not in use: ${helper.problem || (helper.trying ? "it is being tried (the browser may be asking you about it)" : "it was not tried")}.` : "";
     const { mode } = this.config;
     const relay = shownAddress(this.relay?.url ?? this.config.url);
     const why = this.#addressProblem ?? this.relay?.problem ?? "";
@@ -300,18 +335,20 @@ export class Net {
     if (!t.ok) {
       const message = mode === "Off" ? "Networking is off. Choose another mode in Configure > Network."
         : !this.#port ? "There is no network here."
-          : `Relay only, and the relay cannot be used: ${why || ERROR_TEXT[t.error]}. ${this.relay?.site ? "This is the site's relay." : "Start ossys-netd, or check the address and token in Configure > Network."}`;
+          : `Relay only, and the relay cannot be used: ${why || ERROR_TEXT[t.error]}. ${this.relay?.site ? "This is the site's relay." : "Start ossys-netd, or check the address and token in Configure > Network."}${beside}`;
       return { ...base, transport: "none", message };
     }
     if (t.value.kind === "relay") {
       const r = t.value as Relay;
-      return { ...base, transport: "relay", relayName: r.name, features: r.features, message: r.site ? `Using the site's relay (${r.name || "ossys-netd"}) at ${relay}, by this account's tickets.` : `Using ${r.name || "the relay"} at ${relay}.` };
+      const said = { ...base, transport: "relay" as const, relay: shownAddress(r.url), relayName: r.name, features: r.features };
+      if (r === helper) return { ...said, message: `Using ${r.name || "OSSys Helper"} on this computer.` };
+      return { ...said, message: (r.site ? `Using the site's relay (${r.name || "ossys-netd"}) at ${relay}, by this account's tickets.` : `Using ${r.name || "the relay"} at ${relay}.`) + beside };
     }
     const lead = mode === "Browser only" ? "Browser only" : `No relay at ${relay}${why ? ` (${why})` : ""}, so the browser alone`;
     const problem = this.browser?.problem ? ` Last: ${this.browser.problem}.` : "";
     return {
       ...base, transport: "browser", features: ["dns", "http", "websocket"],
-      message: `${lead}: names by DNS over HTTPS, HTTP and HTTPS to servers that allow cross-origin requests, and WebSockets (with the page's Origin). Anything else ${RELAY_NEEDED}.${problem}`,
+      message: `${lead}: names by DNS over HTTPS, HTTP and HTTPS to servers that allow cross-origin requests, and WebSockets (with the page's Origin). Anything else ${RELAY_NEEDED}.${problem}${beside}`,
     };
   }
 
@@ -441,6 +478,7 @@ export class Net {
   async openWebSocket(url: string, protocols: string[], headers: NetHttpHeader[], timeoutMs: number, caller: Caller): Promise<Result<WebSocket, NetError>> {
     const u = checkWebSocket(url, protocols, headers);
     if (!u) return err("invalid");
+    if (u.protocol === "ws:" && Number(u.port) === HELPER_PORT) { this.say(`a program's WebSocket to port ${HELPER_PORT} is refused: it is OSSys Helper's`); return err("access"); }
     const name = u.hostname.replace(/^\[|\]$/g, ""), literal = parseIp(name);
     const tunnel = this.tunnel;
     let to = literal ? [literal] : localName(name);
@@ -535,7 +573,7 @@ export class Net {
     }
   }
 
-  close(): void { this.relay?.close(); }
+  close(): void { this.relay?.close(); this.helper?.close(); }
 }
 
 const DEFAULTS: Partial<Record<NetSocketOption, bigint>> = { "receive-buffer": 262144n, "send-buffer": 262144n, ttl: 64n };
@@ -705,6 +743,8 @@ export class Socket implements NetSocketImpl {
       let r: Result<{ conn: StreamConn; local: Endpoint }, NetError>;
       this.#over = null;
       if (sameIp(to.ip, DNS_ADDRESS)) r = err("connection-refused"); // DNS here is datagrams only
+      // (OSSys Helper is OSSys's own to speak to, whoever carries the connection: a program that could reach it by ossys-netd could name any Origin.)
+      else if (to.port === HELPER_PORT && (isLoopback(to.ip) || isAny(to.ip))) r = err("access");
       else if (net.tunnel?.routes(to.ip)) r = await (this.#over = net.tunnel).openStream(to, events);
       else {
         const t = await net.transport();
@@ -1093,8 +1133,8 @@ const FORBIDDEN_REQUEST = new Set(["host", "connection", "content-length", "tran
 const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<ArrayBuffer>).body!.getReader()) as unknown as NetHttpBody;
 
 let tunnelLoading: Promise<typeof import("./net-tunnel.ts")> | null = null;
-/** Whether this browser keeps a tunnel (net-tunnel.ts's KEPT_DB), asked without loading its code: Node's workers have no IndexedDB. */
-const keepsTunnel = async () => typeof indexedDB !== "undefined" && ((await indexedDB.databases?.().catch(() => null)) ?? [{ name: "ossys-tunnel" }]).some((d) => d.name === "ossys-tunnel");
+/** What this browser keeps: a tunnel (net-tunnel.ts's KEPT_DB), a pairing (net-helper.ts's), asked without loading their code. Node's workers have no IndexedDB. */
+const databases = async (): Promise<(string | undefined)[]> => (typeof indexedDB === "undefined" ? [] : ((await indexedDB.databases?.().catch(() => null)) ?? [{ name: "ossys-tunnel" }, { name: "ossys-helper" }]).map((d) => d.name));
 const NO_TUNNEL: TunnelTunnelStatus = { state: "none", endpoint: "", handshakeAgeMs: -1n, sent: 0n, received: 0n, allowedIps: [], dns: [], message: "" };
 
 /** This site's own host name, as the kernel's worker names it in Net's boot arguments (`site=`), else where this worker was loaded from. */
@@ -1108,8 +1148,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.17.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], grantOnly: ["ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
+    title: "Net", version: "0.18.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0", "ossys:helper/pairing@0.1.0"], grantOnly: ["ossys:helper/pairing@0.1.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1218,7 +1258,13 @@ export default {
     const model = () => (models ??= import("./net-model.ts").then((m) => m.control(net, ctx.host.net, (line) => ctx.log(line), undefined, clearing)));
     ctx.grant?.("/apps/!Configure", "ossys:model/keeper@0.1");
     ctx.grant?.("/apps/Utilities/!Angus", "ossys:model/asker@0.1");
-    const shut = await keepsTunnel() ? await (await control()).restore() : "";
+    // OSSys Helper's pairing: Configure's alone, so that no program starts one (ADR 0199).
+    let helpers: Promise<ReturnType<typeof import("./net-helper.ts")["control"]>> | undefined;
+    const helper = () => (helpers ??= import("./net-helper.ts").then(async (m) => { const c = m.control(net, ctx.host.net, (line) => ctx.log(line), "OSSys"); if ((await databases()).includes(m.HELPER_DB)) await c.restore(); return c; }));
+    ctx.grant?.("/apps/!Configure", "ossys:helper/pairing@0.1");
+    const keeps = await databases();
+    const shut = keeps.includes("ossys-tunnel") ? await (await control()).restore() : "";
+    if (keeps.includes("ossys-helper")) await helper();
     // Any program may run /bin/tunnel, so each change of the configuration is said, as the system's, naming where the
     // traffic now goes and which program changed it (as the kernel found it: only a granted one can), and logged.
     let wimp: Promise<DesktopWimp | null> | undefined;
@@ -1280,6 +1326,10 @@ export default {
           status: async () => (await model()).status(), choices: async () => (await model()).choices(), rules: async () => (await model()).rules(), ask: async (body, caller) => (await model()).ask(body, caller),
           begin: async () => (await model()).begin(), models: async (caller) => (await model()).models(caller),
           note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
+        },
+        "ossys:helper/pairing@0.1.0": {
+          status: async () => (await helper()).status(), pair: async (caller) => (await helper()).pair(caller), outcome: async (caller) => (await helper()).outcome(caller),
+          cancel: async () => (await helper()).cancel(), forget: async () => (await helper()).forget(),
         },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind, caller) => {

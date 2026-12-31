@@ -1,5 +1,5 @@
 // The relay transport: one WebSocket to a relay (the ossys-netd helper on this machine, or a
-// relay elsewhere), carrying every stream, datagram socket, name lookup and echo at once.
+// relay elsewhere, or OSSys Helper's job Network, ADR 0199), carrying every stream, datagram socket, name lookup and echo at once.
 // It speaks tools/ossys-netd/PROTOCOL.md, version 1 (with programs' WebSockets where its WELCOME has "websocket").
 import { err, ok, type NetEchoReply, type NetError, type Result } from "@ossys/abi";
 import type { NetPort, WebSocketLike } from "@ossys/kernel";
@@ -8,8 +8,8 @@ import { WINDOW, type DatagramConn, type DatagramEvents, type Endpoint, type Str
 
 export const OP = {
   HELLO: 0x01, OPEN_TCP: 0x02, OPEN_UDP: 0x03, DATA: 0x04, CLOSE: 0x05, SHUTDOWN: 0x06, CREDIT: 0x07, RESOLVE: 0x08, ECHO: 0x09,
-  OPEN_WS: 0x0a, WS_CLOSE: 0x0b,
-  WELCOME: 0x81, OPENED: 0x82, R_DATA: 0x84, CLOSED: 0x85, EOF: 0x86, R_CREDIT: 0x87, RESOLVED: 0x88, ECHOED: 0x89, WS_OPENED: 0x8a, WS_CLOSED: 0x8b, ERROR: 0x8f,
+  OPEN_WS: 0x0a, WS_CLOSE: 0x0b, CHALLENGE: 0x0c,
+  WELCOME: 0x81, OPENED: 0x82, R_DATA: 0x84, CLOSED: 0x85, EOF: 0x86, R_CREDIT: 0x87, RESOLVED: 0x88, ECHOED: 0x89, WS_OPENED: 0x8a, WS_CLOSED: 0x8b, PROOF: 0x8c, ERROR: 0x8f,
 } as const;
 
 /** The largest payload a frame may carry. */
@@ -24,6 +24,10 @@ export const MAX_REQUESTS = 16;
 const HANDSHAKE_MS = 5000;
 /** Waits before trying a lost or missing relay again: doubling from the first to the last. */
 const BACKOFF_MS = [1000, 30_000] as const;
+/** The same for OSSys Helper, tried in the background (`soon`), where a closed port answers at once. */
+const HELPER_BACKOFF_MS = 5000;
+/** How long the first try of OSSys Helper may hold up a connection that could go another way. */
+const SOON_MS = 500;
 
 /** The protocol's error codes, as the interface's errors. */
 export const RELAY_ERRORS: Record<number, NetError> = {
@@ -92,7 +96,17 @@ type Use =
 export type SiteTicket = { kind: "ticket"; url: string; token: string } | { kind: "none" } | { kind: "refused"; why: string };
 
 /** Where the relay is and the token for its HELLO; with `site`, the gate is asked first, and a ticket wins. */
-export interface RelayConfig { url: string; token: string; site?: () => Promise<SiteTicket> }
+export interface RelayConfig { url: string; token: string; site?: () => Promise<SiteTicket>; helper?: HelperTerms }
+
+/** What is particular to OSSys Helper as a relay (net-helper.ts). */
+export interface HelperTerms {
+  /** How long the connection may take to open: the browser may be asking the user whether this site may reach this computer. */
+  openMs: number;
+  /** Why it could not be opened, for people. */
+  absent(): Promise<string>;
+  /** What the app is asked before the token is sent, and whether its answer shows that it is the one paired with. */
+  prove(): { ask: Uint8Array; check(answer: Uint8Array): Promise<boolean> };
+}
 
 export class Relay implements Transport {
   readonly kind = "relay";
@@ -115,6 +129,8 @@ export class Relay implements Transport {
   failure: NetError | null = null;
   #failures = 0;
   #retryAt = 0;
+  /** When the attempt being made was begun. */
+  #since = 0;
   readonly #uses = new Map<number, Use>();
   #next = 1;
   #closed = false;
@@ -145,9 +161,27 @@ export class Relay implements Transport {
     if (this.#connecting) return this.#connecting;
     if (this.#closed) return Promise.resolve(err("network-down"));
     if (Date.now() < this.#retryAt) return Promise.resolve(err("network-down"));
+    this.#since = Date.now();
     this.#connecting = this.#prepare().then((r) => (r.ok ? this.#open() : r)).finally(() => { this.#connecting = null; });
     return this.#connecting;
   }
+
+  /**
+   * As `connect`, for a relay another can stand in for (OSSys Helper): the first attempt is waited for briefly, and
+   * after a failure (or with `asked`, a person waiting for the answer, briefly again) one is made only in the background, so that a
+   * connection goes the other way at once and the next finds this one if it has come.
+   */
+  async soon(asked = false): Promise<Result<void, NetError>> {
+    if (asked) this.#retryAt = 0;
+    const first = this.#failures === 0 || asked;
+    const up = this.connect();
+    if (this.#state === "ready") return up;
+    const left = first ? this.#since + SOON_MS - Date.now() : 0;
+    if (left <= 0) return err("network-down");
+    return Promise.race([up, new Promise<Result<void, NetError>>((done) => setTimeout(() => done(err("network-down")), left))]);
+  }
+  /** Whether an attempt is being made now. */
+  get trying(): boolean { return !!this.#connecting; }
 
   /** Where to connect: with `site`, a fresh ticket from the gate for each connection (a ticket lasts two minutes). */
   async #prepare(): Promise<Result<void, NetError>> {
@@ -182,7 +216,10 @@ export class Relay implements Transport {
         }
         resolve(r);
       };
-      const timer = setTimeout(() => { settle(err("network-down"), "the relay did not answer"); ws?.close(); }, HANDSHAKE_MS);
+      const helper = this.config.helper;
+      if (helper) this.problem = "";
+      const late = (ms: number) => setTimeout(() => { settle(err("network-down"), helper ? "OSSys Helper did not answer" : "the relay did not answer"); ws?.close(); }, ms);
+      let timer = late(helper?.openMs ?? HANDSHAKE_MS);
       let ws: WebSocketLike;
       try {
         ws = this.#port.webSocket(this.#target.url);
@@ -193,15 +230,23 @@ export class Relay implements Transport {
       this.#ws = ws;
       ws.binaryType = "arraybuffer";
       this.#said = "";
-      ws.onopen = () => ws.send(frame(OP.HELLO, 0, cat(Uint8Array.of(1), utf8.encode(this.#target.token))));
+      const hello = () => ws.send(frame(OP.HELLO, 0, cat(Uint8Array.of(1), utf8.encode(this.#target.token))));
+      const proof = helper?.prove();
+      ws.onopen = () => {
+        if (!proof) { hello(); return; }
+        clearTimeout(timer);
+        timer = late(HANDSHAKE_MS);
+        ws.send(frame(OP.CHALLENGE, 0, proof.ask));
+      };
       ws.onerror = () => { /* onclose follows */ };
       ws.onclose = (event) => {
         if (this.#ws !== ws) return;
         this.#ws = null;
-        if (!settled) settle(err("network-down"), this.problem || `there is no relay at ${this.#target.url}${event.code && event.code !== 1006 ? ` (closed: ${event.code})` : ""}`);
+        if (!settled && helper) void helper.absent().then((why) => settle(err("network-down"), this.problem || why));
+        else if (!settled) settle(err("network-down"), this.problem || `there is no relay at ${this.#target.url}${event.code && event.code !== 1006 ? ` (closed: ${event.code})` : ""}`);
         else if (this.#state === "ready") {
           this.#log(`the relay at ${this.#target.url} has gone${this.#said ? `: ${this.#said}` : ""}`);
-          this.#lost(this.#said ? `the relay ended the connection: ${this.#said}` : "the connection to the relay was lost");
+          this.#lost(this.#said ? `${this.config.helper ? "" : "the relay ended the connection: "}${this.#said}` : "the connection to the relay was lost");
         }
       };
       ws.onmessage = (event) => {
@@ -229,10 +274,19 @@ export class Relay implements Transport {
             }
             this.#log(`relay: connected to ${this.name || "a relay"} at ${this.#target.url}${this.#target.site ? " (the site's, by ticket)" : ""} (${this.features.join(", ")})`);
             settle(ok(undefined));
+          } else if (op === OP.PROOF && proof) {
+            // (Another program that has taken the app's port knows nothing of the pairing: it is not sent the token.)
+            void proof.check(payload).then((good) => {
+              if (settled || this.#ws !== ws) return;
+              if (good) { hello(); return; }
+              settle(err("access"), "what answers on this computer is not the OSSys Helper this browser was paired with: pair again (Configure > Network)");
+              ws.close();
+            });
           } else if (op === OP.ERROR) {
             const code = payload.length >= 2 ? payload[0]! | (payload[1]! << 8) : 13;
             const message = text.decode(payload.subarray(2));
-            settle(err(code === 9 ? "access" : "network-down"),
+            if (helper) settle(err(code === 9 ? "access" : "network-down"), message || "OSSys Helper refused");
+            else settle(err(code === 9 ? "access" : "network-down"),
               code === 9 ? (this.#target.site ? `the site's relay did not accept the ticket (${message})` : "the relay did not accept the token (Configure > Network)") : `the relay refused: ${message}`);
             ws.close();
           }
@@ -250,7 +304,7 @@ export class Relay implements Transport {
     this.#state = "down";
     this.#failures++;
     this.problem = why;
-    this.#retryAt = Date.now() + Math.min(BACKOFF_MS[1], BACKOFF_MS[0] * 2 ** (this.#failures - 1));
+    this.#retryAt = Date.now() + Math.min(this.config.helper ? HELPER_BACKOFF_MS : BACKOFF_MS[1], BACKOFF_MS[0] * 2 ** (this.#failures - 1));
     const ws = this.#ws;
     this.#ws = null;
     if (ws && ws.readyState <= 1) ws.close();
@@ -416,6 +470,7 @@ export class Relay implements Transport {
           return;
         }
         if (use.kind === "tcp" || use.kind === "udp" || use.kind === "ws") {
+          if (use.kind === "tcp" && use.opening && e === "access" && this.config.helper) this.#log(`OSSys Helper refused a connection: ${message}`);
           if (use.kind !== "ws" && use.opening) { this.#uses.delete(stream); use.opening(err(e)); return; }
           // On an open stream it does not end it (only CLOSED does): a datagram the relay
           // would not send, say. Noted, once in a while.

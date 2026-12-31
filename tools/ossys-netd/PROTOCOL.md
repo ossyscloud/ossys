@@ -120,6 +120,20 @@ every minute the bytes each account moved; the gate may log them and adds the by
 second Unix socket, the relay's, the gate asks how many connections each account has open, and drops an account.
 Neither socket is reachable from the network.
 
+## Proof: OSSys Helper
+
+OSSys Helper (`tools/ossys-helper`, ADR 0199) speaks this protocol at `ws://127.0.0.1:7678/ossys-net/1`, with one
+operation before HELLO, which ossys-netd does not have. OSSys sends it to OSSys Helper only.
+
+| Op | Name | Payload | Reply |
+| --- | --- | --- | --- |
+| 0x0C | CHALLENGE | 32 random bytes, then the pairing's id as UTF-8 | PROOF, or ERROR `auth` if the id is not one given to this Origin |
+| 0x8C | PROOF | HMAC-SHA-256, keyed by the SHA-256 of the pairing's token, of `OSSys Helper proof 1`, a zero byte and the 32 bytes | |
+
+Both have stream number 0. CHALLENGE may come once, within the 5 seconds for HELLO, which follows it. OSSys sends no token
+to a program whose PROOF is wrong. Every job of OSSys Helper's begins so (CHALLENGE, HELLO), whatever its own protocol;
+ERROR before WELCOME is also how it says that the job is off or paused, or that the site may not use it (`denied`).
+
 ## Error codes
 
 | Code | Name | Becomes, in POSIX |

@@ -1874,6 +1874,45 @@ export interface FsFilesystemImpl {
   root(caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, FsErrno>>;
 }
 
+// ---- ossys:helper/pairing@0.1.0 ------------------------------------------------------
+
+export interface HelperState {
+  paired: boolean;
+  connected: boolean;
+  number: string;
+  message: string;
+}
+const T_helper_pairing_state: TypeDesc = { k: "record", fields: [["paired", "bool"], ["connected", "bool"], ["number", "string"], ["message", "string"]], name: "state" };
+
+/** OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
+export interface HelperPairing extends Handle {
+  status(): HelperState;
+  statusAsync(): Promise<HelperState>;
+  /** Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
+  pair(): Result<string, string>;
+  pairAsync(): Promise<Result<string, string>>;
+  /** Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
+  outcome(): Result<void, string>;
+  outcomeAsync(): Promise<Result<void, string>>;
+  /** Leaves off asking: the app's window asks no more. */
+  cancel(): void;
+  cancelAsync(): Promise<void>;
+  /** Forgets the pairing here, and has the app forget it if it is running. */
+  forget(): Result<void, string>;
+  forgetAsync(): Promise<Result<void, string>>;
+}
+export interface HelperPairingImpl {
+  status(caller: Caller): MaybePromise<HelperState>;
+  /** Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
+  pair(caller: Caller): MaybePromise<Result<string, string>>;
+  /** Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
+  outcome(caller: Caller): MaybePromise<Result<void, string>>;
+  /** Leaves off asking: the app's window asks no more. */
+  cancel(caller: Caller): MaybePromise<void>;
+  /** Forgets the pairing here, and has the app forget it if it is running. */
+  forget(caller: Caller): MaybePromise<Result<void, string>>;
+}
+
 // ---- ossys:fs/host@0.1.0 -------------------------------------------------------------
 
 /** A connected folder: its name under /host, whether it may be written to, and whether the browser allows it now (false: it was remembered from an earlier visit and the browser wants the user to allow it again, which choose-from-host "allow:<name>" asks). */
@@ -4184,6 +4223,18 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
+  "ossys:helper/pairing@0.1.0": {
+    id: "ossys:helper/pairing@0.1.0",
+    funcs: [
+      { name: "status", js: "status", params: [], result: T_helper_pairing_state, names: [] },
+      { name: "pair", js: "pair", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "outcome", js: "outcome", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+      { name: "cancel", js: "cancel", params: [], result: null, names: [] },
+      { name: "forget", js: "forget", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+    ],
+    resources: {
+    },
+  },
   "ossys:fs/host@0.1.0": {
     id: "ossys:fs/host@0.1.0",
     funcs: [
@@ -4737,6 +4788,9 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
   "ossys:fs/filesystem@0.11": FsFilesystem;
+  "ossys:helper/pairing@0.1.0": HelperPairing;
+  "ossys:helper/pairing@0.0": HelperPairing;
+  "ossys:helper/pairing@0.1": HelperPairing;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -4917,6 +4971,7 @@ export interface ImplMap {
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
   "ossys:fs/locks@0.11.0": FsLocksImpl;
   "ossys:fs/filesystem@0.11.0": FsFilesystemImpl;
+  "ossys:helper/pairing@0.1.0": HelperPairingImpl;
   "ossys:fs/host@0.1.0": FsHostImpl;
   "ossys:io/console@0.2.0": IoConsoleImpl;
   "ossys:io/terminals@0.2.0": IoTerminalsImpl;

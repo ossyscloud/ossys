@@ -18,7 +18,7 @@ function made(answer: (url: string, init: RequestInit) => Response | Promise<Res
     load: async () => kept.now, save: async (k) => { kept.now = k; },
     loadChoices: async () => { if (kept.choices === "broken") throw new Error("no"); return kept.choices; }, saveChoices: async (c) => { kept.choices = c ?? undefined; }, ...memoryRecord(),
   };
-  const all = { config: { mode: "Automatic" }, tunnel: null, relay: null, refresh: () => {}, transport: async () => ({ ok: false, error: "network-down" }), resolve: async () => ({ ok: true, value: [] }), ...net } as ModelNet;
+  const all = { config: { mode: "Automatic" }, tunnel: null, nearRelay: async () => null, refresh: () => {}, resolve: async () => ({ ok: true, value: [] }), ...net } as ModelNet;
   const port = { fetch: async (url: string, init: RequestInit) => { asked.push({ url, init }); return answer(url, init); } } as never;
   return { it: control(all, port, (m) => logged.push(m), store, sure), again: () => control(all, port, (m) => logged.push(m), store, sure), asked, logged, kept, store };
 }
@@ -123,14 +123,14 @@ it("takes an address only where a key may go, and asks a server on this computer
     }),
   };
   try {
-    for (const [net, error] of [[{}, "needs-helper"], [{ transport: async () => ({ ok: true, value: helper }), relay: { site: true } }, "needs-helper"], [{ config: { mode: "Off" } }, "network-off"]] as [object, string][]) {
+    for (const [net, error] of [[{}, "needs-helper"], [{ config: { mode: "Off" } }, "network-off"]] as [object, string][]) {
       const m = made(undefined, net as Partial<ModelNet>);
       await m.it.set("compatible", at, "m", 0, enc(""));
       expect(await m.it.ask(enc("{}"), caller)).toEqual({ ok: false, error });
       expect(m.asked).toEqual([]);
     }
     expect(seen).toEqual([]);
-    const m = made(undefined, { transport: async () => ({ ok: true, value: helper }), relay: { site: false } } as never);
+    const m = made(undefined, { nearRelay: async () => helper } as never);
     await m.it.set("compatible", at, "m", 0, enc(KEY));
     expect(await body(await m.it.ask(enc('{"q":"é"}'), caller))).toBe("data: one\n\ndata: two\n\n");
     expect(await m.it.models(caller)).toEqual({ ok: false, error: "redirected" });

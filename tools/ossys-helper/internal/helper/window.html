@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OSSys Helper</title>
+<style>
+:root { color-scheme: light dark; --ink: #1b1f24; --dim: #5d6773; --back: #f4f5f7; --card: #fff; --line: #d8dce2; --mark: #1f6fd0; --bad: #a92a1c; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e8eaed; --dim: #a2abb6; --back: #1d2024; --card: #282c31; --line: #3d434b; --mark: #6aa9f5; --bad: #ff9b8d; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--back); user-select: none; }
+nav { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
+nav button { border: 1px solid transparent; border-bottom: 0; background: none; padding: 7px 16px; border-radius: 6px 6px 0 0; color: var(--dim); }
+nav button[aria-selected=true] { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; margin-bottom: -1px; }
+main { padding: 14px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+p { margin: 4px 0; } .dim { color: var(--dim); } .bad { color: var(--bad); }
+button { font: inherit; color: inherit; padding: 5px 14px; border: 1px solid var(--line); border-radius: 5px; background: var(--back); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+button:disabled { opacity: .45; }
+label { display: flex; gap: 8px; align-items: baseline; }
+.figures { display: flex; gap: 28px; margin-top: 10px; } .figures b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; } td, th { text-align: left; padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; } th { color: var(--dim); font-weight: 400; border: 0; } td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scroll { max-height: 230px; overflow-y: auto; }
+#question { border: 2px solid var(--mark); } #number { font-size: 32px; font-weight: 600; letter-spacing: 2px; margin: 6px 0; } #origin { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
+pre { font-size: 11px; white-space: pre-wrap; user-select: text; }
+.row { display: flex; gap: 8px; margin-top: 10px; align-items: center; } [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<nav role="tablist" id="tabs"></nav>
+<main>
+<section id="problems" hidden></section>
+<section id="question" hidden role="alertdialog" aria-labelledby="origin">
+<h2>A site asks to use this computer</h2>
+<p id="origin"></p><p class="dim" id="browser"></p>
+<p id="asks"></p>
+<p>It shows this number. If the page you are looking at shows another, or you did not ask for this, answer No.</p>
+<p id="number"></p>
+<div class="row"><button id="no">No</button><button id="yes">Yes, let it</button></div>
+</section>
+<div id="pages"></div>
+<details id="licences" hidden><summary>Licences</summary><pre>@LICENCES@</pre></details>
+</main>
+<script>
+"use strict";
+// The app's window. It says what the user did (`send`) and shows the state it is given back (`got`). Text from outside
+// (sites' and hosts' names) is only ever put in as text.
+const secret = "@SECRET@";
+const send = (m) => window.chrome.webview.postMessage(secret + JSON.stringify(m));
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const size = (n) => { for (const u of ["bytes", "KB", "MB", "GB"]) { if (n < 1000 || u === "GB") return `${u === "bytes" ? n : n.toFixed(1)} ${u}`; n /= 1000; } };
+let chosen = "", last = null, before = null, drawn = "";
+const speed = {};
+function tick(label, on, change) { const i = el("input", { type: "checkbox", checked: on }); i.onchange = () => change(i.checked); return el("label", {}, i, el("span", { textContent: label })); }
+function rows(heads, list, empty) {
+  if (!list.length) return el("p", { className: "dim", textContent: empty });
+  const t = el("table", {}, el("tr", {}, ...heads.map((h) => el("th", { textContent: h }))));
+  for (const r of list) t.append(el("tr", {}, ...r.map((c, i) => (c instanceof Node ? el("td", {}, c) : el("td", { className: i ? "n" : "", textContent: c })))));
+  return el("div", { className: "scroll" }, t);
+}
+function jobPage(j) {
+  const s = j.state, v = speed[j.name] ?? { down: 0, up: 0 };
+  const out = [el("section", {}, tick(`${j.title} is on`, j.on, (on) => send({ do: "turn", job: j.name, on })),
+    el("p", { className: "dim", textContent: !j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys's programs connect to the internet from this computer." }),
+    el("div", { className: "figures" }, ...[["Received", s.down], ["Sent", s.up]].map(([n, b]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: size(b) }), el("span", { textContent: `${size(n === "Sent" ? v.up : v.down)} a second` })))))];
+  out.push(el("section", {}, ...j.ticks.flatMap((t) => [tick(t.label, j.set[t.name], (on) => send({ do: "tick", job: j.name, name: t.name, on })), el("p", { className: "dim", textContent: t.note })])));
+  out.push(el("section", {}, el("h2", { textContent: `Open connections (${s.open.length})` }), rows(["To", "Received", "Sent"], s.open.map((c) => [c.to, size(c.down), size(c.up)]), "None.")));
+  out.push(el("section", {}, el("h2", { textContent: "Refused" }), rows(["To", "Why", "Times"], s.refused.map((r) => [r.to, el("span", { textContent: r.why }), String(r.times)]), "None.")));
+  out.push(el("p", { className: "dim", textContent: "This list is in memory only. It is never written to the disc, and goes when Network is turned off or the app is closed." }));
+  return out;
+}
+function sitesPage(s) {
+  const list = s.sites.map((x) => el("section", {}, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
+    ...s.jobs.map((j) => tick(`May use ${j.title}`, x.jobs.includes(j.name), (on) => send({ do: "allow", site: x.id, job: j.name, on }))),
+    el("div", { className: "row" }, el("button", { textContent: "Remove", onclick: () => send({ do: "remove", site: x.id }) }))));
+  if (!list.length) list.push(el("section", {}, el("p", { textContent: "No site may use this computer yet." }), el("p", { className: "dim", textContent: "In OSSys, open Configure, then Network, and press Pair under OSSys Helper." })));
+  if (s.shut) list.push(el("section", {}, el("p", { textContent: "After an answer of No, or questions left unanswered, sites are not heard for a while." }), el("div", { className: "row" }, el("button", { textContent: "Let a site ask", onclick: () => send({ do: "ask" }) }))));
+  return list;
+}
+function appPage(s) {
+  return [el("section", {}, tick("Pause everything", s.paused, (on) => send({ do: "pause", on })), el("p", { className: "dim", textContent: "Until you untick it, or start the app again." }),
+    ...(s.login.can ? [tick("Start when I sign in to this computer", s.login.on, (on) => send({ do: "login", on }))] : [])),
+  el("section", {}, el("p", { textContent: `OSSys Helper ${s.version}` }), el("p", { className: "dim", textContent: `Listens on this computer alone (127.0.0.1, port ${s.port}). It sends no reports and looks for no updates.` }))];
+}
+function got(s) {
+  const at = performance.now();
+  if (before && at - before.at > 800) {
+    for (const j of s.jobs) { const was = before.s.jobs.find((x) => x.name === j.name).state, per = (a, b) => Math.max(0, Math.round((a - b) * 1000 / (at - before.at))); speed[j.name] = was.since === j.state.since ? { down: per(j.state.down, was.down), up: per(j.state.up, was.up) } : { down: 0, up: 0 }; }
+    before = { at, s };
+  }
+  before ??= { at, s };
+  last = s;
+  const q = s.question, wrong = [...s.problems, ...(s.error ? [s.error] : [])];
+  $("problems").hidden = !wrong.length;
+  $("problems").replaceChildren(...wrong.map((t) => el("p", { className: "bad", textContent: t })));
+  $("question").hidden = !q;
+  if (q) {
+    $("origin").textContent = q.origin; $("browser").textContent = `In ${q.browser}`; $("number").textContent = q.number;
+    $("asks").textContent = `If you say yes, its programs may ${q.asks.join(", and ")}. This turns ${q.jobs.join(" and ")} on.`;
+    for (const b of ["yes", "no"]) { $(b).disabled = !q.ready; $(b).onclick = () => send({ do: "answer", id: q.id, on: b === "yes" }); }
+    if (!q.ready) setTimeout(() => send({ do: "state" }), 500);
+  }
+  const tabs = [...s.jobs.map((j) => [j.name, j.title]), ["sites", "Sites"], ["app", "This app"]];
+  if (!tabs.some(([n]) => n === chosen)) chosen = s.sites.length ? tabs[0][0] : "sites";
+  // (Drawn again only when something it shows has changed, so that a button is not taken from under the pointer.)
+  const now = JSON.stringify([chosen, s, speed]);
+  if (now === drawn) return;
+  drawn = now;
+  const held = document.activeElement, scroll = [...document.querySelectorAll(".scroll")].map((e) => e.scrollTop), top = document.scrollingElement.scrollTop;
+  const place = held && $("pages").contains(held) ? [...$("pages").querySelectorAll("input,button")].indexOf(held) : -1;
+  $("tabs").replaceChildren(...tabs.map(([n, t]) => { const b = el("button", { textContent: t, onclick: () => { chosen = n; got(last); } }); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(n === chosen)); return b; }));
+  $("licences").hidden = chosen !== "app";
+  const j = s.jobs.find((x) => x.name === chosen);
+  $("pages").replaceChildren(...(j ? jobPage(j) : chosen === "sites" ? sitesPage(s) : appPage(s)));
+  [...document.querySelectorAll(".scroll")].forEach((e, i) => { e.scrollTop = scroll[i] ?? 0; });
+  document.scrollingElement.scrollTop = top;
+  if (place >= 0) $("pages").querySelectorAll("input,button")[place]?.focus();
+}
+send({ do: "state" });
+setInterval(() => { if (!document.hidden) send({ do: "state" }); }, 1000);
+</script>
+</body>
+</html>

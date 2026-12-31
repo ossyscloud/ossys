@@ -8,6 +8,7 @@ with test results.
 | --- | --- | --- |
 | wasi-sdk | 34.0 | clang for everything; WASI programs (`programs/`). Installed by `scripts/setup-dev.sh`. |
 | musl | 1.2.5 | The POSIX sysroot: upstream musl plus our wasm32 port in `musl/overlay/`. Built by `pnpm sysroot` into `.cache/sysroot`. `musl/ossys-cc` is the compiler wrapper, `musl/ossys-c++` the same for C++ (it needs the libcxx port). |
+| Go | 1.27.5 | OSSys Helper (`tools/ossys-helper`), for Windows and Linux. Fetched into `.cache/toolchains/go` by its `go.sh` at the first build; nothing else needs it. |
 | Binaryen | 133 | `wasm-opt --asyncify`, which makes `fork` work. Fetched into `.cache/toolchains/binaryen`. |
 
 ## Ports
