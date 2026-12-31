@@ -44,7 +44,7 @@
 // module's that outlives it, the kernel's grants (as a grant of MARK, which lets nothing be looked
 // up); a new instance that finds such notes ends those programs as it stops a service, and then
 // starts what its manifests say, as after *rmreinit.
-import { barEntries, FsOpenFlags, FsReadiness, err, ok, type Caller, type DesktopEvent, type DesktopWimp, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type KernelExitStatus, type Result, type SystemError, type NetLocal, type SystemServiceInfo } from "@ossys/abi";
+import { barEntries, FsOpenFlags, FsReadiness, err, ok, type Caller, type DesktopEvent, type DesktopWimp, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type KernelExitStatus, type KernelModules, type Result, type SystemError, type NetLocal, type SystemServiceInfo } from "@ossys/abi";
 import { programPath, type ModuleContext, type ModuleDefinition } from "@ossys/kernel";
 import { launch, readFile, runImagesOf } from "./launch.ts";
 import { NotAFile, waitOn } from "./net-local.ts";
@@ -167,6 +167,8 @@ export interface TableDeps {
   started?(pid: number): void;
   /** A start for the user is about to be made, with no pid yet: says so, and gives what to call when the start has returned. */
   soon?(): () => void;
+  /** Awaited before a start for the user: what is started from then on has numbers of this run's own. */
+  numbers?(): Promise<void>;
   /** There is no desktop: a service with an icon is a desktop's, and stays declared, neither shown nor started (the `ossys` command). */
   headless?: boolean;
 }
@@ -272,7 +274,8 @@ export function createTable(deps: TableDeps) {
     // (The program asks for its icons as soon as it runs, and may well run before its pid has come back here.)
     if (e.icon) await e.icon.promise().catch(() => {});
     // (For the user, as far as is known yet: the desktop shows a start is on its way while the program is fetched and compiled.)
-    const soon = e.wake !== null || args !== undefined ? deps.soon?.() : undefined;
+    const user = e.wake !== null || args !== undefined, soon = user ? deps.soon?.() : undefined;
+    if (user) await deps.numbers?.();
     const r = await deps.spawn(e.m, held, args).finally(() => soon?.());
     // (For the user: woken by its icon, at any moment until now, or started with arguments.)
     const byUser = e.wake !== null || args !== undefined;
@@ -530,12 +533,12 @@ const rel = (path: string) => path.replace(/^\/+/, "") || ".";
 
 export default {
   manifest: {
-    title: "Services", version: "0.10.3", kind: "js", entry: "modules/services", isolation: "worker",
+    title: "Services", version: "0.10.4", kind: "js", entry: "modules/services", isolation: "worker",
     exports: ["ossys:system/services@0.4.0", "ossys:system/service-admin@0.4.0"],
     grantOnly: ["ossys:system/service-admin@0.4.0"],
     imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2", "ossys:system/env@1"],
     // (Sockets for services started on demand, and icons for those with one: looked up when first wanted.)
-    optional: ["ossys:net/local@0.2", "ossys:desktop/wimp@0.31"],
+    optional: ["ossys:net/local@0.2", "ossys:desktop/wimp@0.31", "ossys:kernel/modules@0.2"],
     events: ["ossys:system/startup", "ossys:system/shown"],
     commands: [
       { name: "services", syntax: "*services [<name>]", help: "Lists the services: name, version, state, process, what each provides, restarts. With a name, also the last lines it wrote." },
@@ -564,6 +567,8 @@ export default {
       return (again = false) => (found = (again ? null : found) ?? (ctx.lookup(name) as Promise<T>).catch(() => null));
     };
     const netLocal = optional<NetLocal>("ossys:net/local@0.2");
+    /** This run's numbers were set (once). */
+    let numbered: Promise<void> | null = null;
     const wimpOf = optional<DesktopWimp>("ossys:desktop/wimp@0.31");
     /** The services' icons, by id, and whether this module is polling for their events. */
     const icons = new Map<number, string>();
@@ -660,6 +665,17 @@ export default {
       changed: (name) => { for (const w of watches) w.note(name); },
       log: (message) => ctx.log(message),
       started: (pid) => void (told = wimpOf().then((wimp) => wimp?.startingAsync(pid)).catch(() => {})),
+      // (The Filer does this at its own start, in the same way: `session_pids`, session.c. But the bar's icons may be pressed before it runs, and a
+      // Terminal would then have a number of boot's, which another run has too: a suspended session with it could not come back there.
+      // Whichever is later changes nothing unless its number is higher.)
+      numbers: () => (numbered ??= (async () => {
+        const out = await withRoot((root) => root.openAtAsync("dev/null", FsOpenFlags.write, 0));
+        if (!out?.ok) return;
+        try {
+          const modules = await ctx.lookup("ossys:kernel/modules@0.2") as KernelModules;
+          await modules.runCommandAsync(`sessionpids ${10_000 + crypto.getRandomValues(new Uint32Array(1))[0]! % 80_000}`, out.value);
+        } finally { await out.value.dropAsync().catch(() => {}); }
+      })().catch(() => {})),
       soon: () => {
         const held = wimpOf().then((wimp) => wimp?.startingSoonAsync()).catch(() => undefined);
         // (Let go a moment later, once the start by pid has been said, so that the dots do not go out between the two.)
