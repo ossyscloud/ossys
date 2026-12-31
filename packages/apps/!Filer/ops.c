@@ -790,6 +790,14 @@ static void open_with(int which, const char *path) {
   run_program(argv, (uint32_t)p->nlaunch + 1, leaf(path), parent(path));
 }
 
+/* A resumed session starting a personality's program again on what it was opened with (the last of its words): lent again. */
+void lend_again(const char *const argv[], uint32_t argc) {
+  int np;
+  const struct personality *ps = personalities_desk(&np);
+  if (argc < 2 || argv[argc - 1][0] != '/' || access(argv[argc - 1], F_OK) != 0) return;
+  for (int i = 0; i < np; i++) if (ps[i].nlaunch && !strcmp(ps[i].launch[0], argv[0])) lend_next = lent_for(argv[argc - 1]);
+}
+
 /* Opens a file by the k'th second way its type has (the menu's entry of `filer openwith`): the program, its arguments and the file. */
 static void open_alt(int k, const char *path) {
   int n = 0;

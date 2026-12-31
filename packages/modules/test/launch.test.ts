@@ -47,6 +47,7 @@ describe("the personalities' manifests and recognition table", () => {
     expect(typeof bad(ok)).toBe("object");
     expect([bad(ok, "y.json"), bad({ ...ok, launch: ["x"] }), bad({ ...ok, recognise: [{}] }), bad({ ...ok, recognise: [{ magic: "zz" }] }), bad({ ...ok, fixed: true }), bad({ ...ok, kind: "other" })].every((r) => typeof r === "string")).toBe(true);
     expect(bad({ ...ok, reach: { sockets: ["tmp/x"] } })).toMatch(/whole absolute paths/);
+    expect([typeof bad({ ...ok, reach: { settings: { "personalities.x.roms": "ro" } } }), bad({ ...ok, reach: { settings: { "personalities.y.roms": "ro" } } })]).toEqual(["object", expect.stringMatching(/settings are its own/)]);
     // Blink's (the base's): confined, its program anyone's, the X display's sockets reached, only Xossys's listening there
     // (/home/!Boot is read-only for every confined personality, by FileSwitch, not by its manifest).
     const linux = read(new URL("../../../toolchains/ports/blink/personality.json", import.meta.url), "linux-x86_64.json");

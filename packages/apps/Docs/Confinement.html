@@ -13,7 +13,7 @@ you choose. A tick applies to programs started from then on; one already running
 <p>A confined program, and every program it starts:</p>
 <ul>
 <li>sees only its own system files, <code>/home</code>, <code>/tmp</code>, and the files and folders you open with it or
-drop on it;</li>
+drop on it (MS-DOS and the BBC Micro see less: below);</li>
 <li>sees and stops only its own processes, and not the system's log;</li>
 <li>cannot change what your other programs read when they start: the names in <code>/home</code> that begin with a dot
 (<code>.bashrc</code>, <code>.config</code>, <code>.ssh</code>), any application's <code>!Boot</code>, and
@@ -31,8 +31,19 @@ links with a <code>t</code> at the end of <code>lrwxrwxrwt</code>. If you want o
 pasting and dragging between programs work as before.</li>
 </ul>
 
+<h2>MS-DOS and the BBC Micro</h2>
+<p>Confined, these two do not reach the rest of <code>/home</code> or <code>/tmp</code>:</p>
+<ul>
+<li>MS-DOS programs reach the folder <code>DOS</code> in your home folder, and the folder of the program or disc image that
+you open;</li>
+<li>a BBC Micro reaches the folder <code>BBC</code> in your home folder, its settings, your ROMs folder, and the discs you open
+with it, drop on it or choose in its menu.</li>
+</ul>
+<p>Keep each DOS game in a folder of its own: one straight in <code>/home</code> sees only itself. After you resume a suspended
+session, a BBC Micro may ask in its title for a disc that you had put in later: put it in again.</p>
+
 <h2>What it does not do</h2>
-<p>It does not keep your files from the program. A confined program:</p>
+<p>It does not keep your files from Linux and RISC OS programs. Such a program, confined:</p>
 <ul>
 <li><b>reads, changes and deletes your files in <code>/home</code></b>. It also reads the names that begin with a dot,
 your keys in <code>.ssh</code> among them;</li>

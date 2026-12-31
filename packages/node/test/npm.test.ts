@@ -210,6 +210,8 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
     const good = "../tool/lib/cli.js\n../../near\ntool made\ntool made\n1\n";
     // Installed by a confined npm, used by the user; then the user's npm over the guest's links, and the guest's over the user's.
     expect(await bash(`${setup}\n${await guest(install)}\n${use}`)).toMatch(new RegExp(`^added 2 packages.*\nlrwxrwxrw.\n${good}$`));
+    // (The user's npm asks before it runs tool's postinstall: ADR 0192, below.)
+    expect(await bash("cd /home/turns/app; npm rebuild --yes tool")).toContain("rebuilt dependencies successfully");
     expect(await bash(`cd /home/turns/app; rm -rf node_modules/tool; npm install --no-audit --no-fund | grep added; ${use}`)).toMatch(new RegExp(`^added 1 package.*\nlrwxrwxrw.\n${good}$`));
     expect(await bash(`${await guest("echo 'console.log(666)' > /home/turns/app/node_modules/tool/lib/cli.js")}; cd /home/turns/app; npm ci --no-audit --no-fund > /dev/null; npx tool; ${await guest(`${install}; npm uninstall --no-audit --no-fund tool; ls -A node_modules node_modules/.bin; ${install}; cd /home/turns/app; npx tool`)}; ${use}; npm uninstall --no-audit --no-fund tool near | grep removed; ls node_modules`))
       .toMatch(new RegExp(`^tool made\\nup to date.*\\n\\nremoved 1 package .*\\nnode_modules:\\n\\.bin {2}\\.package-lock\\.json {2}near\\n\\nnode_modules/\\.bin:\\nadded 1 package .*\\ntool made\\nlrwxrwxrw.\\n${good}removed 2 packages .*\\n$`));
@@ -224,6 +226,44 @@ echo '{"scripts":{"t":"echo planted"}}' > /home/package.json; echo > /home/lint.
     const use = "mkdir -p /home/bare; cd /home/bare; npx --yes hopeful; node -e \"try { require('faster') } catch { console.log('none') }\"; npm run -s t > /dev/null 2>&1 || echo no such script";
     expect(await bash(`/bin/cbash /tmp/guest.sh 2>/dev/null; ${use}; ls -d /home/package.json /home/*_[Mm]odules /home/*.mjs /tmp/node_modules 2>/dev/null; rm -rf /home/node_modules /tmp/node_modules /home/package.json /home/lint.config.mjs /home/Node_Modules`)).toBe("node_modules  package.json\nhopeful alone\nnone\nno such script\n");
   }, 120_000);
+
+  it("asks before it runs the install scripts of packages, once for each package and its commands; a confined npm neither asks nor answers (ADR 0192)", async () => {
+    const note = (n: string) => `echo ${n} >> /home/ran`;
+    publish({ name: "deep", version: "1.0.0", scripts: { preinstall: note("deep") }, files: { "index.js": "" } });
+    publish({ name: "hooked", version: "1.0.0", dependencies: { deep: "^1.0.0" }, bin: { hooked: "cli.js" }, scripts: { install: note("in"), postinstall: `${note("post")} # \u001b[2K` }, files: { "cli.js": "#!/usr/bin/env node\nconsole.log('hooked runs');\n" } });
+    const ran = "sort /home/ran 2>/dev/null | tr '\\n' ' '; rm -f /home/ran; echo";
+    const quiet = "--no-audit --no-fund";
+    /** A script on the console (a terminal) in which npm asks once, answered with a line. */
+    const ask = async (script: string, line: string): Promise<string> => {
+      await put("tmp/ask.sh", `${script}\n${ran}\n`);
+      const from = s.host.output().length, done = s.run("/bin/bash /tmp/ask.sh", 120_000);
+      for (const until = Date.now() + 90_000; !s.host.output().slice(from).includes("[y/N] ") && Date.now() < until;) await new Promise((r) => setTimeout(r, 20));
+      s.host.type(`${line}\r`);
+      return done;
+    };
+    // No terminal (a pipe): installed, not run, and said. The project's own scripts run as ever.
+    const first = await bash(`mkdir -p /home/hooks && cd /home/hooks && npm init -y > /dev/null && npm pkg set scripts.postinstall='${note("own")}' && npm install hooked ${quiet} 2>&1 | cat; npm install ${quiet} > /dev/null; npx hooked; ${ran}`);
+    expect(first).toContain("npm warn scripts Not run, as you have not approved them:\n");
+    expect(first).toContain("        preinstall: echo deep >> /home/ran\n");
+    expect(first).toContain("npm rebuild deep hooked\n");
+    expect(first).toMatch(/hooked runs\nown \n$/);
+    // No, on a terminal: every package and command shown, control characters written out; kept, so not asked again, but by npm rebuild.
+    const no = await ask(`cd /home/hooks; rm -rf node_modules; npm ci ${quiet}`, "n");
+    expect(no).toMatch(/ {4}deep@1\.0\.0\r?\n {8}preinstall: echo deep >> \/home\/ran\r?\n {4}hooked@1\.0\.0\r?\n {8}install: echo in >> \/home\/ran\r?\n {8}postinstall: echo post >> \/home\/ran # \\u\{1b\}\[2K/);
+    expect(no).toMatch(/Not run[^]*\nown *\r?\n$/);
+    expect(await bash(`cd /home/hooks; rm -rf node_modules; npm ci ${quiet} > /dev/null; ${ran}`)).toMatch(/\nown \n$/);
+    // A confined program can neither write the answers nor give one: its own npm runs the scripts, confined as they are.
+    await put("tmp/guest.sh", `f=/home/.config/npm/ossys-scripts; sed -i s/^no/yes/ $f; echo x >> $f; rm -f $f; mkdir -p /home/hguest && cd /home/hguest && export npm_config_cache=/tmp/gcache && npm init -y > /dev/null && npm install hooked ${quiet} | grep added; ${ran}`);
+    expect(await bash("/bin/cbash /tmp/guest.sh 2>/dev/null; cut -f 1,3 /home/.config/npm/ossys-scripts")).toMatch(/^added 2 packages.*\ndeep in post \n(yes\ttool@1\.0\.0\n)?no\tdeep@1\.0\.0\nno\thooked@1\.0\.0\n$/);
+    expect(await ask("cd /home/hooks; npm rebuild", "y")).toMatch(/\ndeep in own post *\r?\n$/);
+    // The yes holds for the same packages anywhere, npx's too; another version or command is asked about.
+    expect(await bash(`cd /tmp; npx --yes hooked 2>&1 | cat; ${ran}`)).toBe("hooked runs\ndeep in post \n");
+    publish({ name: "deep", version: "1.0.1", scripts: { preinstall: note("deeper") }, files: { "index.js": "" } });
+    const other = await bash(`mkdir -p /home/hooks2 && cd /home/hooks2 && npm init -y > /dev/null && npm install hooked ${quiet} 2>&1 | cat; ${ran}`);
+    expect(other).toContain("preinstall: echo deeper >> /home/ran");
+    expect(other).not.toContain("install: echo in");
+    expect(other).toMatch(/\nin post \n$/);
+  }, 300_000);
 
   it("a package that needs a native addon built fails at once, saying why (node-gyp builds nothing here)", async () => {
     const out = await bash("mkdir -p /home/gyp && cd /home/gyp && npm init -y >/dev/null && npm install native-thing --no-audit --no-fund; echo status $?");

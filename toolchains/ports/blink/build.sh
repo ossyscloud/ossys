@@ -100,7 +100,7 @@
 #                        shm.c (nothing is added to an access to private memory); there a run of the thread's
 #                        takes the tree's lock and keeps it across instructions, each page it touches copied once
 #                        and put in the thread's TLB as an ordinary page, until its next system call or until a
-#                        waiter asks (SIGRTMAX, Blink's own: the guest's signal 61 is not delivered), when the pages
+#                        waiter asks (SIGSTKFLT, Blink's own: the guest's signal 16 is not delivered), when the pages
 #                        are written back, so that the tree's shared instructions are atomic and in one order (ADR
 #                        0137). Blink made each shared page a host mmap of its own, shared with nobody on OSSys. A
 #                        fork's child with a System V segment attached makes one call that lists the segments, so that

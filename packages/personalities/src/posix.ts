@@ -2458,8 +2458,8 @@ export class Posix {
    * on its first line ("#!/bin/python"), and that is followed, once or twice, to the program that
    * will actually run, with the arguments it is then given. An errno if there is none to run.
    */
-  #program(path: string, args: string[]): { exe: FsDescriptor; exePath: string | undefined; args: string[]; app: string | null } | number {
-    let app: string | null = null;
+  #program(path: string, args: string[]): { exe: FsDescriptor; exePath: string | undefined; args: string[]; app: string | null; opens: string | null } | number {
+    let app: string | null = null, opens: string | null = null;
     for (let hops = 0; ; hops++) {
       const where = this.#at(AT_FDCWD, path);
       if (typeof where === "number") return where;
@@ -2470,7 +2470,9 @@ export class Posix {
       if (!opened.ok) return fail(opened.error);
       const head = opened.value.read(256);
       // A "#!" line, or the words of a personality that recognises the file, followed alike. (Never asked of WebAssembly.)
-      const interpreter = head.ok ? shebang(head.value) ?? this.#recognised(where.abs ?? path, head.value) : null;
+      const script = head.ok ? shebang(head.value) : null;
+      const interpreter = script ?? (head.ok ? this.#recognised(where.abs ?? path, head.value) : null);
+      if (interpreter && !script) opens = where.abs;
       // An application's own program is given its directory as APP, by its real path: asked only of a script or of one so named.
       if (hops === 0 && (interpreter || applicationDirectory(where.abs ?? ""))) {
         const real = optionalCall(() => where.dir.realPathAt(where.rel), () => err("nosys" as FsErrno));
@@ -2478,7 +2480,7 @@ export class Posix {
       }
       if (!interpreter) {
         opened.value.seek(0n, "set");
-        return { exe: opened.value, exePath: where.abs ?? undefined, args, app };
+        return { exe: opened.value, exePath: where.abs ?? undefined, args, app, opens };
       }
       opened.value.drop();
       if (hops >= 4) return -E.NOEXEC;
@@ -2494,6 +2496,32 @@ export class Posix {
       const words = this.#o.personalities?.()?.recognise(path.slice(path.lastIndexOf("/") + 1), head);
       return words?.ok && words.value.length ? words.value : null;
     } catch { return null; }
+  }
+
+  /**
+   * What the program an exec or a spawn starts is lent (ADR 0136, 0193), as preopens named "lent" beside the root: the
+   * file a personality recognised (`opens`), and what the variable OSSYS_LEND names, paths between colons, which goes no
+   * further than this one start. A path is lent as the Filer lends what it opens: a folder itself, a file its folder, or
+   * the file alone where the folder is the root or a mount's. A program not confined makes nothing of it, and a confined
+   * caller lends nothing (the Personalities module refuses it). Nothing is asked where there is neither.
+   */
+  #lent(opens: string | null, env: [string, string][]): FsDescriptor[] {
+    const at = env.findIndex(([k]) => k === "OSSYS_LEND");
+    const paths = at < 0 ? [] : env.splice(at, 1)[0]![1].split(":").filter(Boolean).map((p) => resolvePath(this.#cwd, p));
+    if (opens) paths.push(opens);
+    const lent: FsDescriptor[] = [];
+    const stat = (path: string) => { const st = this.#o.root.statAt(path.slice(1) || "."); return st.ok ? st.value : null; };
+    const above = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+    for (const path of paths) {
+      try {
+        const st = stat(path), dir = above(path);
+        if (!st) continue;
+        const alone = st.kind === "directory" || dir === "/" || stat(dir)?.dev !== stat(above(dir))?.dev;
+        const token = this.#o.personalities?.()?.lend(alone ? path : dir, true);
+        if (token?.ok) lent.push(token.value);
+      } catch { /* (no such module, or one that lends nothing) */ }
+    }
+    return lent;
   }
 
   /** envp as the kernel takes it, with PWD saying `cwd`, and APP saying `app` if there is one. */
@@ -2518,9 +2546,11 @@ export class Posix {
     // Exec closes the POSIX queues' descriptors, and with them this process's mq_notify registrations (they are by
     // pid, so would outlive the program that made them). (An exec that then fails keeps the descriptors, not those.)
     for (const e of this.#fds.values()) if (e.file.anon === "mqueue") this.#o.ipc?.()?.queueNotify(e.file.desc, 0, 0);
-    const r = this.#o.process.exec(exe, args, this.#environment(envpPtr, this.#cwd, program.app), stdio, [["/", handle(this.#o.root)]], state);
+    const env = this.#environment(envpPtr, this.#cwd, program.app), lent = this.#lent(program.opens, env);
+    const r = this.#o.process.exec(exe, args, env, stdio, [["/", handle(this.#o.root)], ...lent.map((d): [string, number] => ["lent", handle(d)])], state);
     // Still here, so it failed.
     exe.drop();
+    for (const token of lent) token.drop();
     return r.ok ? -E.IO : r.error === "invalid" || r.error === "unsupported" ? -E.NOEXEC : r.error === "denied" ? -E.ACCES : -E.IO;
   }
 
@@ -2636,8 +2666,10 @@ export class Posix {
       const stdio = [0, 1, 2].map((fd) => { const e = table.get(fd); const h = e && !e.cloexec && !e.file.virtual ? handleOf(e.file.desc) : 0; return h > 0 ? h : root; });
       // (A tracer that asked for the program it starts next to be traced: the program's worker is told, first in its state.)
       const traced = this.#trace?.spawning();
-      const r = this.#o.process.startChild(program.exe, program.args, this.#environment(envpPtr, cwd, program.app), stdio, [["/", root]], held, utf8.encode(JSON.stringify(traced ? { ptrace: traced, ...state } : state)), flags & SPAWN.SETSID ? KernelStartOptions.newSession : 0);
+      const env = this.#environment(envpPtr, cwd, program.app), lent = this.#lent(program.opens, env);
+      const r = this.#o.process.startChild(program.exe, program.args, env, stdio, [["/", root], ...lent.map((d): [string, number] => ["lent", handleOf(d)])], held, utf8.encode(JSON.stringify(traced ? { ptrace: traced, ...state } : state)), flags & SPAWN.SETSID ? KernelStartOptions.newSession : 0);
       if (this.#trace) { this.#trace.spawned(r.ok ? r.value : 0); this.#trace.forked(r.ok ? r.value : 0, true); }
+      for (const token of lent) token.drop();
       result = r.ok ? r.value : r.error === "invalid" || r.error === "unsupported" ? -E.NOEXEC : r.error === "failed" ? -E.AGAIN : r.error === "denied" ? -E.ACCES : -E.IO;
       // (As the child's own setpgid(0, group) would have: the group is there before posix_spawn returns.)
       if (r.ok && flags & SPAWN.SETPGROUP) this.#o.process.setGroup(r.value, pgrp || r.value);
@@ -2968,7 +3000,10 @@ export class Posix {
         if (this.#group) this.#changeShared(SECTION.PROCESS, () => this.#actions.delete(sig));
         else this.#actions.delete(sig);
       }
-      this.#reportSignals();
+      // (A handler that blocks nothing, SA_NODEFER with an empty mask, changes nothing the kernel is told: with no call,
+      // it runs in a process stopped by SIGSTOP too, which Blink's kShmSignal needs, ADR 0137.)
+      const told = this.#blocked !== (before >>> 0) || (action.flags & SA_RESETHAND) !== 0;
+      if (told) this.#reportSignals();
       // SA_ONSTACK: the handler runs on the stack sigaltstack gave, unless one is running there already.
       const sp = action.flags & SA_ONSTACK && this.#altStack && !this.#onAltStack() ? x.__stack_pointer.value as number : null;
       if (sp !== null) x.__stack_pointer.value = (this.#altStack!.sp + this.#altStack!.size) & ~15;
@@ -2998,8 +3033,9 @@ export class Posix {
         this.#inHandler--;
         if (sp !== null) x.__stack_pointer.value = sp;
         if (!left) {
+          const report = told || this.#blocked !== before;
           this.#blocked = before;
-          this.#reportSignals();
+          if (report) this.#reportSignals();
         }
       }
       if (outcome !== "interrupt") outcome = action.flags & SA_RESTART ? "restart" : "interrupt";
@@ -3323,8 +3359,11 @@ export class Posix {
       this.#sleepBoot = n === SYS.clock_nanosleep_time64 && (q.call[1] === 7 || q.call[1] === 9);
       return kind;
     }
-    this.#blocked = q.mask;
-    this.#reportSignals();
+    // (Reported only if it changes, as in #deliver: a handler that blocks nothing is reached with no call to the kernel.)
+    if (q.mask >>> 0 !== this.#blocked >>> 0) {
+      this.#blocked = q.mask;
+      this.#reportSignals();
+    }
     return kind;
   }
 
@@ -3343,9 +3382,10 @@ export class Posix {
       const r = v.getInt32(frame + FRAME.result, true);
       return r === -E.INTR && RAN[v.getInt32(frame + FRAME.ran, true)] !== "interrupt" ? this.syscall(n, a, b, c, d, e, f) : r;
     }
+    const was = this.#blocked >>> 0, wasHigh = this.#blockedHigh >>> 0;
     this.#blocked = (v.getUint32(frame + FRAME.restore, true) & ~(bit(SIGKILL) | bit(SIGSTOP))) >>> 0;
     this.#blockedHigh = v.getUint32(frame + FRAME.restore + 4, true);
-    this.#reportSignals();
+    if (this.#blocked !== was || this.#blockedHigh >>> 0 !== wasHigh) this.#reportSignals();
     const sp = v.getUint32(frame + FRAME.sp, true);
     if (sp) (this.#exports.__stack_pointer as WebAssembly.Global).value = sp;
     const call = Array.from({ length: 7 }, (_, i) => v.getInt32(frame + FRAME.call + i * 4, true));

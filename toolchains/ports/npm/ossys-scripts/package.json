@@ -1,0 +1,7 @@
+{
+  "name": "ossys-scripts",
+  "version": "1.0.0",
+  "description": "OSSys's npm asks before it runs the install scripts of packages",
+  "license": "BSD-3-Clause",
+  "main": "index.js"
+}

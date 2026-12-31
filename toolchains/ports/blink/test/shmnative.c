@@ -2,7 +2,7 @@
 // program's System V segment as a region, by its id (OSSys's call 1103, SHMAT), and reads and writes it only under the
 // tree's lock (the region keyed ".blink-lock"), as the X server's MIT-SHM will: so it must be let in while the Linux
 // side spins in a run. The lock's protocol (toolchains/ports/blink/src/shm.c): the word is the holder's pid, bit 30
-// set while someone sleeps on it, bit 31 while a Blink thread keeps it for a run; such a holder is sent SIGRTMAX after
+// set while someone sleeps on it, bit 31 while a Blink thread keeps it for a run; such a holder is sent SIGSTKFLT after
 // a millisecond's wait, which ends its run.
 #include <ossys/shared.h>
 #include <signal.h>
@@ -26,7 +26,7 @@ static void Lock(void) {
   for (int tries = 0;; ++tries) {
     if (!(r = __ossys_shared_lock(g_lock, 0, me, 1))) return;
     w = ossys_shared_load32(g_lock, 0);
-    if ((w & 0x3fffffff) == r && (w & (int)0x80000000u) && !(tries & 15)) kill(r, SIGRTMAX);
+    if ((w & 0x3fffffff) == r && (w & (int)0x80000000u) && !(tries & 15)) kill(r, SIGSTKFLT);
   }
 }
 

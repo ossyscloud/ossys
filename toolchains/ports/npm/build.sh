@@ -15,6 +15,9 @@
 #                              bytes that execs what the link would have led to, and a man page a copy
 #   .../node_modules/node-gyp   only its package.json, LICENSE and a bin of OSSys's (node-gyp.js) that says at once
 #                              that no native addon can be built here, and fails (3.6 MB less)
+#   .../node_modules/ossys-scripts  OSSys's: npm asks before it runs what packages name to be run at their install, and
+#                              keeps the answers in ~/.config/npm/ossys-scripts; used by @npmcli/arborist and pacote
+#                              (install-scripts.patch)
 #   usr/bin/npm, usr/bin/npx   links to bin/npm-cli.js and bin/npx-cli.js, as Node's own installers make them
 #   usr/share/doc/npm          its licence, the licences of what it bundles, and SOURCE
 # The builtin settings: the global prefix is ~/.npm-global (Node's default, /usr, is the read-only image), whose bin/
@@ -25,7 +28,7 @@ source "$(dirname "$0")/../lib.sh"
 version=11.6.2
 sha=585f95094ee5cb2788ee11d90f2a518a7c9ef6e083fa141d0b63ca3383675a20
 root="$ports/npm/root"
-up_to_date npm "$(dirname "$0")/man.cjs" "$(dirname "$0")/bin-links.patch" "$(dirname "$0")/npm-help.patch" "$(dirname "$0")/node-gyp.js" && [ -f "$root/usr/lib/node_modules/npm/package.json" ] && exit 0
+up_to_date npm "$(dirname "$0")/man.cjs" "$(dirname "$0")/bin-links.patch" "$(dirname "$0")/npm-help.patch" "$(dirname "$0")/node-gyp.js" "$(dirname "$0")/install-scripts.patch" "$(dirname "$0")"/ossys-scripts/* && [ -f "$root/usr/lib/node_modules/npm/package.json" ] && exit 0
 
 src="$(fetch "https://registry.npmjs.org/npm/-/npm-$version.tgz" "$sha")"
 rm -rf "$root" && mkdir -p "$root/usr/lib/node_modules" "$root/usr/bin" "$root/usr/share/doc/npm"
@@ -41,6 +44,9 @@ find "$gyp" -mindepth 1 -maxdepth 1 ! -name package.json ! -name LICENSE ! -name
 install -m 755 "$(dirname "$0")/node-gyp.js" "$gyp/bin/node-gyp.js"
 install -m 755 "$(dirname "$0")/man.cjs" "$pkg/bin/ossys-man.cjs"
 patch -s -d "$pkg" -p1 < "$(dirname "$0")/npm-help.patch"
+# npm asks before it runs the install scripts of packages (ossys-scripts/index.js, ADR 0192).
+patch -s -d "$pkg" -p1 < "$(dirname "$0")/install-scripts.patch"
+install -D -m 644 -t "$pkg/node_modules/ossys-scripts" "$(dirname "$0")"/ossys-scripts/*
 cat > "$pkg/npmrc" <<'EOT'
 ; OSSys's builtin npm settings (toolchains/ports/npm/build.sh). Yours in ~/.npmrc win.
 prefix=${HOME}/.npm-global
@@ -73,7 +79,7 @@ with open(out, "w") as o:
         o.write("\n")
 PY
 cat > "$doc/SOURCE" <<EOT
-npm $version as published on the npm registry, with three changes (below):
+npm $version as published on the npm registry, with four changes (below):
   https://registry.npmjs.org/npm/-/npm-$version.tgz (SHA-256 $sha)
 Its source is https://github.com/npm/cli (tag v$version). Left out of OSSys's image: docs/ and bin/'s Windows
 scripts; man/'s pages are gzipped. Added: npmrc (OSSys's builtin settings). Changed: node_modules/bin-links, whose bins
@@ -81,7 +87,9 @@ become launcher scripts (and man pages copies) where a symbolic link cannot be m
 lib/link-gently.js and lib/check-bin.js); node_modules/node-gyp, of which only package.json and LICENSE are kept, its
 bin/node-gyp.js OSSys's, failing at once (no native addon can be built or loaded here); lib/commands/help.js, whose
 pages are shown by bin/ossys-man.cjs, OSSys's, and lib/commands/help-search.js, which searches those pages as plain
-text in place of docs/'s Markdown (npm-help.patch). Staged by OSSys's
+text in place of docs/'s Markdown (npm-help.patch); the install scripts of packages, which run only once the user has
+approved them (node_modules/ossys-scripts added; its use in node_modules/@npmcli/arborist, node_modules/pacote and
+lib/commands/rebuild.js: install-scripts.patch). Staged by OSSys's
 toolchains/ports/npm/build.sh.
 npm's licence is LICENSE here (Artistic-2.0); THIRD-PARTY holds the licences of the packages it bundles.
 EOT

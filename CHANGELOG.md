@@ -22,6 +22,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
+- npm asks before a package runs commands as it is installed. It shows the packages and the very commands, and remembers your answer; a no installs them without running anything (see Apps ▸ Docs ▸ Node.js programs).
+- If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
 
 ## 1.6 (30 to 31 December 2026)
 

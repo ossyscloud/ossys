@@ -89,9 +89,11 @@ static char g_shmdir[96];
 #define kLockHolder 0x3fffffff
 #define kLockWaited 0x40000000
 #define kLockRun    ((int)0x80000000u)
-// Blink's own host signal (xlat.c leaves it out of the guest's: the guest's signal 61 is not delivered, as 62 to 64
-// were not before).
-#define kShmSignal  SIGRTMAX
+// Blink's own host signal (xlat.c leaves it out of the guest's: the guest's signal 16 is not delivered). One below 32,
+// so that a holder that has been stopped (SIGSTOP) still hears it: such a signal is taken from the signal word, with no
+// call to the kernel, where a real-time signal's taking is a call, at which the kernel holds a stopped process. Its
+// handler blocks nothing (InstallSignal), as a change of the mask is a call too.
+#define kShmSignal  SIGSTKFLT
 // The most pages a run keeps (32 MiB of copies): past it the run ends at the instruction's end.
 #define kRunMax     8192
 // How long a thread that gave up a run for a waiter lets the waiter take the lock before trying again (loads of the
@@ -177,7 +179,9 @@ static void OnShmSignal(int sig) {
 // ShmStopDefault): a run under way is asked to end, and the thread whose run it was stops the process at the run's end
 // (StopNow: the signal's default action for a moment, raised); with no run under way the handler stops it at once.
 // The process is stopped by the same signal as before, so its parent sees the same status. SIGSTOP cannot be caught:
-// a process stopped by it in a run keeps the lock until continued (the X server gives up on it after a while). A run
+// but a process stopped by it goes on until its next system call, where the kernel holds it, and before that its run ends,
+// at the call or when a waiter asks by kShmSignal. (In a run that itself calls the kernel first, a page's memory asked for,
+// say, it keeps the lock until continued: the X server gives up on it after a while.) A run
 // begun by another thread at the very moment the handler stops the process is not ended first.
 static _Atomic(int) g_stopsig;
 static bool g_stopping;
@@ -226,7 +230,7 @@ static void InstallSignal(void) {
   struct System *s = g_machine ? g_machine->system : 0;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = OnShmSignal;
-  sa.sa_flags = SA_RESTART;
+  sa.sa_flags = SA_RESTART | SA_NODEFER;  // (blocking nothing: so its delivery makes no call to the kernel either)
   sigemptyset(&sa.sa_mask);
   sigaction(kShmSignal, &sa, 0);
   if (!s) return;

@@ -1,0 +1,22 @@
+OSSys: the host's SIGSTKFLT is Blink's own (shm.c, kShmSignal), never the guest's. No Linux program has a use for it.
+diff --git a/blink/xlat.c b/blink/xlat.c
+--- a/blink/xlat.c
++++ b/blink/xlat.c
+@@ -314,7 +314,7 @@
+     XLAT(SIGPIPE_LINUX, SIGPIPE);
+     XLAT(SIGALRM_LINUX, SIGALRM);
+     XLAT(SIGTERM_LINUX, SIGTERM);
+-#ifdef SIGSTKFLT
++#if 0  // OSSys: the host's SIGSTKFLT is Blink's own (shm.c)
+     XLAT(SIGSTKFLT_LINUX, SIGSTKFLT);
+ #endif
+     XLAT(SIGCHLD_LINUX, SIGCHLD);
+@@ -453,7 +453,7 @@
+   if (x == SIGPWR)
+     return SIGPWR_LINUX;
+ #endif
+-#ifdef SIGSTKFLT
++#if 0  // OSSys: as above
+   if (x == SIGSTKFLT)
+     return SIGSTKFLT_LINUX;
+ #endif
