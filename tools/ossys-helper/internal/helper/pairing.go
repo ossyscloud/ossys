@@ -1,7 +1,9 @@
 package helper
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -41,12 +43,13 @@ type asking struct {
 
 type question struct {
 	id, origin, browser, number string
+	site                        string // the one that asks for more, if it has shown that it is known here; else a new one
 	jobs                        []string
 	at                          time.Time
 	answer                      chan *granted // nil: no
 }
 
-type granted struct{ id, token string }
+type granted struct{ id, token string } // (no token: the one the site has goes on)
 
 // pairingOrigin: an origin that may ask at all: a secure one, or a page of this computer's own (a developer's).
 func pairingOrigin(origin string) bool {
@@ -83,6 +86,7 @@ type told struct {
 	Seconds   int                `json:"seconds,omitempty"`
 	ID        string             `json:"id,omitempty"`
 	Token     string             `json:"token,omitempty"`
+	Nonce     string             `json:"nonce,omitempty"`
 	Code      string             `json:"code,omitempty"`
 	Message   string             `json:"message,omitempty"`
 }
@@ -105,7 +109,7 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 		Protocols []int    `json:"protocols"`
 		Jobs      []string `json:"jobs"`
 		ID        string   `json:"id"`
-		Token     string   `json:"token"`
+		Proof     string   `json:"proof"`
 	}
 	hear := func(want string) bool {
 		m, text, err := c.Read(time.Now().Add(helloWait))
@@ -119,7 +123,8 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 		jobs[j.Name()] = jobTold{j.Path(), j.Protocols()}
 	}
 	// (Told whatever the other speaks: each side can then say which of the two is the older.)
-	if !say(told{Type: "hello", Name: Name, Version: a.Version, Protocols: []int{pairSpeaks}, Jobs: jobs}) {
+	nonce := base64.StdEncoding.EncodeToString(random(32))
+	if !say(told{Type: "hello", Name: Name, Version: a.Version, Protocols: []int{pairSpeaks}, Jobs: jobs, Nonce: nonce}) {
 		return
 	}
 	common, newer := false, false
@@ -137,18 +142,27 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 	if !hear("") {
 		return
 	}
-	switch ask.Type {
-	case "forget":
+	// A site known here says so by its id and a proof made with its token and this connection's nonce: the token itself is not sent,
+	// as another program may have taken this app's port.
+	mine := false
+	if ask.ID != "" {
 		a.mu.Lock()
 		s := a.kept.site(ask.ID)
-		mine := s != nil && s.Origin == origin && same(s.Hash, TokenHash(ask.Token))
+		mine = s != nil && s.Origin == origin && same(ask.Proof, siteProof(s.Hash, nonce))
 		a.mu.Unlock()
+	}
+	switch ask.Type {
+	case "forget":
 		if mine {
 			a.Remove(ask.ID)
 		}
 		say(told{Type: "forgotten"})
 	case "pair":
-		q, code, why := a.ask(origin, browserOf(agent), ask.Jobs)
+		site := ""
+		if mine {
+			site = ask.ID
+		}
+		q, code, why := a.ask(origin, browserOf(agent), site, ask.Jobs)
 		if q == nil {
 			refuse(code, why)
 			return
@@ -179,8 +193,16 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 	}
 }
 
+// siteProof is a site's word that it has the token whose hash is kept.
+func siteProof(hash, nonce string) string {
+	key, _ := base64.StdEncoding.DecodeString(hash)
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("OSSys Helper site 1\x00" + nonce))
+	return base64.StdEncoding.EncodeToString(m.Sum(nil))
+}
+
 // ask puts a question up, if one may be.
-func (a *App) ask(origin, browser string, jobs []string) (*question, string, string) {
+func (a *App) ask(origin, browser, site string, jobs []string) (*question, string, string) {
 	seen := map[string]bool{}
 	for _, j := range jobs {
 		if a.job(j) == nil || seen[j] {
@@ -205,7 +227,7 @@ func (a *App) ask(origin, browser string, jobs []string) (*question, string, str
 	if err != nil {
 		return nil, "failed", err.Error()
 	}
-	q := &question{id: hex.EncodeToString(random(8)), origin: origin, browser: browser, jobs: jobs, at: time.Now(),
+	q := &question{id: hex.EncodeToString(random(8)), origin: origin, browser: browser, site: site, jobs: jobs, at: time.Now(),
 		number: fmt.Sprintf("%03d %03d", n.Int64()/1000, n.Int64()%1000), answer: make(chan *granted, 1)}
 	a.asking.now = q
 	return q, "", ""
@@ -247,8 +269,17 @@ func (a *App) Answer(id string, yes bool) error {
 		q.answer <- nil
 		return nil
 	}
-	g := &granted{id: hex.EncodeToString(random(8)), token: base64.RawURLEncoding.EncodeToString(random(32))}
-	a.kept.Sites = append(a.kept.Sites, site{ID: g.id, Origin: q.origin, Browser: q.browser, Hash: TokenHash(g.token), Jobs: q.jobs, Added: now()})
+	g := &granted{id: q.site}
+	if s := a.kept.site(q.site); s != nil {
+		for _, j := range q.jobs {
+			if !s.may(j) {
+				s.Jobs = append(s.Jobs, j)
+			}
+		}
+	} else {
+		g = &granted{id: hex.EncodeToString(random(8)), token: base64.RawURLEncoding.EncodeToString(random(32))}
+		a.kept.Sites = append(a.kept.Sites, site{ID: g.id, Origin: q.origin, Browser: q.browser, Hash: TokenHash(g.token), Jobs: q.jobs, Added: now()})
+	}
 	// (What the site may now use is turned on with it, as the question says.)
 	for _, name := range q.jobs {
 		k := a.kept.job(name)

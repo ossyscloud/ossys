@@ -9,6 +9,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 Not yet released. This section is not shown on the public page.
 
 - OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It is new and has had little use.
+- Language models on your own graphics card, by OSSys Helper: larger ones than a browser can run, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
 - On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
 - Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.

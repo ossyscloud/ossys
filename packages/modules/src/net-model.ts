@@ -12,13 +12,16 @@
 // Beside it stands the record of what Angus did (ADR 0175): Angus adds a line before each thing it does, nothing changes one,
 // and they are cleared only once the page has asked the user, which this module has it do.
 //
-// Three roads: https: by the browser's fetch; https: to an address the WireGuard tunnel carries by the service Carrier
+// A model of OSSys Helper's (ADR 0201) is asked through net-helper-models.ts, which has the connection: nothing here applies to it but the limits.
+//
+// Three roads for the others: https: by the browser's fetch; https: to an address the WireGuard tunnel carries by the service Carrier
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
 import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRequestImpl, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
+import type { models } from "./net-helper-models.ts";
 import { either, parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
@@ -303,8 +306,12 @@ export async function plainHttp(open: (to: Endpoint, events: StreamEvents) => Pr
 
 // ---- The interface's work ------------------------------------------------------------------------------
 
+type HelperModels = ReturnType<typeof models>;
+
 /** What this needs of the Net module. */
 export interface ModelNet {
+  /** OSSys Helper's models, on this computer (net-helper.ts, loaded only for this). */
+  helperModels?(): Promise<HelperModels>;
   readonly config: { mode: string };
   readonly tunnel: Tunnel | null;
   /** A relay on the user's own computer (OSSys Helper, or ossys-netd), never the site's; null with none to be had. */
@@ -330,11 +337,17 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     const k = await kept();
     if (k === "unreadable") return err("unreadable");
     if (k.provider === "none" || k.provider === "inside") return err("off");
-    if (!k.key && k.provider !== "compatible") return err("no-key");
+    if (!k.key && k.provider !== "compatible" && k.provider !== "helper") return err("no-key");
     net.refresh();
     if (!port || net.config.mode === "Off") return err("network-off");
     const body = bodyFor(k);
     if (body.length > BODY_MOST) return err("too-large");
+    if (k.provider === "helper") {
+      // (By the app on this computer or not at all: never by any other road.)
+      const it = await net.helperModels?.();
+      const r = it ? await (method === "GET" ? it.list(caller) : it.ask(body, caller)) : "not-paired";
+      return typeof r === "string" ? err(r) : ok({ status: r.status, retryAfter: 0, body: new Answer(r.pieces) as unknown as ModelAnswer });
+    }
     let secret: Uint8Array | null;
     try { secret = await open(k); } catch { return err("unreadable"); }
     const url = new URL(k.address + path(k));
@@ -497,6 +510,11 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     models: (caller: Caller) => request("GET", (k) => (k.provider === "anthropic" ? "/models?limit=1000" : "/models"), () => new Uint8Array(0), caller),
     test: (caller: Caller) => request("POST", asking, (k) => utf8.encode(JSON.stringify({ model: k.model, messages: [{ role: "user", content: "Say OK." }], ...(k.provider === "anthropic" ? { max_tokens: 64 } : {}), ...(k.provider === "openai" ? { store: false } : {}) })), caller),
     ask: (body: Uint8Array, caller: Caller) => request("POST", asking, () => body, caller),
+    /** For the command ask: OSSys Helper's model, and no other provider's. */
+    local: {
+      async model(): Promise<string> { const k = await kept(); return k !== "unreadable" && k.provider === "helper" ? k.model : ""; },
+      async ask(body: Uint8Array, caller: Caller) { const k = await kept(); return k !== "unreadable" && k.provider === "helper" ? request("POST", asking, () => body, caller) : err("off" as const); },
+    },
     begin: (): ModelRequestImpl => {
       let parts: Uint8Array[] = [], size = 0;
       return {

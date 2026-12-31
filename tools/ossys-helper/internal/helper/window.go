@@ -109,6 +109,12 @@ func (a *App) Do(message string) string {
 			err = a.Turn(m.Job, m.On)
 		case "tick":
 			err = a.Tick(m.Job, m.Name, m.On)
+		case "press":
+			if j := a.job(m.Job); j == nil {
+				err = errors.New("there is no such job")
+			} else {
+				err = j.Press(m.Name, m.ID)
+			}
 		case "pause":
 			a.Pause(m.On)
 		case "answer":

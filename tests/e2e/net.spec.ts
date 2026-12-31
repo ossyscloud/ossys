@@ -338,11 +338,11 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
     app!.stdin!.write("yes\n");
     await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
     await pane.locator('button[data-name="test"]').click();
-    await expect(pane).toContainText("Now: Using OSSys Helper 0.1.0 on this computer.", { timeout: 20_000 });
+    await expect(pane).toContainText("Now: Using OSSys Helper 0.2.0 on this computer.", { timeout: 20_000 });
     // (What this browser keeps has no token to be read in it.)
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/helper.{0,40}[\w-]{43}/i);
     run = await desk();
-    expect(await run("netstatus")).toContain("Using OSSys Helper 0.1.0 on this computer.");
+    expect(await run("netstatus")).toContain("Using OSSys Helper 0.2.0 on this computer.");
     // This computer is not reached until it is ticked in the app.
     expect(await run("nc -w 3 127.0.0.1 9 </dev/null; echo status=$?")).toMatch(/status=[1-9]/);
     app!.stdin!.write('{"do":"state"}\n');

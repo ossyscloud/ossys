@@ -5,9 +5,12 @@
 // The token is kept as Angus's key is (net-model.ts): sealed in this browser's IndexedDB by AES-GCM under a key that
 // cannot be read out. Not among the stored options, where the relay's token is: those are kept in /home, so they would
 // take it to other browsers and computers, where it is no use, and any program may read them.
+//
+// A pairing covers the jobs the user said yes to, each by itself: "network" (ADR 0199) and "models" (net-helper-models.ts, ADR 0201).
 import { err, ok, type Caller, type HelperState, type Result } from "@ossys/abi";
 import type { NetPort, WebSocketLike } from "@ossys/kernel";
-import type { RelayConfig } from "./net-relay.ts";
+import { line, models, MODELS, type Line } from "./net-helper-models.ts";
+import type { HelperTerms, RelayConfig } from "./net-relay.ts";
 
 /** Where the app listens (its fixed port, on this computer alone). */
 export const HELPER_PORT = 7678;
@@ -15,12 +18,13 @@ const AT = `ws://127.0.0.1:${HELPER_PORT}`;
 export const HELPER_DB = "ossys-helper";
 /** The versions of the pairing's words, and of the app's Network job, spoken here. */
 const PAIRING = 1, NETWORK = 1;
+const JOBS: Record<string, number> = { network: NETWORK, models: MODELS };
 /** How long the app has to answer, once connected; and how long the browser's own question may stand first. */
 const ANSWER_MS = 5000, ASKED_MS = 120_000;
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
 
-export interface Pairing { id: string; token: string }
+export interface Pairing { id: string; token: string; jobs: string[] }
 export interface PairingStore { load(): Promise<Pairing | null>; save(p: Pairing | null): Promise<void> }
 
 function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -35,20 +39,21 @@ function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBReq
     };
   });
 }
-interface Kept { id: string; by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer }
+/** (`jobs`: not there in a pairing kept before there were two.) */
+interface Kept { id: string; jobs?: string[]; by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer }
 
 /** This browser's IndexedDB; in Node, which has none, nothing is kept beyond the module. */
 export const browserPairing: PairingStore = {
   async load() {
     if (typeof indexedDB === "undefined") return null;
     const k = await inStore("readonly", (s) => s.get("pairing") as IDBRequest<Kept | undefined>);
-    return k ? { id: k.id, token: text.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: k.iv, additionalData: utf8.encode(k.id) }, k.by, k.sealed)) } : null;
+    return k ? { id: k.id, jobs: k.jobs ?? ["network"], token: text.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: k.iv, additionalData: utf8.encode(k.id) }, k.by, k.sealed)) } : null;
   },
   async save(p) {
     if (typeof indexedDB === "undefined") return;
     if (!p) { await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(HELPER_DB); r.onsuccess = r.onblocked = () => done(); r.onerror = () => fail(r.error); }); return; }
     const by = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]), iv = crypto.getRandomValues(new Uint8Array(12));
-    const kept: Kept = { id: p.id, by, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(p.id) }, by, utf8.encode(p.token)) };
+    const kept: Kept = { id: p.id, jobs: p.jobs, by, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(p.id) }, by, utf8.encode(p.token)) };
     await inStore("readwrite", (s) => s.put(kept, "pairing"));
   },
 };
@@ -63,58 +68,42 @@ async function toldNo(): Promise<boolean> {
 const NOT_THERE = "OSSys Helper is not running on this computer, or it was told to forget this site, or the browser was told not to let this site reach it";
 const TOLD_NO = "the browser was told not to let this site reach this computer: allow it in the site's settings (the button at the left of the address), then try again";
 
-/** How the relay transport opens its connection to the app: the app proves first that it knows the pairing, and only then is sent the token. */
-export function helperRelay(p: Pairing): RelayConfig {
+const b64 = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b)));
+const keyed = async (token: string, use: "sign" | "verify") => crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", utf8.encode(token)), { name: "HMAC", hash: "SHA-256" }, false, [use]);
+
+/** How a connection to the app is opened: the app proves first that it knows the pairing, and only then is sent the token. */
+function terms(p: Pairing): HelperTerms {
   return {
-    url: `${AT}/ossys-net/${NETWORK}`, token: p.token,
-    helper: {
-      openMs: ASKED_MS,
-      absent: async () => (await toldNo() ? TOLD_NO : NOT_THERE),
-      prove() {
-        const nonce = crypto.getRandomValues(new Uint8Array(32)), id = utf8.encode(p.id), ask = new Uint8Array(32 + id.length);
-        ask.set(nonce);
-        ask.set(id, 32);
-        return {
-          ask,
-          check: async (answer) => {
-            const key = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", utf8.encode(p.token)), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-            const label = utf8.encode("OSSys Helper proof 1\0"), said = new Uint8Array(label.length + 32);
-            said.set(label);
-            said.set(nonce, label.length);
-            return crypto.subtle.verify("HMAC", key, answer.slice(), said);
-          },
-        };
-      },
+    openMs: ASKED_MS,
+    absent: async () => (await toldNo() ? TOLD_NO : NOT_THERE),
+    prove() {
+      const nonce = crypto.getRandomValues(new Uint8Array(32)), id = utf8.encode(p.id), ask = new Uint8Array(32 + id.length);
+      ask.set(nonce);
+      ask.set(id, 32);
+      return {
+        ask,
+        check: async (answer) => {
+          const label = utf8.encode("OSSys Helper proof 1\0"), said = new Uint8Array(label.length + 32);
+          said.set(label);
+          said.set(nonce, label.length);
+          return crypto.subtle.verify("HMAC", await keyed(p.token, "verify"), answer.slice(), said);
+        },
+      };
     },
   };
 }
+const helperRelay = (p: Pairing): RelayConfig => ({ url: `${AT}/ossys-net/${NETWORK}`, token: p.token, helper: terms(p) });
 
-interface Said { type?: unknown; name?: unknown; version?: unknown; protocols?: unknown; jobs?: Record<string, { protocols?: unknown } | undefined>; number?: unknown; id?: unknown; token?: unknown; message?: unknown }
-
-/** One connection to the app's pairing path: the JSON that comes, one message at a time (null once it has closed). */
-function talk(port: NetPort): { ws: WebSocketLike; opened: Promise<boolean>; next(ms: number): Promise<Said | null> } {
-  const ws = port.webSocket(`${AT}/ossys-helper`);
-  const came: Said[] = [];
-  let over = false, wake = () => {};
-  const opened = new Promise<boolean>((done) => {
-    const timer = setTimeout(() => { done(false); ws.close(); }, ASKED_MS);
-    ws.onopen = () => { clearTimeout(timer); done(true); };
-    ws.onclose = () => { clearTimeout(timer); over = true; done(false); wake(); };
-  });
-  ws.onerror = () => { /* onclose follows */ };
-  ws.onmessage = (e) => {
-    try { came.push(JSON.parse(String(e.data)) as Said); } catch { ws.close(); }
-    wake();
-  };
-  return {
-    ws, opened,
-    async next(ms) {
-      const until = Date.now() + ms;
-      while (!came.length && !over && Date.now() < until) await new Promise<void>((r) => { const t = setTimeout(r, until - Date.now()); wake = () => { clearTimeout(t); r(); }; });
-      return came.shift() ?? null;
-    },
-  };
+/** This browser's word to the app, on the pairing's own path, that it is the one with this token: which is not sent, as another program may have the app's port. */
+async function known(p: Pairing | null, nonce: unknown): Promise<{ id?: string; proof?: string }> {
+  if (!p || typeof nonce !== "string" || nonce.length > 100) return {};
+  return { id: p.id, proof: b64(await crypto.subtle.sign("HMAC", await keyed(p.token, "sign"), utf8.encode(`OSSys Helper site 1\0${nonce}`))) };
 }
+
+interface Said { type?: unknown; name?: unknown; version?: unknown; protocols?: unknown; jobs?: Record<string, { protocols?: unknown } | undefined>; number?: unknown; id?: unknown; token?: unknown; nonce?: unknown; message?: unknown }
+
+/** One connection to the app's pairing path, whose words are JSON. */
+const talk = (port: NetPort): Line<Said> => line(port, `${AT}/ossys-helper`, ASKED_MS, (data) => JSON.parse(String(data)) as Said);
 
 /** What this needs of the Net module: the app to use from now on (null: none), and how it stands. */
 export interface HelperNet {
@@ -124,50 +113,56 @@ export interface HelperNet {
 
 export function control(net: HelperNet, port: NetPort | undefined, log: (m: string) => void, product: string, store: PairingStore = browserPairing) {
   let kept: Pairing | null = null, trouble = "";
+  /** How the last use of the app's models went. */
+  let used = { name: "", problem: "" };
   let asking: { ws: WebSocketLike; number: string; answer: Promise<Result<void, string>> } | null = null;
-  const use = (p: Pairing | null) => { kept = p; net.useHelper(p && helperRelay(p)); };
+  const use = (p: Pairing | null) => { kept = p; used = { name: "", problem: "" }; net.useHelper(p?.jobs.includes("network") ? helperRelay(p) : null); };
 
-  /** A connection on which each side has said what it speaks; or why there is none, in words. */
-  const greet = async (): Promise<Result<ReturnType<typeof talk>, string>> => {
+  /** A connection on which each side has said what it speaks, the app that it has these jobs; or why there is none, in words. */
+  const greet = async (jobs: string[] = []): Promise<Result<{ t: Line<Said>; nonce: unknown }, string>> => {
     if (!port) return err("There is no network here.");
-    let t: ReturnType<typeof talk>;
+    let t: Line<Said>;
     try { t = talk(port); } catch (e) { return err(`The browser would not try to reach this computer (${e instanceof Error ? e.message : String(e)}).`); }
     if (!(await t.opened)) return err(await toldNo() ? `Not reached: ${TOLD_NO}.` : "OSSys Helper did not answer. Start it on this computer, and try again. (Or the browser was told not to let this site reach this computer: its site settings say so.)");
     t.ws.send(JSON.stringify({ type: "hello", protocols: [PAIRING], product }));
     const hello = await t.next(ANSWER_MS);
     if (hello?.type !== "hello") { t.ws.close(); return err("Something else than OSSys Helper answers on this computer (port 7678)."); }
     const speaks = (v: unknown, one: number) => Array.isArray(v) && v.includes(one);
-    if (!speaks(hello.protocols, PAIRING) || !speaks(hello.jobs?.network?.protocols, NETWORK)) {
+    if (!speaks(hello.protocols, PAIRING) || !jobs.every((j) => speaks(hello.jobs?.[j]?.protocols, JOBS[j]!))) {
       const why = (await t.next(1000))?.message;
       t.ws.close();
       return err(typeof why === "string" ? `${why.slice(0, 300)}.` : `This OSSys and OSSys Helper ${String(hello.version).slice(0, 20)} do not speak the same version: update the older of the two.`);
     }
-    return ok(t);
+    return ok({ t, nonce: hello.nonce });
   };
+
+  const messageOf = (h: HelperNet["helper"]) => (h?.ready ? `Connected: ${h.name}.` : h?.problem ? `Not in use now: ${h.problem}.` : "Not tried yet: it is when a program first wants the network.");
 
   return {
     /** At the start: what this browser keeps is used again. */
     async restore(): Promise<void> {
       try { use(await store.load()); } catch { trouble = "The pairing kept in this browser could not be read: forget it, and pair again."; log("helper: the kept pairing could not be read"); }
     },
-    status(): HelperState {
-      const h = net.helper;
-      return {
-        paired: !!kept || !!trouble, connected: !!h?.ready, number: asking?.number ?? "",
-        message: trouble || (!kept ? "" : h?.ready ? `Connected: ${h.name}.` : h?.problem ? `Not in use now: ${h.problem}.` : "Not tried yet: it is when a program first wants the network."),
-      };
+    status(job = "network"): HelperState {
+      const h = net.helper, paired = !!kept?.jobs.includes(job), number = asking?.number ?? "";
+      if (trouble || !paired) return { paired: !!trouble, connected: false, number, message: trouble };
+      if (job !== "models") return { paired, connected: !!h?.ready, number, message: messageOf(h) };
+      return { paired, connected: !!used.name, number, message: used.name ? `It answered: ${used.name}.` : used.problem ? `Not there at the last try: ${used.problem}.` : "Not tried yet." };
     },
-    async pair(caller: Caller): Promise<Result<string, string>> {
+    /** The app's models, for net-model.ts. */
+    models: models(port, { url: `${AT}/ossys-models/${MODELS}`, openMs: ASKED_MS, pairing: () => kept, terms, told: (name, problem) => { used = { name, problem }; } }),
+    async pair(caller: Caller, job = "network"): Promise<Result<string, string>> {
+      if (!Object.hasOwn(JOBS, job)) return err("OSSys Helper has no such job.");
       asking?.ws.close();
       asking = null;
       let left = false;
       const stop = caller.onInterrupt(() => { left = true; });
       try {
-        const g = await greet();
+        const g = await greet([job]);
         if (!g.ok) return g;
-        const t = g.value;
+        const { t, nonce } = g.value, had = kept;
         if (left) { t.ws.close(); return err("It was left off."); }
-        t.ws.send(JSON.stringify({ type: "pair", jobs: ["network"] }));
+        t.ws.send(JSON.stringify({ type: "pair", jobs: [job], ...await known(had, nonce) }));
         const n = await t.next(ANSWER_MS);
         if (n?.type !== "number" || typeof n.number !== "string" || !/^\d{3} \d{3}$/.test(n.number)) {
           t.ws.close();
@@ -176,13 +171,15 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
         const answer = (async (): Promise<Result<void, string>> => {
           const a = await t.next(ASKED_MS + ANSWER_MS);
           t.ws.close();
-          if (a?.type !== "paired" || typeof a.id !== "string" || typeof a.token !== "string" || !/^[\w-]{20,200}$/.test(a.token) || !/^\w{1,64}$/.test(a.id)) {
+          // (No token: the app knows this browser already, and the job is added to what it may use.)
+          const more = a?.type === "paired" && a.token === undefined && !!had && a.id === had.id;
+          if (!more && (a?.type !== "paired" || typeof a.id !== "string" || typeof a.token !== "string" || !/^[\w-]{20,200}$/.test(a.token) || !/^\w{1,64}$/.test(a.id))) {
             return err(a?.type === "refused" && typeof a.message === "string" ? `Not paired: ${a.message.slice(0, 300)}.` : "Not paired: OSSys Helper was closed, or the question was left.");
           }
-          const p = { id: a.id, token: a.token };
+          const p = more ? { ...had, jobs: [...new Set([...had.jobs, job])] } : { id: a!.id as string, token: a!.token as string, jobs: [job] };
           trouble = "";
           use(p);
-          log("helper: paired with OSSys Helper on this computer");
+          log(`helper: paired with OSSys Helper on this computer (${p.jobs.join(", ")})`);
           try { await store.save(p); } catch { return err("Paired, but this browser would not keep it (its storage may be full or turned off): it lasts until OSSys is closed."); }
           return ok(undefined);
         })();
@@ -207,10 +204,12 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
       use(null);
       // (The app is told if it is there. If not, the user can remove this site in it: the token is gone from here.)
       if (was) {
-        void greet().then((g) => {
+        void greet().then(async (g) => {
           if (!g.ok) return;
-          g.value.ws.send(JSON.stringify({ type: "forget", id: was.id, token: was.token }));
-          void g.value.next(ANSWER_MS).then(() => g.value.ws.close());
+          const { t, nonce } = g.value;
+          t.ws.send(JSON.stringify({ type: "forget", ...await known(was, nonce) }));
+          await t.next(ANSWER_MS);
+          t.ws.close();
         });
       }
       return ok(undefined);

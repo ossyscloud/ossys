@@ -2,7 +2,8 @@
 
 An app for the user's own computer that does jobs for OSSys, which runs in a browser. The design is
 `docs/adr/0199-ossys-helper-an-app-on-the-users-computer.md`; what users read is `packages/apps/Docs/Helper.html`.
-It has one job so far, **Network**: this computer as OSSys's networking relay, speaking `../ossys-netd/PROTOCOL.md`.
+It has two jobs: **Network**, this computer as OSSys's networking relay, speaking `../ossys-netd/PROTOCOL.md`; and **Models**, language
+models run here by Ollama for Angus and `ask`, speaking `MODELS.md` (`docs/adr/0201-models-on-the-users-computer.md`).
 
 ## Build
 
@@ -20,22 +21,25 @@ libraries `go.sum` pins. No C compiler is used. `go.sh` runs that Go for anythin
 - `internal/helper`: the app. Settings, pairing, the port, what the window shows and may ask (`window.go`, `window.html`),
   and the two interfaces: `Job` and `System`.
 - `internal/network`: the job Network.
+- `internal/models`: the job Models. `pins.go` and `pinned/` say which Ollama and which models, to the byte: to change one, take the release's
+  SHA-256, or the manifest from `registry.ollama.ai/v2/library/<name>/manifests/<tag>`, whole, and its hash. `fetch.go`, `unpack.go`,
+  `engine.go` (Ollama as a child process; `child_*.go` is how it ends with the app) and `session.go` (the protocol).
 - `internal/system`: what is particular to Windows (window, icon, start at sign-in) and to Linux.
 - `internal/ws`: WebSocket framing, a server's half.
 
 A new job is a type with `helper.Job`'s methods, added in `main.go`. The app hands it connections whose site, token and
-leave it has checked. No job runs programs, and nothing here is made for it.
+leave it has checked. No job runs programs for OSSys, and nothing here is made for it: Models starts Ollama, and nothing else.
 
 ## On Linux
 
 There is no window yet. The program runs in a terminal: it prints a site's question and takes `yes` or `no`, `quit`, or a line of
-what the window would send, such as `{"do":"state"}` or `{"do":"tick","job":"network","name":"home","on":true}`.
+what the window would send, such as `{"do":"state"}`, `{"do":"press","job":"models","name":"get","id":"ollama"}` (or `delete`, `stop`; or a model's name) or `{"do":"tick","job":"network","name":"computer","on":true}`.
 
 ## Settings
 
 `%APPDATA%\OSSys Helper\settings.json` on Windows, `~/.config/ossys-helper/settings.json` on Linux: the jobs' switches and ticks, and the paired
 sites with a hash of each one's token. WebView2 keeps its own files in `%LOCALAPPDATA%\OSSys Helper`. "Start when I sign in" is a value in the
-user's own `Run` key in the registry. Nothing else is written, and deleting these removes all of it.
+user's own `Run` key in the registry. Ollama and the models are in `%LOCALAPPDATA%\OSSys Helper\Models` (`~/.local/share/ossys-helper` on Linux). Nothing else is written, and deleting these removes all of it.
 
 Options: `--background` (no window at the start), `--port`, `--folder`, `--max-connections` (for tests: OSSys looks for port 7678).
 

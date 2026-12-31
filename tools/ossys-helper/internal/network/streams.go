@@ -342,7 +342,7 @@ func (t *stream) readUDP() {
 			continue
 		}
 		who := from.Addr().Unmap()
-		// (With the home network not ticked, what a device there sends unasked does not come in either.)
+		// (What a device or program that is not ticked sends unasked does not come in either.)
 		if t.s.policy.check(who, 0) != nil {
 			continue
 		}

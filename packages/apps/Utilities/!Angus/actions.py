@@ -38,6 +38,7 @@ import documents
 import plan
 
 SHOWN_MOST = 40_000         # characters of files sent with one message
+HELPER_MOST = 24_000        # the same for a model of OSSys Helper's, the smaller of which hold 16,384 tokens, tools and answer too
 INSIDE_MOST = 9_000         # the same for the model inside OSSys, which holds 4,096 tokens in all, or 8,192 (within.py)
 READ_MOST = 256 * 1024      # bytes of a file that are looked at
 FILES_MOST = 5              # files with one message

@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"ossys-helper/internal/helper"
+	"ossys-helper/internal/models"
 	"ossys-helper/internal/network"
 	"ossys-helper/internal/system"
 )
@@ -26,7 +27,12 @@ func main() {
 	if !sys.First() { // (another is running, and has been asked to show its window)
 		return
 	}
-	app, err := helper.New(version, *port, *most, sys, network.New(*port, version))
+	store, err := sys.Store()
+	var app *helper.App
+	if err == nil {
+		language := models.New(version, store)
+		app, err = helper.New(version, *port, *most, sys, network.New(version, func(p int) bool { return p == *port || language.Uses(p) }), language)
+	}
 	if err != nil {
 		sys.Trouble(fmt.Sprintf("%s could not start: %v", helper.Name, err))
 		os.Exit(1)

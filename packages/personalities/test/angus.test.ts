@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "@ossys/abi";
 import { NodeRelay as FakeRelay } from "@ossys/modules/node";
 import { out, programs } from "@ossys/test-kit";
+import { HelperStandIn } from "./helper-stand-in.ts";
 import { ETC } from "./net-helpers.ts";
 import { pythonBuilt, pythonFiles } from "./python-port.ts";
 import { smallModel } from "./small-model.ts";
@@ -23,6 +24,7 @@ const words = (content: string, finish: string | null = null) => ({ choices: [{ 
 
 describe.skipIf(!pythonBuilt)("!Angus's library", () => {
   let s: Stack, relay: FakeRelay;
+  const app = new HelperStandIn();
   const asked: { url: string; headers: Headers; body: string }[] = [], answers: (() => Response)[] = [];
 
   beforeAll(async () => {
@@ -58,7 +60,9 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
     files["usr/libexec/guest"] = pathToFileURL(join(dir, "guest"));
     files["bin/git-upload-pack"] = new URL("bin/git", out);
     if (existsSync(TALK)) files["usr/bin/llama-talk"] = TALK;
-    s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
+    files["bin/ask"] = new URL("../../image/root/bin/ask", import.meta.url);
+    const port = relay.port(), net = { ...port, webSocket: (url: string, protocols?: string[]) => (new URL(url).port === "7678" ? app.webSocket(url) : port.webSocket(url, protocols)) } as typeof port;
+    s = await bootStack(files, { net, options: [["network.token", relay.token]] });
     for (const d of ["apps/!Configure", "home/.local/share"]) await s.run(`/bin/python -c "import os; os.makedirs('/${d}', exist_ok=True)"`);
   }, 120_000);
   afterAll(() => relay.kill());
@@ -184,6 +188,69 @@ for path in found:
 print(seen > 5)`)).toBe("True\n");
     expect(s.host.logs.join("\n")).not.toContain(KEY);
   }, 200_000);
+
+  it("asks OSSys Helper's model on this computer, as ask does; and with the app away says so, and asks nobody else (ADR 0201)", async () => {
+    const configure = (then = "") => python("/apps/!Configure", `
+import traceback
+k, h = ossys.lookup("ossys:model/keeper@0.6"), ossys.lookup("ossys:helper/pairing@0.2")
+def tried(f):
+    try: r = f(); return r and [r["status"], json.loads(bytes(r["body"].read(65536)))]
+    except ossys.Error as e: return e.code
+${then}`);
+    const before = asked.length;
+    // Its models are not asked by a pairing for its network: a yes to one is none to the other.
+    app.running = true;
+    expect(await configure(`
+h.forget(); k.set("helper", "", "small:4b", 100, b"")
+print(tried(k.models)); h.pair(); h.outcome(); print(tried(k.models), h.status()["paired"], h.status_for("models")["paired"])
+print(h.pair_for("models")); h.outcome(); print(h.status()["paired"], h.status_for("models")["paired"], [m["id"] for m in tried(k.models)[1]["data"]], h.status_for("models")["message"])
+k.set("helper", "", "small:4b", 100, b"")`)).toBe("not-paired\nnot-paired True False\n123 456\nTrue True ['small:4b'] It answered: stand-in.\n");
+    expect(app.jobs).toEqual(["network", "models"]);
+    app.answer = (q) => ((q.messages as { text: string }[]).at(-1)!.text.includes("too much") ? [[0x93, "\x03\0too long"]]
+      : (q.messages as { role: string }[]).at(-1)!.role === "user" && q.tools ? [[0x91, { text: "Let me look." }], [0x91, { calls: [{ id: "c1", name: "look", arguments: { at: "x" } }] }], [0x92, { end: "calls", read: 7, wrote: 5 }]]
+      : [[0x91, { text: "It is " }], [0x91, { text: "blue." }], [0x92, { end: "stop", read: 7, wrote: 5 }]]);
+    // Angus: the model's tools, its pictures, and what it is told of them, in the app's words.
+    expect(await python(ANGUS, `${ask}
+import talking
+t = talking.Talker(); print(t.where()); print(t.to_whom(), t.left(), a.Provider(asker, asker.status()).pictureless() == "")
+class Acts:
+    pictures = []
+    def tools(self): return [("look", "Looks", {"type": "object"})]
+    def together(self, c): pass
+    def do(self, n, g): print(n, g); return "a cat", False
+    def over(self): return ""
+    def sending(self, who): print("to", who)
+r = a.converse(a.Provider(asker, asker.status()), [{"role": "user", "text": "What is there?", "files": [{"path": "/home/p.png", "pictures": [{"data": "/9j/", "width": 9, "height": 9}]}]}], lambda t: None, stop, Acts())
+print(json.dumps([r["text"], r["end"], r["used"]]))
+ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small:4b): what you write and show does not leave it.", " to OSSys Helper on this computer None True",
+      'look {"at":"x"}', "to OSSys Helper on this computer", '["Let me look.\\n\\nIt is blue.", "stop", 24]', '["", "failed", 0, 0, "That is too long for this model."]', ""].join("\n"));
+    const [first, second] = app.asked as { messages: Record<string, unknown>[]; tools: unknown[]; model: string }[];
+    expect(first).toMatchObject({ model: "small:4b", tools: [{ name: "look", description: "Looks", parameters: { type: "object" } }] });
+    expect(first!.messages.at(-1)).toMatchObject({ role: "user", pictures: ["/9j/"] });
+    expect(second!.messages.slice(-2)).toEqual([{ role: "assistant", text: "Let me look.", calls: [{ id: "c1", name: "look", arguments: { at: "x" } }] }, { role: "tool", text: "a cat", call: "c1", tool: "look" }]);
+    // Stopped: the connection is closed, which ends the answer.
+    app.answer = () => [[0x91, { text: "On and on" }]];
+    const left = app.left;
+    expect(await python(ANGUS, `${ask}
+p = a.Provider(asker, asker.status())
+print(a.converse(p, [{"role": "user", "text": "Go on"}], lambda t: (stop.set(), p.halt()), stop)["end"])`)).toBe("stopped\n");
+    await expect.poll(() => app.left).toBe(left + 1);
+    // The command ask: the same model. No other program has it, and ask has no other provider.
+    app.answer = () => [[0x91, { text: "Blue." }], [0x92, { end: "stop", read: 7, wrote: 5 }]];
+    expect(await s.run('/bin/python /bin/ask "Why is the sky blue?"', 60_000)).toBe("(by small:4b in OSSys Helper, on this computer, as chosen in Configure > Angus)\nBlue.\n");
+    expect(app.asked.at(-1)!.messages).toMatchObject([{ role: "system" }, { role: "user", text: "Why is the sky blue?" }]);
+    expect(await python("/tmp", `
+try: print(ossys.lookup("ossys:model/local@0.6").model())
+except LookupError as e: print("refused" if "denied" in str(e) else e)`)).toBe("refused\n");
+    app.running = false;
+    const away = await python("/tmp", `import subprocess; print(subprocess.run(["/bin/python", "/bin/ask", "x"], capture_output=True, text=True).stderr)`);
+    expect(away).toMatch(/^ask: OSSys Helper is not running on this computer.*Start OSSys Helper on this computer, or ask one inside OSSys/);
+    expect(await python(ANGUS, `${ask}\nask("Hello")`)).toMatch(/\["", "failed", 0, 0, "The model on this computer could not be asked: OSSys Helper is not running[^]*Nothing was sent anywhere else/);
+    expect(asked.length).toBe(before);
+    await set("openai");
+    expect(await python("/tmp", `import subprocess; print(subprocess.run(["/bin/python", "/bin/ask", "x"], capture_output=True, text=True, stdin=subprocess.DEVNULL, start_new_session=True).stderr)`)).toContain("ask needs a language model");
+    expect(asked.length).toBe(before);
+  }, 120_000);
 
   it("shows a model's text only escaped, its links as numbers; keeps conversations a line a message, for their owner alone", async () => {
     expect(await python(ANGUS, String.raw`

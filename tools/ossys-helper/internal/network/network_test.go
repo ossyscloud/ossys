@@ -13,8 +13,8 @@ import (
 	"ossys-helper/internal/ws"
 )
 
-func testPolicy(home bool) *policy {
-	p := newPolicy(func() bool { return home }, 7678)
+func testPolicy(home, computer bool) *policy {
+	p := newPolicy(func() bool { return home }, func() bool { return computer }, func(port int) bool { return port == 7678 })
 	p.own.list = func() ([]net.Addr, error) {
 		var out []net.Addr
 		for _, c := range []string{"192.168.1.20/24", "2a01:4f8:1:2:3:4:5:6/128", "127.0.0.1/8"} {
@@ -27,7 +27,7 @@ func testPolicy(home bool) *policy {
 }
 
 func TestPrivateAddresses(t *testing.T) {
-	off, on := testPolicy(false), testPolicy(true)
+	off, on, home, computer := testPolicy(false, false), testPolicy(true, true), testPolicy(true, false), testPolicy(false, true)
 	for _, a := range []string{"10.1.2.3", "192.168.0.1", "172.16.5.5", "169.254.1.1", "127.0.0.1", "::1", "fe80::1", "fe80::1%eth0", "::ffff:10.0.0.1",
 		"::10.0.0.1", "100.64.0.1", "0.0.0.0", "::", "224.0.0.1", "255.255.255.255", "64:ff9b::a00:1", "64:ff9b:1::a00:1", "2002:a00:1::1", "2001:0:a00:1::1",
 		"fd00::1", "fec0::1", "ff02::1", "2001:db8::1", "2a01:4f8:1:2::99"} { // (the last: another device of the home's, by its public address)
@@ -40,8 +40,20 @@ func TestPrivateAddresses(t *testing.T) {
 			t.Errorf("%s: %v", a, err)
 		}
 	}
-	if on.check(netip.MustParseAddr("192.168.1.1"), 80) != nil {
-		t.Error("ticked, and not reached")
+	for _, a := range []string{"192.168.1.1", "10.1.2.3", "fd00::1", "2a01:4f8:1:2::99", "::ffff:10.0.0.1", "224.0.0.1"} {
+		if home.check(netip.MustParseAddr(a), 80) != nil || computer.check(netip.MustParseAddr(a), 80) == nil {
+			t.Errorf("%s does not go by the home network's tick alone", a)
+		}
+	}
+	for _, a := range []string{"127.0.0.1", "127.9.9.9", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "192.168.1.20", "2a01:4f8:1:2:3:4:5:6"} {
+		if home.check(netip.MustParseAddr(a), 80) == nil || computer.check(netip.MustParseAddr(a), 80) != nil {
+			t.Errorf("%s does not go by this computer's tick alone", a)
+		}
+	}
+	for _, a := range []string{"64:ff9b::7f00:1", "2002:7f00:1::1", "2001:0:a00:1::80ff:fffe"} { // (this computer, carried by something that is not)
+		if home.check(netip.MustParseAddr(a), 80) == nil || computer.check(netip.MustParseAddr(a), 80) == nil || on.check(netip.MustParseAddr(a), 80) != nil {
+			t.Errorf("%s does not need both ticks", a)
+		}
 	}
 	for _, a := range []string{"127.0.0.1", "127.9.9.9", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1", "192.168.1.20", "::ffff:192.168.1.20", "64:ff9b::7f00:1"} {
 		if on.check(netip.MustParseAddr(a), 7678) == nil {
@@ -60,8 +72,8 @@ type page struct {
 }
 
 func open(t *testing.T) *page {
-	j := New(1, "test")
-	j.SetTick(homeTick, true)
+	j := New("test", func(port int) bool { return port == 1 })
+	j.SetTick(computerTick, true)
 	j.Start()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, _ := ws.Upgrade(w, r, 5+maxPayload); c != nil {
@@ -122,7 +134,7 @@ func (p *page) recv() (byte, uint32, []byte) {
 func TestBeyondCredit(t *testing.T) {
 	l, _ := net.Listen("tcp4", "127.0.0.1:0")
 	defer l.Close()
-	j := New(1, "test")
+	j := New("test", func(port int) bool { return port == 1 })
 	j.Start()
 	s := newSession(j, nil, j.policy)
 	x := s.stream(1, "tcp", "")

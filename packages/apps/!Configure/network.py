@@ -15,7 +15,7 @@ from ossys import wimp
 import helppage
 import tunnel
 
-INTERFACE = "ossys:helper/pairing@0.1"
+INTERFACE = "ossys:helper/pairing@0.2"
 CLAIM, WAKE = "configure-helper", "helper:answered"
 
 # `turn`: which asking this is, so that what an older one still says is not shown.

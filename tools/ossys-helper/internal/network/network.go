@@ -6,6 +6,7 @@
 package network
 
 import (
+	"errors"
 	"net/netip"
 	"sort"
 	"sync"
@@ -20,9 +21,10 @@ const refusedKept = 50
 
 // Job is the job, whether on or off. What it has running is in `on`.
 type Job struct {
-	port     int
+	never    func(int) bool
 	version  string
 	home     atomic.Bool
+	computer atomic.Bool
 	down, up atomic.Uint64
 
 	mu       sync.Mutex
@@ -48,8 +50,9 @@ type connection struct {
 	Since int64  `json:"since"`
 }
 
-// New makes the job, off. `port` is the app's own, which is never reached through it.
-func New(port int, version string) *Job { return &Job{port: port, version: version} }
+// New makes the job, off. `never` are the ports of this computer that are the app's own business (its own, and its model
+// server's): not reached through it, whatever the user ticks.
+func New(version string, never func(port int) bool) *Job { return &Job{never: never, version: version} }
 
 func (j *Job) Name() string     { return "network" }
 func (j *Job) Title() string    { return "Network" }
@@ -59,26 +62,34 @@ func (j *Job) Asks() string {
 	return "connect to the internet from this computer, as if from a program here"
 }
 
-const homeTick = "home"
+const homeTick, computerTick = "home", "computer"
 
 func (j *Job) Ticks() []helper.Tick {
-	return []helper.Tick{{Name: homeTick, Label: "OSSys may also reach the devices on your home network, and this computer itself",
-		Note: "Printers, routers, file servers and programs listening on this computer often ask for no password. Every program you run in OSSys can then reach them."}}
+	return []helper.Tick{
+		{Name: homeTick, Label: "OSSys may also reach the devices on your home network",
+			Note: "Printers, routers and file servers often ask for no password. Every program you run in OSSys can then reach them."},
+		{Name: computerTick, Label: "OSSys may also reach this computer itself",
+			Note: "Databases, developers' servers and other programs that listen only for this computer often trust whatever connects. Every program you run in OSSys can then reach them."}}
 }
 
-// SetTick: a connection to the home network open as it is unticked ends.
+// SetTick: what is open to what is unticked ends.
 func (j *Job) SetTick(name string, on bool) {
-	if name != homeTick {
-		return
+	switch name {
+	case homeTick:
+		j.home.Store(on)
+	case computerTick:
+		j.computer.Store(on)
 	}
-	j.home.Store(on)
 	if on {
 		return
 	}
 	for _, s := range j.all() {
-		s.endPrivate()
+		s.endRefused()
 	}
 }
+
+// Press: its tab has no buttons.
+func (j *Job) Press(string, string) error { return errors.New("there is no such button") }
 
 func (j *Job) Start() {
 	j.mu.Lock()
@@ -87,7 +98,7 @@ func (j *Job) Start() {
 		return
 	}
 	j.on, j.started, j.sessions, j.refused = true, time.Now(), map[*session]bool{}, nil
-	j.policy = newPolicy(j.home.Load, j.port)
+	j.policy = newPolicy(j.home.Load, j.computer.Load, j.never)
 	j.down.Store(0)
 	j.up.Store(0)
 }

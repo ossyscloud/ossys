@@ -609,8 +609,8 @@ typedef struct { ossys_kernel_log_entry_t *items; uint32_t len; } ossys_kernel_l
 static inline void ossys_put_kernel_log_entry_list(const ossys_kernel_log_entry_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_kernel_log_entry(&v->items[i]); } }
 static inline void ossys_get_kernel_log_entry_list(ossys_kernel_log_entry_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_kernel_log_entry(&v->items[i]); } }
 
-typedef enum { OSSYS_MODEL_FAILURE_OFF, OSSYS_MODEL_FAILURE_NO_KEY, OSSYS_MODEL_FAILURE_UNREADABLE, OSSYS_MODEL_FAILURE_UNREACHABLE, OSSYS_MODEL_FAILURE_NEEDS_HELPER, OSSYS_MODEL_FAILURE_REDIRECTED, OSSYS_MODEL_FAILURE_NETWORK_OFF, OSSYS_MODEL_FAILURE_TOO_LARGE, OSSYS_MODEL_FAILURE_TIMED_OUT, OSSYS_MODEL_FAILURE_INTR } ossys_model_failure_t;
-static inline const char *ossys_model_failure_name(ossys_model_failure_t v) { static const char *const names[] = { "off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr" }; return (unsigned)v < 10 ? names[v] : "?"; }
+typedef enum { OSSYS_MODEL_FAILURE_OFF, OSSYS_MODEL_FAILURE_NO_KEY, OSSYS_MODEL_FAILURE_UNREADABLE, OSSYS_MODEL_FAILURE_UNREACHABLE, OSSYS_MODEL_FAILURE_NEEDS_HELPER, OSSYS_MODEL_FAILURE_REDIRECTED, OSSYS_MODEL_FAILURE_NETWORK_OFF, OSSYS_MODEL_FAILURE_TOO_LARGE, OSSYS_MODEL_FAILURE_TIMED_OUT, OSSYS_MODEL_FAILURE_INTR, OSSYS_MODEL_FAILURE_NOT_PAIRED } ossys_model_failure_t;
+static inline const char *ossys_model_failure_name(ossys_model_failure_t v) { static const char *const names[] = { "off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired" }; return (unsigned)v < 11 ? names[v] : "?"; }
 static inline void ossys_put_model_failure(const ossys_model_failure_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_model_failure(ossys_model_failure_t *v) { *v = (ossys_model_failure_t)ossys_r_u8(); }
 
@@ -618,8 +618,8 @@ typedef struct { uint16_t status; uint32_t retry_after; ossys_handle body; } oss
 static inline void ossys_put_model_reply(const ossys_model_reply_t *v) { ossys_w_u16(v->status); ossys_w_u32(v->retry_after); ossys_w_u32(v->body); }
 static inline void ossys_get_model_reply(ossys_model_reply_t *v) { v->status = ossys_r_u16(); v->retry_after = ossys_r_u32(); v->body = ossys_r_u32(); }
 
-typedef enum { OSSYS_MODEL_PROVIDER_NONE, OSSYS_MODEL_PROVIDER_OPENAI, OSSYS_MODEL_PROVIDER_ANTHROPIC, OSSYS_MODEL_PROVIDER_OPENROUTER, OSSYS_MODEL_PROVIDER_COMPATIBLE, OSSYS_MODEL_PROVIDER_INSIDE } ossys_model_provider_t;
-static inline const char *ossys_model_provider_name(ossys_model_provider_t v) { static const char *const names[] = { "none", "openai", "anthropic", "openrouter", "compatible", "inside" }; return (unsigned)v < 6 ? names[v] : "?"; }
+typedef enum { OSSYS_MODEL_PROVIDER_NONE, OSSYS_MODEL_PROVIDER_OPENAI, OSSYS_MODEL_PROVIDER_ANTHROPIC, OSSYS_MODEL_PROVIDER_OPENROUTER, OSSYS_MODEL_PROVIDER_COMPATIBLE, OSSYS_MODEL_PROVIDER_INSIDE, OSSYS_MODEL_PROVIDER_HELPER } ossys_model_provider_t;
+static inline const char *ossys_model_provider_name(ossys_model_provider_t v) { static const char *const names[] = { "none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper" }; return (unsigned)v < 7 ? names[v] : "?"; }
 static inline void ossys_put_model_provider(const ossys_model_provider_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_model_provider(ossys_model_provider_t *v) { *v = (ossys_model_provider_t)ossys_r_u8(); }
 
@@ -3443,14 +3443,14 @@ static inline int ossys_fs_filesystem_root(ossys_handle self, ossys_handle *out,
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:helper/pairing@0.1.0 ------------------------------------------------------ */
+/* ---- ossys:helper/pairing@0.2.0 ------------------------------------------------------ */
 
 /* OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
-#define OSSYS_HELPER_PAIRING "ossys:helper/pairing@0.1"
+#define OSSYS_HELPER_PAIRING "ossys:helper/pairing@0.2"
 
 static inline int ossys_helper_pairing_status(ossys_handle self, ossys_helper_state_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_helper_state_t got; ossys_get_helper_state(&got); if (out) *out = got; }
@@ -3460,7 +3460,7 @@ static inline int ossys_helper_pairing_status(ossys_handle self, ossys_helper_st
 /* Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
 static inline int ossys_helper_pairing_pair(ossys_handle self, const char **out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "pair"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "pair"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3471,7 +3471,7 @@ static inline int ossys_helper_pairing_pair(ossys_handle self, const char **out,
 /* Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
 static inline int ossys_helper_pairing_outcome(ossys_handle self, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "outcome"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "outcome"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3481,7 +3481,7 @@ static inline int ossys_helper_pairing_outcome(ossys_handle self, const char **e
 /* Leaves off asking: the app's window asks no more. */
 static inline int ossys_helper_pairing_cancel(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "cancel"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "cancel"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -3490,10 +3490,31 @@ static inline int ossys_helper_pairing_cancel(ossys_handle self) {
 /* Forgets the pairing here, and has the app forget it if it is running. */
 static inline int ossys_helper_pairing_forget(ossys_handle self, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.1.0", "forget"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "forget"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* `pair` for one of the app's jobs: "network" (as `pair`), or "models", its language models (0.2, ADR 0201). Each is granted by itself in the app: a yes to one is no yes to the other, and a second is added to the pairing there is. */
+static inline int ossys_helper_pairing_pair_for(ossys_handle self, const char *job, const char **out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "pair-for"))) return -1;
+  ossys_w_reset(); ossys_w_string(job);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" `connected` and `message` are how the last use of it went. */
+static inline int ossys_helper_pairing_status_for(ossys_handle self, const char *job, ossys_helper_state_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.2.0", "status-for"))) return -1;
+  ossys_w_reset(); ossys_w_string(job);
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_helper_state_t got; ossys_get_helper_state(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
@@ -4081,15 +4102,15 @@ static inline int ossys_kernel_events_publish(ossys_handle self, const char *top
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/types@0.5.0 --------------------------------------------------------- */
+/* ---- ossys:model/types@0.6.0 --------------------------------------------------------- */
 
 /* The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it (/apps/!Configure), `asker` for the one that asks (/apps/Utilities/!Angus). Both are privileged, granted by path as the kernel found the program it loaded (ADR 0115). Neither gives the key back, or says anything of it but that there is one: it is kept sealed in this browser alone (Log out forgets it) and added, by the module, to requests to the address it was set with and to no other. Nothing is asked of any provider, and none of the code is loaded, until one of the two is first called. */
-#define OSSYS_MODEL_TYPES "ossys:model/types@0.5"
+#define OSSYS_MODEL_TYPES "ossys:model/types@0.6"
 
 /* Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
 static inline int ossys_model_answer_read(ossys_handle self, uint32_t len, ossys_bytes *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.5.0", "answer.read"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.6.0", "answer.read"))) return -1;
   ossys_w_reset(); ossys_w_u32(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4100,7 +4121,7 @@ static inline int ossys_model_answer_read(ossys_handle self, uint32_t len, ossys
 /* The next part of the body. `too-large` past 6 MB in all. */
 static inline int ossys_model_request_add(ossys_handle self, ossys_bytes part, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.5.0", "request.add"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.6.0", "request.add"))) return -1;
   ossys_w_reset(); ossys_w_bytes(part.data, part.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4110,7 +4131,7 @@ static inline int ossys_model_request_add(ossys_handle self, ossys_bytes part, o
 /* Sends the whole, as `asker.ask` sends a body: once. */
 static inline int ossys_model_request_ask(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.5.0", "request.ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/types@0.6.0", "request.ask"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4118,14 +4139,14 @@ static inline int ossys_model_request_ask(ossys_handle self, ossys_model_reply_t
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/keeper@0.5.0 -------------------------------------------------------- */
+/* ---- ossys:model/keeper@0.6.0 -------------------------------------------------------- */
 
 /* For the program that sets the model: /apps/!Configure alone. */
-#define OSSYS_MODEL_KEEPER "ossys:model/keeper@0.5"
+#define OSSYS_MODEL_KEEPER "ossys:model/keeper@0.6"
 
 static inline int ossys_model_keeper_status(ossys_handle self, ossys_model_settings_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_settings_t got; ossys_get_model_settings(&got); if (out) *out = got; }
@@ -4135,7 +4156,7 @@ static inline int ossys_model_keeper_status(ossys_handle self, ossys_model_setti
 /* Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
 static inline int ossys_model_keeper_set(ossys_handle self, ossys_model_provider_t provider, const char *address, const char *model, uint32_t daily_limit, ossys_bytes key, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "set"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "set"))) return -1;
   ossys_w_reset(); ossys_put_model_provider(&provider); ossys_w_string(address); ossys_w_string(model); ossys_w_u32(daily_limit); ossys_w_bytes(key.data, key.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4145,7 +4166,7 @@ static inline int ossys_model_keeper_set(ossys_handle self, ossys_model_provider
 /* Forgets everything set, the key first. */
 static inline int ossys_model_keeper_forget(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "forget"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "forget"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -4154,7 +4175,7 @@ static inline int ossys_model_keeper_forget(ossys_handle self) {
 /* What Angus may do, every choice there is (0.2). */
 static inline int ossys_model_keeper_choices(ossys_handle self, ossys_model_choice_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "choices"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "choices"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_choice_list_t got; ossys_get_model_choice_list(&got); if (out) *out = got; }
@@ -4164,7 +4185,7 @@ static inline int ossys_model_keeper_choices(ossys_handle self, ossys_model_choi
 /* Sets one of them. An error for a name that is not there, or where it could not be kept. */
 static inline int ossys_model_keeper_set_choice(ossys_handle self, const char *name, bool on, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "set-choice"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "set-choice"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4174,7 +4195,7 @@ static inline int ossys_model_keeper_set_choice(ossys_handle self, const char *n
 /* When Angus asks before each kind of action, every one there is (0.4). */
 static inline int ossys_model_keeper_rules(ossys_handle self, ossys_model_rule_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "rules"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "rules"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_rule_list_t got; ossys_get_model_rule_list(&got); if (out) *out = got; }
@@ -4184,7 +4205,7 @@ static inline int ossys_model_keeper_rules(ossys_handle self, ossys_model_rule_l
 /* Sets one of them. An error for a name that is not there, or where it could not be kept. (0.4) */
 static inline int ossys_model_keeper_set_rule(ossys_handle self, const char *name, ossys_model_asking_t asking, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "set-rule"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "set-rule"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_put_model_asking(&asking);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4194,7 +4215,7 @@ static inline int ossys_model_keeper_set_rule(ossys_handle self, const char *nam
 /* The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
 static inline int ossys_model_keeper_recorded(ossys_handle self, uint32_t before, uint32_t most, ossys_model_entry_list_t *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "recorded"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "recorded"))) return -1;
   ossys_w_reset(); ossys_w_u32(before); ossys_w_u32(most);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4205,7 +4226,7 @@ static inline int ossys_model_keeper_recorded(ossys_handle self, uint32_t before
 /* Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
 static inline int ossys_model_keeper_clear_record(ossys_handle self, bool *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "clear-record"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "clear-record"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4216,7 +4237,7 @@ static inline int ossys_model_keeper_clear_record(ossys_handle self, bool *out, 
 /* The provider's own list of its models, as it gives it (JSON). */
 static inline int ossys_model_keeper_models(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "models"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "models"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4227,7 +4248,7 @@ static inline int ossys_model_keeper_models(ossys_handle self, ossys_model_reply
 /* A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
 static inline int ossys_model_keeper_test(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.5.0", "test"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "test"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4235,14 +4256,14 @@ static inline int ossys_model_keeper_test(ossys_handle self, ossys_model_reply_t
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:model/asker@0.5.0 --------------------------------------------------------- */
+/* ---- ossys:model/asker@0.6.0 --------------------------------------------------------- */
 
 /* For the program that asks: /apps/Utilities/!Angus alone. */
-#define OSSYS_MODEL_ASKER "ossys:model/asker@0.5"
+#define OSSYS_MODEL_ASKER "ossys:model/asker@0.6"
 
 static inline int ossys_model_asker_status(ossys_handle self, ossys_model_settings_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_settings_t got; ossys_get_model_settings(&got); if (out) *out = got; }
@@ -4252,7 +4273,7 @@ static inline int ossys_model_asker_status(ossys_handle self, ossys_model_settin
 /* What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
 static inline int ossys_model_asker_choices(ossys_handle self, ossys_model_choice_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "choices"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "choices"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_choice_list_t got; ossys_get_model_choice_list(&got); if (out) *out = got; }
@@ -4262,7 +4283,7 @@ static inline int ossys_model_asker_choices(ossys_handle self, ossys_model_choic
 /* When Angus asks before each kind of action, as the user chose it in Configure (0.4): read before each use. */
 static inline int ossys_model_asker_rules(ossys_handle self, ossys_model_rule_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "rules"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "rules"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_rule_list_t got; ossys_get_model_rule_list(&got); if (out) *out = got; }
@@ -4272,7 +4293,7 @@ static inline int ossys_model_asker_rules(ossys_handle self, ossys_model_rule_li
 /* Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done. `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3) */
 static inline int ossys_model_asker_note(ossys_handle self, const char *answer, const char *what, const char *sent, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "note"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "note"))) return -1;
   ossys_w_reset(); ossys_w_string(answer); ossys_w_string(what); ossys_w_string(sent);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4282,7 +4303,7 @@ static inline int ossys_model_asker_note(ossys_handle self, const char *answer, 
 /* The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3) */
 static inline int ossys_model_asker_recorded(ossys_handle self, uint32_t before, uint32_t most, ossys_model_entry_list_t *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "recorded"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "recorded"))) return -1;
   ossys_w_reset(); ossys_w_u32(before); ossys_w_u32(most);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4293,7 +4314,7 @@ static inline int ossys_model_asker_recorded(ossys_handle self, uint32_t before,
 /* Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3) */
 static inline int ossys_model_asker_clear_record(ossys_handle self, bool *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "clear-record"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "clear-record"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4304,7 +4325,7 @@ static inline int ossys_model_asker_clear_record(ossys_handle self, bool *out, c
 /* Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
 static inline int ossys_model_asker_ask(ossys_handle self, ossys_bytes body, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "ask"))) return -1;
   ossys_w_reset(); ossys_w_bytes(body.data, body.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4315,7 +4336,7 @@ static inline int ossys_model_asker_ask(ossys_handle self, ossys_bytes body, oss
 /* The same, for a body longer than a call holds (0.5). */
 static inline int ossys_model_asker_begin(ossys_handle self, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "begin"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "begin"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4325,8 +4346,34 @@ static inline int ossys_model_asker_begin(ossys_handle self, ossys_handle *out) 
 /* The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5). */
 static inline int ossys_model_asker_models(ossys_handle self, ossys_model_reply_t *out, ossys_model_failure_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.5.0", "models"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "models"))) return -1;
   ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_model_reply_t got; ossys_get_model_reply(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:model/local@0.6.0 --------------------------------------------------------- */
+
+/* For the command ask: /bin/ask alone (0.6, ADR 0201). The model of OSSys Helper on this computer, where that is the one set; never a provider on the internet, whatever is set, as any program may run ask. */
+#define OSSYS_MODEL_LOCAL "ossys:model/local@0.6"
+
+/* The name of the model set, where it is OSSys Helper's; else "". */
+static inline int ossys_model_local_model(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/local@0.6.0", "model"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* `asker.ask`, of that model alone: `off` where another provider is set. */
+static inline int ossys_model_local_ask(ossys_handle self, ossys_bytes body, ossys_model_reply_t *out, ossys_model_failure_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/local@0.6.0", "ask"))) return -1;
+  ossys_w_reset(); ossys_w_bytes(body.data, body.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_model_failure_t got; ossys_get_model_failure(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_model_reply_t got; ossys_get_model_reply(&got); if (out) *out = got; }

@@ -491,17 +491,17 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await new Promise((r) => setTimeout(r, 1600));
     type("yes");
     expect(await outcome).toEqual({ ok: true, value: undefined });
-    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.1.0 on this computer." });
+    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.2.0 on this computer." });
     expect(host.logs.join("\n")).not.toMatch(/[\w-]{43}/);
     // (A retry finds the tick as it was left.)
-    type('{"do":"tick","job":"network","name":"home","on":false}');
-    await expect.poll(() => said).toContain('"home":false');
+    type('{"do":"tick","job":"network","name":"computer","on":false}');
+    await expect.poll(() => said).toContain('"computer":false');
     // This computer is not reached until the user ticks it, and what the app refuses no other relay is asked for.
     const echo = await echoServer(), before = relay.received.length;
     expect(await (await open()).connectAsync({ ip: LOOP, port: echo }, false)).toEqual({ ok: false, error: "access" });
     expect(relay.received.length).toBe(before);
-    type('{"do":"tick","job":"network","name":"home","on":true}');
-    await expect.poll(() => said).toContain('"home":true');
+    type('{"do":"tick","job":"network","name":"computer","on":true}');
+    await expect.poll(() => said).toContain('"computer":true');
     await connected(echo);
     expect(await (await open()).connectAsync({ ip: LOOP, port: 7678 }, false)).toEqual({ ok: false, error: "access" });
     // Closed: what is opened next goes by the other relay, never waiting for this one.

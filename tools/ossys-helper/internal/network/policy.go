@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// What is not the public internet, refused unless the user ticks the home network: tools/ossys-netd's list, and of IPv6
+// What is not the public internet, refused unless the user ticks the home network (or, for what of it is this computer's own, this computer): tools/ossys-netd's list, and of IPv6
 // everything outside 2000::/3 (so mapped, NAT64, unique-local, link-local, multicast and the reserved ranges whole),
 // Teredo and the protocols' own block, 6to4 and the documentation ranges.
 var refused4 = prefixes("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
@@ -111,13 +111,13 @@ func (o *own) near(a netip.Addr) bool {
 
 // policy says where no connection goes.
 type policy struct {
-	home func() bool
-	port int // the app's own
-	own  *own
+	home, computer func() bool    // the two ticks
+	never          func(int) bool // the ports of this computer that are the app's own business, whatever is ticked
+	own            *own
 }
 
-func newPolicy(home func() bool, port int) *policy {
-	return &policy{home: home, port: port, own: &own{list: net.InterfaceAddrs}}
+func newPolicy(home, computer func() bool, never func(int) bool) *policy {
+	return &policy{home: home, computer: computer, never: never, own: &own{list: net.InterfaceAddrs}}
 }
 
 func (p *policy) checkPort(port int) error {
@@ -127,30 +127,36 @@ func (p *policy) checkPort(port int) error {
 	return nil
 }
 
-// private: not the public internet, in any of the forms an address may be written in.
-func (p *policy) private(a netip.Addr) bool {
+var zero4 = netip.MustParsePrefix("0.0.0.0/8")
+
+// mine: this computer, by one form of an address.
+func (p *policy) mine(one netip.Addr) bool {
+	return one.IsLoopback() || one.IsUnspecified() || zero4.Contains(one) || p.own.is(one)
+}
+
+// near says what an address is besides the public internet, in all the forms it may be written in: this computer
+// itself, something else that is private, or (of one that carries others) both.
+func (p *policy) near(a netip.Addr) (computer, home bool) {
 	a = a.WithZone("")
-	if a.Is6() && !a.Is4In6() && (!public6.Contains(a) || in(refused6, a)) {
-		return true
-	}
 	for _, one := range forms(a) {
-		if (one.Is4() && in(refused4, one)) || p.own.near(one) {
-			return true
+		if p.mine(one) {
+			computer = true
+		} else if (one.Is4() && in(refused4, one)) || (one.Is6() && (!public6.Contains(one) || in(refused6, one))) || p.own.near(one) {
+			home = true
 		}
 	}
-	return false
+	return
 }
 
 func (p *policy) check(a netip.Addr, port int) error {
-	if port != 0 && port == p.port {
-		for _, one := range forms(a) {
-			if one.IsLoopback() || one.IsUnspecified() || p.own.is(one) {
-				return failure{denied, "OSSys Helper itself is never reached through it"}
-			}
-		}
-	}
-	if !p.home() && p.private(a) {
-		return failure{denied, "this computer and the devices on your home network are not reached unless you tick it"}
+	computer, home := p.near(a)
+	switch {
+	case computer && port != 0 && p.never(port):
+		return failure{denied, "OSSys Helper itself is never reached through it"}
+	case computer && !p.computer():
+		return failure{denied, "this computer itself is not reached unless you tick it in OSSys Helper"}
+	case home && !p.home():
+		return failure{denied, "devices on your home network are not reached unless you tick it in OSSys Helper"}
 	}
 	return nil
 }

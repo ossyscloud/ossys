@@ -6,6 +6,8 @@
   cat notes.txt | ask "Rewrite this in plain English."
 
 Nothing you type or give it leaves this computer. Answers can be wrong: check what matters.
+Where Configure > Angus has a model of OSSys Helper's, the app on this computer, that one answers
+and ask says so; with any of -m, --processor and --card, one inside OSSys does.
 
   -f <file>     the text (more than one -f: one after another); or give it on standard input
   -m <model>    another model for this once: a GGUF file, or one of those offered by its
@@ -37,6 +39,7 @@ import signal
 import subprocess
 import sys
 
+import ossys
 from ossys.localmodel import (NO_SHORT, OFFERED, QUESTION, TRIAL, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
                               threads)
 
@@ -168,6 +171,59 @@ def answer(model, threads, prompt, card):
         if "insufficient memory" in errors or "failed to allocate" in errors:
             fail("there is not enough memory for this model here. Close some programs, or use a smaller model (-m).")
         fail(f"the model could not be run (status {p.returncode}).\n{errors.strip()[-600:]}")
+
+
+def beside():
+    """OSSys Helper's model, where that is the one chosen in Configure > Angus: (the way to ask it, its name); else None."""
+    try:
+        way = ossys.lookup("ossys:model/local@0.6")
+        name = way.model()
+        return (way, name) if name else None
+    except (LookupError, ossys.Error, ossys.CallError):
+        return None
+
+
+def answer_beside(way, name, prompt):
+    """Has OSSys Helper's model answer, its words going to standard output as they come. Returns the exit status. Nothing else is asked in its place."""
+    ELSE = "Start OSSys Helper on this computer, or ask one inside OSSys with -m (as -m granite-4.0-1b)."
+    if sys.stderr.isatty():
+        print(f"(by {name} in OSSys Helper, on this computer, as chosen in Configure > Angus)", file=sys.stderr, flush=True)
+    body = json.dumps({"model": name, "stream": True, "messages": [{"role": "system", "content": OWN[-1]}, {"role": "user", "content": prompt}]}).encode("utf-8", "replace")
+    try:
+        if len(body) > 1_000_000:
+            raise ossys.Error("too-large")
+        r = way.ask(body)
+        said = r["body"]
+    except ossys.Error as e:
+        fail({"not-paired": "this browser is not paired with OSSys Helper for its models: press Pair in Configure > Angus.", "network-off": "networking is off (Configure > Network), and OSSys Helper is reached by it.",
+              "too-large": "that is too long. Give it a part."}.get(e.code, f"OSSys Helper could not be asked ({e.code}). {ELSE}"))
+    held, end = b"", ""
+
+    def failed(error):
+        fail("that is too long for this model. Give it a part." if error["code"] == "too-long" else f"{error['message']}. {ELSE if error['code'] in ('absent', 'lost') else ''}".strip())
+    try:
+        if r["status"] != 200:
+            failed(json.loads(bytes(said.read(65536)))["error"])
+        while not end and (piece := bytes(said.read(65536))):
+            *lines, held = (held + piece).split(b"\n")
+            for line in lines:
+                e = json.loads(line[5:]) if line.startswith(b"data:") else {}
+                if error := e.get("error"):
+                    failed(error)
+                for c in e.get("choices", ()):
+                    sys.stdout.write(c["delta"].get("content") or "")
+                    end = c["finish_reason"] or end
+                sys.stdout.flush()
+    except (ossys.Error, ossys.CallError):
+        pass
+    finally:
+        said.close()
+    print()
+    if not end:
+        fail("the connection to OSSys Helper was lost before the end of the answer.")
+    if end == "length":
+        print("(the answer was cut short: it was as long as this model may write)", file=sys.stderr)
+    return 0
 
 
 def table(model, threads, texts, card):
@@ -317,6 +373,8 @@ def main():
     if not (prompt or args.get or args.speed or args.times):
         fail("what is the question? For example: ask \"Why is the sky blue?\" (ask --help says more)", 2)
 
+    if not (args.m or args.get or args.speed or args.times or args.processor or args.card) and (it := beside()):
+        return answer_beside(*it, prompt)
     if not os.path.exists(model):
         if args.m and not named:
             fail(f"{model}: there is no such file")

@@ -102,14 +102,14 @@ const T_kernel_process_thread_info: TypeDesc = { k: "record", fields: [["tid", "
 const T_kernel_modules_module_info: TypeDesc = { k: "record", fields: [["title", "string"], ["version", "string"], ["kind", "string"], ["isolation", "string"], ["exports", { k: "list", t: "string" }], ["commands", { k: "list", t: "string" }]], name: "module-info" };
 const T_kernel_modules_area: TypeDesc = { k: "record", fields: [["module", "string"], ["name", "string"], ["bytes", "u64"]], name: "area" };
 const T_kernel_modules_log_entry: TypeDesc = { k: "record", fields: [["seq", "u64"], ["timeUs", "u64"], ["level", "u8"], ["source", "string"], ["text", "string"]], name: "log-entry" };
-const T_model_types_provider: TypeDesc = { k: "enum", cases: ["none", "openai", "anthropic", "openrouter", "compatible", "inside"], name: "provider" };
-const T_model_types_failure: TypeDesc = { k: "enum", cases: ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"], name: "failure" };
+const T_model_types_provider: TypeDesc = { k: "enum", cases: ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"], name: "provider" };
+const T_model_types_failure: TypeDesc = { k: "enum", cases: ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"], name: "failure" };
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 const T_model_types_asking: TypeDesc = { k: "enum", cases: ["never", "once", "always"], name: "asking" };
 const T_model_types_rule: TypeDesc = { k: "record", fields: [["name", "string"], ["asking", T_model_types_asking]], name: "rule" };
 const T_model_types_choice: TypeDesc = { k: "record", fields: [["name", "string"], ["on", "bool"]], name: "choice" };
 const T_model_types_entry: TypeDesc = { k: "record", fields: [["number", "u32"], ["at", "u32"], ["answer", "string"], ["what", "string"], ["sent", "string"]], name: "entry" };
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.5.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.6.0#answer" }]], name: "reply" };
 const T_net_network_error: TypeDesc = { k: "enum", cases: ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"], name: "error" };
 const T_net_network_socket_kind: TypeDesc = { k: "enum", cases: ["stream", "datagram", "icmp"], name: "socket-kind" };
 const T_net_network_address: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["port", "u16"]], name: "address" };
@@ -488,14 +488,16 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:helper/pairing@0.1.0": {
-    id: "ossys:helper/pairing@0.1.0",
+  "ossys:helper/pairing@0.2.0": {
+    id: "ossys:helper/pairing@0.2.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_helper_pairing_state, names: [] },
       { name: "pair", js: "pair", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
       { name: "outcome", js: "outcome", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
       { name: "cancel", js: "cancel", params: [], result: null, names: [] },
       { name: "forget", js: "forget", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+      { name: "pair-for", js: "pairFor", params: ["string"], result: { k: "result", ok: "string", err: "string" }, names: ["job"] },
+      { name: "status-for", js: "statusFor", params: ["string"], result: T_helper_pairing_state, names: ["job"] },
     ],
     resources: {
     },
@@ -607,21 +609,21 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.5.0": {
-    id: "ossys:model/types@0.5.0",
+  "ossys:model/types@0.6.0": {
+    id: "ossys:model/types@0.6.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.5.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.6.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
       ] },
-      "request": { key: "ossys:model/types@0.5.0#request", methods: [
+      "request": { key: "ossys:model/types@0.6.0#request", methods: [
         { name: "add", js: "add", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_model_types_failure }, names: ["part"] },
         { name: "ask", js: "ask", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       ] },
     },
   },
-  "ossys:model/keeper@0.5.0": {
-    id: "ossys:model/keeper@0.5.0",
+  "ossys:model/keeper@0.6.0": {
+    id: "ossys:model/keeper@0.6.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
@@ -638,8 +640,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/asker@0.5.0": {
-    id: "ossys:model/asker@0.5.0",
+  "ossys:model/asker@0.6.0": {
+    id: "ossys:model/asker@0.6.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
@@ -648,8 +650,17 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
       { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
-      { name: "begin", js: "begin", params: [], result: { k: "own", res: "ossys:model/types@0.5.0#request" }, names: [] },
+      { name: "begin", js: "begin", params: [], result: { k: "own", res: "ossys:model/types@0.6.0#request" }, names: [] },
       { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:model/local@0.6.0": {
+    id: "ossys:model/local@0.6.0",
+    funcs: [
+      { name: "model", js: "model", params: [], result: "string", names: [] },
+      { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
     ],
     resources: {
     },

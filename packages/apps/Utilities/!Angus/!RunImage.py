@@ -191,7 +191,7 @@ class Main(Window):
         app = self.app
         if app.settings["provider"] == "none":
             return ("<h2>Angus</h2><p>Angus is OSSys's assistant. It is <b>off</b> until you choose the model that answers: a company's, with a key of "
-                    "your own; one on a computer of yours; or the small one that runs inside OSSys, which sends nothing anywhere.</p>"
+                    "your own; one on a computer of yours, by OSSys Helper; or the small one that runs inside OSSys, which sends nothing anywhere.</p>"
                     f"<p>{self.href('Choose in Configure...', app.configure)} &nbsp; {self.href('Help', app.help)}</p>")
         if app.settings["provider"] == "inside" and app.may_act():
             may = ("When you ask, this model can look in a folder, read a file, look at the list of your windows and open applications and documents: nothing else. OSSys asks you first where you chose so in Configure, "
@@ -290,7 +290,7 @@ class Main(Window):
         else:
             note = app.where()
             limit, provider = app.settings["daily_limit"], app.settings["provider"]
-            if provider not in ("none", "inside"):
+            if provider not in ("none", "inside", "helper"):
                 note += f" Used today: {app.used.today():,}{f' of {limit:,}' if limit else ''} tokens."
         self.window.set_status(note)
 

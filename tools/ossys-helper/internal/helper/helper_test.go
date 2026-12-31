@@ -13,23 +13,25 @@ import (
 type nowhere struct{ dir string }
 
 func (n nowhere) Folder() (string, error) { return n.dir, nil }
+func (n nowhere) Store() (string, error)  { return n.dir, nil }
 func (nowhere) LoginStart() (bool, bool)  { return false, false }
 func (nowhere) SetLoginStart(bool) error  { return nil }
 func (nowhere) Asked()                    {}
 
 type idle struct{ name string }
 
-func (i idle) Name() string       { return i.name }
-func (i idle) Title() string      { return i.name }
-func (idle) Asks() string         { return "do nothing" }
-func (i idle) Path() string       { return "/" + i.name + "/1" }
-func (idle) Protocols() []int     { return []int{1} }
-func (idle) Ticks() []Tick        { return nil }
-func (idle) SetTick(string, bool) {}
-func (idle) Start()               {}
-func (idle) Stop()                {}
-func (idle) Serve(*ws.Conn)       {}
-func (idle) State() any           { return nil }
+func (i idle) Name() string             { return i.name }
+func (i idle) Title() string            { return i.name }
+func (idle) Asks() string               { return "do nothing" }
+func (i idle) Path() string             { return "/" + i.name + "/1" }
+func (idle) Protocols() []int           { return []int{1} }
+func (idle) Ticks() []Tick              { return nil }
+func (idle) SetTick(string, bool)       {}
+func (idle) Press(string, string) error { return nil }
+func (idle) Start()                     {}
+func (idle) Stop()                      {}
+func (idle) Serve(*ws.Conn)             {}
+func (idle) State() any                 { return nil }
 
 func TestPairing(t *testing.T) {
 	dir := t.TempDir()
@@ -47,8 +49,8 @@ func TestPairing(t *testing.T) {
 			t.Errorf("%s may ask", o)
 		}
 	}
-	q, _, _ := a.ask(site, "Edge", []string{"one"})
-	if other, code, _ := a.ask("https://b.example", "Edge", []string{"one"}); other != nil || code != "busy" {
+	q, _, _ := a.ask(site, "Edge", "", []string{"one"})
+	if other, code, _ := a.ask("https://b.example", "Edge", "", []string{"one"}); other != nil || code != "busy" {
 		t.Error("a second question was put up over the first")
 	}
 	if a.Answer(q.id, true) == nil {
@@ -68,22 +70,34 @@ func TestPairing(t *testing.T) {
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 || strings.Contains(string(kept), g.token) {
 		t.Error("the settings: mode, or a token in them")
 	}
+	// Known already, and asking for more: the same site and token, and only what was asked for. One that shows no proof is a new site.
+	if q, _, _ = a.ask(site, "Edge", g.id, []string{"two"}); q == nil {
+		t.Fatal("not asked")
+	}
+	q.at = q.at.Add(-settle)
+	a.Answer(q.id, true)
+	if g2 := <-q.answer; g2.id != g.id || g2.token != "" || len(a.kept.Sites) != 1 || !a.kept.site(g.id).may("two") || !a.running["two"] {
+		t.Error("a second job for a site that is known")
+	}
+	if siteProof(TokenHash(g.token), "a") == siteProof(TokenHash(g.token), "b") || siteProof(TokenHash(g.token), "a") == siteProof(TokenHash("x"), "a") {
+		t.Error("the proof")
+	}
 	// No is not asked again; and unanswered questions shut the asking for everyone.
-	q, _, _ = a.ask(site, "Edge", []string{"two"})
+	q, _, _ = a.ask(site, "Edge", "", []string{"two"})
 	q.at = q.at.Add(-settle)
 	a.Answer(q.id, false)
-	if q, code, _ := a.ask(site, "Edge", []string{"two"}); q != nil || code != "no" {
+	if q, code, _ := a.ask(site, "Edge", "", []string{"two"}); q != nil || code != "no" {
 		t.Error("asked again after No")
 	}
 	for range 2 {
-		q, _, _ := a.ask("https://c.example", "Edge", []string{"two"})
+		q, _, _ := a.ask("https://c.example", "Edge", "", []string{"two"})
 		a.withdraw(q)
 	}
-	if q, code, _ := a.ask("https://d.example", "Edge", []string{"two"}); q != nil || code != "shut" {
+	if q, code, _ := a.ask("https://d.example", "Edge", "", []string{"two"}); q != nil || code != "shut" {
 		t.Error("a flood is still heard")
 	}
 	a.LetAsk()
-	if q, _, _ := a.ask(site, "Edge", []string{"two"}); q == nil {
+	if q, _, _ := a.ask(site, "Edge", "", []string{"two"}); q == nil {
 		t.Error("not heard after the user said so")
 	}
 	// Kept: another start knows the site. A file that cannot be read pairs nobody.
