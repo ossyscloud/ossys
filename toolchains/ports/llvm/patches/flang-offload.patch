@@ -1,0 +1,40 @@
+flang -foffload=webgpu (written for this port; ADR 0195): the option, and the front end given to /usr/libexec/flang-offload.
+
+--- a/flang/tools/flang-driver/driver.cpp
++++ b/flang/tools/flang-driver/driver.cpp
+@@ -33,6 +33,7 @@
+ #include "llvm/Support/raw_ostream.h"
+ #include "llvm/TargetParser/Host.h"
+ #include <stdlib.h>
++#include <unistd.h>
+ 
+ // main frontend method. Lives inside fc1_main.cpp
+ extern int fc1_main(llvm::ArrayRef<const char *> argv, const char *argv0);
+@@ -120,6 +121,27 @@
+   llvm::StringSaver saver(a);
+   ExpandResponseFiles(saver, args);
+ 
++  // OSSys: loops marked for the graphics card (docs/ref/ports.md). The option becomes a mark for the front end, and a
++  // front end so marked gives its whole command line to flang-offload, which runs flang -fc1 for the parts of the work.
++  const bool frontend = args.size() > 1 && args[1] && llvm::StringRef(args[1]) == "-fc1";
++  for (size_t i = 1; i < args.size(); i++) {
++    const llvm::StringRef arg(args[i] ? args[i] : "");
++    if (!frontend && (arg == "-foffload=webgpu" || arg == "-foffload=webgpu-single")) {
++      args[i] = "-Xflang";
++      args.insert(args.begin() + i + 1, arg == "-foffload=webgpu" ? "-ossys-offload" : "-ossys-offload-single");
++      i++;
++    } else if (frontend && arg.starts_with("-ossys-offload")) {
++      llvm::SmallString<128> program(llvm::sys::path::parent_path(driverPath));
++      llvm::sys::path::append(program, "..", "libexec", "flang-offload");
++      args.insert(args.begin(), program.c_str());
++      args[1] = driverPath.c_str();
++      args.push_back(nullptr);
++      execv(program.c_str(), const_cast<char *const *>(args.data()));
++      llvm::errs() << "error: -foffload=webgpu: cannot run " << program << "\n";
++      return 1;
++    }
++  }
++
+   // Check if flang is in the frontend mode
+   auto firstArg = std::find_if(args.begin() + 1, args.end(),
+                                [](const char *a) { return a != nullptr; });

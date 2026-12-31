@@ -8,7 +8,9 @@
 Nothing you type or give it leaves this computer. Answers can be wrong: check what matters.
 
   -f <file>     the text (more than one -f: one after another); or give it on standard input
-  -m <file>     another model, a GGUF file
+  -m <model>    another model for this once: a GGUF file, or one of those offered by its
+                name in small letters with hyphens: granite-4.0-1b, granite-4.1-3b,
+                qwen3.5-2b ... (with --get, --speed and --times too)
   -t <number>   how many threads to use
   --processor   uses the processor, or
   --card        the graphics card, whichever is the faster here. Without either, ask
@@ -33,7 +35,7 @@ import signal
 import subprocess
 import sys
 
-from ossys.localmodel import (NO_SHORT, QUESTION, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
+from ossys.localmodel import (NO_SHORT, OFFERED, QUESTION, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
                               threads)
 
 KEPT = """
@@ -111,13 +113,13 @@ def choose(model, threads, tokens, again=False):
     return card, f"{name + ', ' if card and name else ''}about {expected(used, tokens, False):.0f} s; {'the processor' if card else the_card} about {expected(other, tokens, False):.0f}"
 
 
-def answer(model, threads, prompt, card, more):
+def answer(model, threads, prompt, card):
     """Runs the model on `prompt`, by the card or the processor, its words going to standard output as they come. Returns the exit status."""
     # (A token is a word or a part of one: about four letters of English. If this is too few, the program says how many.)
     room = min(MOST, max(2048, len(prompt.encode()) // 3 + ANSWER))
     while True:
         written = False
-        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", *PLAIN, *([] if (own := of(model)) and own.plain else OWN), *(more if card else [])]
+        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", *PLAIN, *([] if (own := of(model)) and own.plain else OWN)]
         waiting = sys.stderr.isatty()
         if waiting:
             print("(reading: a long text takes minutes; Ctrl-C stops)" if len(prompt) > 6000 else "(reading...)", end="", file=sys.stderr, flush=True)
@@ -164,9 +166,9 @@ def answer(model, threads, prompt, card, more):
         fail(f"the model could not be run (status {p.returncode}).\n{errors.strip()[-600:]}")
 
 
-def table(model, threads, texts, more, card):
+def table(model, threads, texts, card):
     """Prints how fast the model reads and writes, a line for each measurement as it is done. Returns the exit status."""
-    command = ["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-p", texts, "-n", "32", "-r", "3", "-t", ",".join(map(str, threads)), "-o", "jsonl", *more]
+    command = ["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-p", texts, "-n", "32", "-r", "3", "-t", ",".join(map(str, threads)), "-o", "jsonl"]
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment(card, option("system.power"))) as p:
         for line in p.stdout:
             if line.startswith("{"):
@@ -179,7 +181,7 @@ def table(model, threads, texts, more, card):
     return p.returncode
 
 
-def speed(model, threads, more, own):
+def speed(model, threads, own):
     """Measures the model by the processor and by the graphics card, and says what card that is."""
     cpus = os.cpu_count() or 1
     print("The graphics card, as programs have it (webgpuinfo --test):", flush=True)
@@ -187,14 +189,14 @@ def speed(model, threads, more, own):
     print("  " + card.stdout.strip().replace("\n", "\n  "))
     print(f"\nThis takes some minutes. {cpus} processors; tokens (words or parts of words) a second, the middle of three.", flush=True)
     print("\nBy the processor:", flush=True)
-    status = table(model, [n for n in (1, 2, 4, 6, 8, 12) if n <= cpus], "128", [], False)
+    status = table(model, [n for n in (1, 2, 4, 6, 8, 12) if n <= cpus], "128", False)
     print("\nBy the graphics card:", flush=True)
     if card.returncode != 0:
         print("  not measured: " + ("programs have none here (see above)" if card.stdout.startswith("none") else "it did not pass its test (see above)"))
     elif "16-bit numbers: yes" not in card.stdout:
         print(f"  not measured: {NO_SHORT}")
     else:
-        status = table(model, [threads], "128,512", more, True) or status
+        status = table(model, [threads], "128,512", True) or status
         for tokens in (100, 1000, 7000) if own else ():
             chosen, why = choose(model, threads, tokens, again=tokens == 100)
             print(f"\nFor a text of {tokens} tokens ask uses the {'graphics card: ' if chosen else 'processor: '}{why}", end="")
@@ -283,8 +285,9 @@ def main():
     if args.help:
         print(__doc__.strip())
         return 0
-    offered = chosen()
-    model = args.m or offered.path
+    named = next((m for m in OFFERED if m.short == args.m), None)
+    offered = named or chosen()
+    model = offered.path if named else args.m or offered.path
     if args.remove:
         gone = remove()
         if not gone:
@@ -309,7 +312,7 @@ def main():
         fail("what is the question? For example: ask \"Why is the sky blue?\" (ask --help says more)", 2)
 
     if not os.path.exists(model):
-        if args.m:
+        if args.m and not named:
             fail(f"{model}: there is no such file")
         if not args.get:
             print("ask needs a language model, and there is none here yet.\n", file=sys.stderr)
@@ -317,9 +320,8 @@ def main():
         if args.get:
             return 0
     own = of(model)
-    more = ["-ot", f"{own.keep}=CPU"] if own and own.keep else []
     if args.speed:
-        return speed(model, args.t, more, own)
+        return speed(model, args.t, own)
     if args.times:
         return times(model, args.t, own)
     if args.card and not args.processor:
@@ -328,11 +330,11 @@ def main():
             fail(info[6:].strip() or "programs have no graphics card here")
         if "16-bit numbers: yes" not in info:
             fail(NO_SHORT)
-    # (What a model multiplies has to be measured, over many texts, before the card can be trusted with it: see `keep` in ossys.localmodel.)
+    # (What a model multiplies has to be measured, over many texts, before the card can be trusted with it: ossys.localmodels.)
     card, why = (args.card, "" if own or not args.card else "as you said; look its answer over, as not every model is right by it") if args.card or args.processor or not own else choose(model, args.t, len(prompt.encode()) // 4)
     if why and sys.stderr.isatty():
         print(f"(by the {'graphics card, ' if card else 'processor: '}{why})", file=sys.stderr)
-    return answer(model, args.t, prompt, card, more)
+    return answer(model, args.t, prompt, card)
 
 
 # (So that the model's program ends with this one, however it is ended.)

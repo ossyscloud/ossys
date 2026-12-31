@@ -1,10 +1,10 @@
 // llama-talk (/usr/bin/llama-talk): a language model held in memory for a conversation, for !Angus (ADR 0170). OSSys's
 // own (BSD-3-Clause), linked with llama.cpp's library.
 //
-//   llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]
+//   llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens]
 //
 // -b: tokens read at a time: few by the processor, so that a long text is soon given up when a line comes; a graphics card
-// wants more. -k: what of the model stays on the processor when there is a card (ossys.localmodel says why).
+// wants more.
 //
 // Standard input: a line of JSON for each question, the whole conversation, {"messages": [{"role", "content"}, ...]}.
 // What of it is the same as last time is not read again. With "begun": "..." the answer goes on from there.
@@ -83,17 +83,16 @@ static size_t whole(const std::string & s) {
 }
 
 int main(int argc, char ** argv) {
-    const char * path = nullptr, * keep = nullptr;
+    const char * path = nullptr;
     int n_ctx = 4096, threads = 4, step = 128;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "-m")) path = argv[i + 1];
         else if (!strcmp(argv[i], "-c")) n_ctx = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-t")) threads = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-b")) step = atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "-k")) keep = argv[i + 1];
     }
     if (!path || n_ctx < 2 * ANSWER || threads < 1 || step < 1) {
-        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens] [-k pattern]   (lines of JSON; !Angus runs it)\n", stderr);
+        fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens]   (lines of JSON; !Angus runs it)\n", stderr);
         return 2;
     }
     std::ios::sync_with_stdio(false);
@@ -103,8 +102,6 @@ int main(int argc, char ** argv) {
     llama_model_params mp = llama_model_default_params();
     // (All of it on a card, if this program was given one: OSSYS_WEBGPU=0 says that it is not.)
     mp.n_gpu_layers = -1;
-    llama_model_tensor_buft_override kept[] = { { keep, ggml_backend_cpu_buffer_type() }, { nullptr, nullptr } };
-    if (keep) mp.tensor_buft_overrides = kept;
     // (Read once: OSSys's mmap of a file is a copy, so mapping it would hold it twice.)
     mp.load_mode = LLAMA_LOAD_MODE_NONE;
     llama_model * model = llama_model_load_from_file(path, mp);

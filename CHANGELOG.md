@@ -9,6 +9,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 Not yet released. This section is not shown on the public page.
 
 - Models inside OSSys write faster on the graphics card in Chrome and Edge. `ask --times` shows where the time goes, as a table to copy.
+- Both Granite models run wholly on the graphics card, and write faster by it. `ask -m granite-4.1-3b` asks a model by name, whichever is chosen in Configure.
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
 - Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
 - A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
@@ -29,6 +30,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
 - WebDog: pages with an empty style element no longer lose the scripts after it.
+- Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
 - Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
 - npm asks before a package runs commands as it is installed. It shows the packages and the very commands, and remembers your answer; a no installs them without running anything (see Apps ▸ Docs ▸ Node.js programs).
 - If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
