@@ -8,7 +8,8 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-- Models inside OSSys write faster on the graphics card in Chrome and Edge. `ask --times` shows where the time goes, as a table to copy.
+- Models inside OSSys read a text about three to four times as fast on AMD graphics cards. `ask --compare` measures several ways of reading on yours, as a table to copy.
+- Models inside OSSys write faster on every graphics card. `ask --times` shows where the time goes, as a table to copy.
 - Both Granite models run wholly on the graphics card, and write faster by it. `ask -m granite-4.1-3b` asks a model by name, whichever is chosen in Configure.
 - On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
 - Programs read large files about one and a half times as fast, so large models load sooner.

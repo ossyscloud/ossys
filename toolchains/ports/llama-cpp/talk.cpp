@@ -18,6 +18,8 @@
 // llama.cpp's grammar for it and llama.cpp's reader of what it writes; the messages may then hold what it asked for before, {"role":
 // "assistant", "content", "calls": [{"id", "name", "arguments": "..."}]}, and what came of it, {"role": "tool", "id", "name", "content"}. No text of a
 // message is then taken for one of the template's marks. Without "tools" all is as if there were no such thing.
+// {"way": n}: from now on the card multiplies many columns in the way of that number (ggml_webgpu_ways; 0 is upstream's): {"way": its name, or null}
+// "llama-talk --compare" needs no model: it times each way with made-up tables, 512 columns at a time, for `ask --compare`.
 // {"fit": "...", "tokens": n}: how much of a text is n tokens. Standard output, a line of JSON each:
 //   {"ready": true, "context": n}             once the model is in memory
 //   {"text": "..."}                           a piece of the answer
@@ -35,6 +37,8 @@
 #include "chat.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "ggml-alloc.h"
+#include "ggml-webgpu.h"
 #include "llama.h"
 #include "nlohmann/json.hpp"
 #include "sampling.h"
@@ -82,6 +86,76 @@ static size_t whole(const std::string & s) {
     return n;
 }
 
+// Each way of multiplying a quantized table by 512 columns, timed on this card, and how far its sums are from those of the way now used.
+static int compare() {
+    using clock = std::chrono::steady_clock;
+    ggml_backend_dev_t dev = nullptr;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        if (ggml_backend_dev_type(ggml_backend_dev_get(i)) != GGML_BACKEND_DEVICE_TYPE_CPU) dev = ggml_backend_dev_get(i);
+    }
+    ggml_backend_t card = dev ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+    if (!card) { fputs("there is no graphics card here\n", stderr); return 1; }
+    const int64_t K = 2048, M = 4096, N = 512, MADE = 64;
+    const int NODES = 4, ROUNDS = 5;
+    const ggml_type types[] = {GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_Q4_0};
+    std::vector<const char *> ways;
+    while (const char * name = ggml_backend_webgpu_way((int) ways.size())) ways.push_back(name);
+    std::vector<std::vector<double>> ms(ways.size()), off(ways.size());
+    uint32_t seed = 1;
+    auto number = [&] { float x = 0; for (int i = 0; i < 4; i++) { seed = seed * 1664525u + 1013904223u; x += (float) (seed >> 8) / 16777216.0f - 0.5f; } return x; };
+    std::vector<float> made((size_t) (K * MADE)), columns((size_t) (K * N)), first((size_t) (M * N)), sums((size_t) (M * N));
+    for (float & x : made) x = 0.05f * number();
+    for (float & x : columns) x = 3.0f * number();
+    for (ggml_type type : types) {
+        // (Few rows are made, and repeated: rounding a table takes the processor long.)
+        const size_t row = ggml_row_size(type, K);
+        std::vector<char> few(row * MADE), table(row * M);
+        ggml_quantize_chunk(type, made.data(), few.data(), 0, MADE, K, nullptr);
+        for (int64_t i = 0; i < M; i += MADE) memcpy(table.data() + row * i, few.data(), few.size());
+        ggml_init_params ip = {ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true};
+        ggml_context * g = ggml_init(ip);
+        ggml_tensor * w = ggml_new_tensor_2d(g, type, K, M), * x = ggml_new_tensor_2d(g, GGML_TYPE_F32, K, N), * y = nullptr;
+        ggml_cgraph * graph = ggml_new_graph(g);
+        for (int i = 0; i < NODES; i++) ggml_build_forward_expand(graph, y = ggml_mul_mat(g, w, x));
+        ggml_backend_buffer_t room = ggml_backend_alloc_ctx_tensors(g, card);
+        if (!room) { fputs("not enough memory on the graphics card\n", stderr); return 1; }
+        ggml_backend_tensor_set(w, table.data(), 0, table.size());
+        ggml_backend_tensor_set(x, columns.data(), 0, columns.size() * sizeof(float));
+        std::vector<std::vector<double>> took(ways.size());
+        for (int round = -1; round < ROUNDS; round++) {
+            for (size_t i = 0; i < ways.size(); i++) {
+                ggml_backend_webgpu_way((int) i);
+                const auto from = clock::now();
+                if (ggml_backend_graph_compute(card, graph) != GGML_STATUS_SUCCESS) { fputs("the graphics card failed\n", stderr); return 1; }
+                if (round >= 0) { took[i].push_back(std::chrono::duration<double, std::milli>(clock::now() - from).count() / NODES); continue; }
+                // (The first time its program is made, and its sums are looked at.)
+                std::vector<float> & to = i ? sums : first;
+                ggml_backend_tensor_get(y, to.data(), 0, to.size() * sizeof(float));
+                double wrong = 0, all = 0;
+                for (size_t j = 0; j < to.size(); j++) { wrong += ((double) to[j] - first[j]) * ((double) to[j] - first[j]); all += (double) first[j] * first[j]; }
+                off[i].push_back(all > 0 ? sqrt(wrong / all) : NAN);
+            }
+        }
+        for (size_t i = 0; i < ways.size(); i++) { std::sort(took[i].begin(), took[i].end()); ms[i].push_back(took[i][ROUNDS / 2]); }
+        ggml_backend_buffer_free(room);
+        ggml_free(g);
+        fputc('.', stderr);
+    }
+    fputc('\n', stderr);
+    printf("%-22s", "ms a table");
+    for (ggml_type type : types) printf("%8s", ggml_type_name(type));
+    printf("   sums apart, %% at most\n");
+    for (size_t i = 0; i < ways.size(); i++) {
+        printf("%-3zu%-19s", i, ways[i]);
+        for (double x : ms[i]) printf("%8.2f", x);
+        double worst = 0;
+        for (double x : off[i]) worst = std::isnan(worst) || x <= worst ? worst : x;
+        printf("   %.4f\n", 100 * worst);
+    }
+    ggml_backend_free(card);
+    return 0;
+}
+
 int main(int argc, char ** argv) {
     const char * path = nullptr;
     int n_ctx = 4096, threads = 4, step = 128;
@@ -91,6 +165,7 @@ int main(int argc, char ** argv) {
         else if (!strcmp(argv[i], "-t")) threads = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-b")) step = atoi(argv[i + 1]);
     }
+    if (argc == 2 && !strcmp(argv[1], "--compare")) return compare();
     if (!path || n_ctx < 2 * ANSWER || threads < 1 || step < 1) {
         fputs("usage: llama-talk -m model.gguf [-c tokens] [-t threads] [-b tokens]   (lines of JSON; !Angus runs it)\n", stderr);
         return 2;
@@ -395,6 +470,7 @@ int main(int argc, char ** argv) {
             json j = json::parse(line);
             if (j.contains("measure")) { measure(j["measure"]); continue; }
             if (j.contains("times")) { times(j["times"]); continue; }
+            if (j.contains("way")) { const char * name = ggml_backend_webgpu_way(j["way"].get<int>()); say({{"way", name ? json(name) : json()}}); continue; }
             if (j.contains("fit")) {
                 const std::string text = j["fit"].get<std::string>();
                 const std::vector<llama_token> tokens = tokens_of(text, false);

@@ -85,7 +85,7 @@ llama.cpp $version, as built for OSSys: /usr/bin/llama-completion, /usr/bin/llam
 Licence: MIT (LICENSE). The programs also contain JSON for Modern C++ (MIT: JSON.LICENSE), cpp-httplib (MIT:
 cpp-httplib.LICENSE) and subprocess.h (public domain), all from the same release, and are linked statically with musl
 (MIT), with libwebgpu.a (BSD-3-Clause: /usr/share/doc/webgpuinfo) and with libc++, libc++abi and compiler-rt (Apache-2.0 WITH LLVM-exception).
-OSSys changed seven files of the release: toolchains/ports/llama-cpp/ossys.patch, in the archive
+OSSys's changes to the release: toolchains/ports/llama-cpp/ossys.patch, in the archive
 /usr/share/doc/ossys-source/ossys-ports.tar.xz. The recipe, toolchains/ports/llama-cpp/build.sh, is there too,
 with talk.cpp.
 No language model comes with them.
