@@ -2,7 +2,7 @@
 """!Angus: OSSys's assistant: a conversation with a language model (ADR 0170), which the user may show a file, and which may
 look at the list of windows, arrange them, read files, open things and change files and settings, most of it only once the user
 has said yes (ADR 0171: all of it, with its checks, is actions.py; what this and the command angus both do, talking.py; what it changes, and Put back, changes.py; a longer request's plan, plan.py;
-the record of it all, record.py). The model inside OSSys only talks.
+the record of it all, record.py). Of the models inside OSSys some look, read and open (within.py); the others only talk.
 
 One window: the conversation, with a field of several lines below it to write in (Return or Send; Stop while an answer comes), Show a
 file (or drop one on the window, or write its path), New, and Conversations, a second window with those kept: a click on
@@ -37,6 +37,7 @@ import quick  # noqa: E402
 import record  # noqa: E402
 import results  # noqa: E402
 import talking  # noqa: E402
+import within  # noqa: E402
 import ossys  # noqa: E402
 from ossys import localmodel, toolbox, wimp  # noqa: E402
 
@@ -192,7 +193,10 @@ class Main(Window):
             return ("<h2>Angus</h2><p>Angus is OSSys's assistant. It is <b>off</b> until you choose the model that answers: a company's, with a key of "
                     "your own; one on a computer of yours; or the small one that runs inside OSSys, which sends nothing anywhere.</p>"
                     f"<p>{self.href('Choose in Configure...', app.configure)} &nbsp; {self.href('Help', app.help)}</p>")
-        if app.settings["provider"] == "inside":
+        if app.settings["provider"] == "inside" and app.may_act():
+            may = ("When you ask, this model can look in a folder, read a file, look at the list of your windows and open applications and documents: nothing else. OSSys asks you first where you chose so in Configure, "
+                   "and stops the model after five actions. Each thing it does is a line here: press the line to see exactly what it was given.")
+        elif app.settings["provider"] == "inside":
             may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
         else:
             may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. For the rest OSSys asks you: "
@@ -262,6 +266,7 @@ class Main(Window):
         uses = self.uses(m["text"], back) if m["text"].strip() else ""
         out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {uses}</small></p>",
                self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()),
+               f"<p><small>{within.NOTHING}</small></p>" if m.get("nothing") else "",
                a.render(m["text"], self.web_link, code=lambda text, word: f"<p><small>{self.uses(text, back, word)}</small></p>")]
         if m is self.app.talk.messages[-1]:
             out.append(self.press(m))

@@ -1560,6 +1560,53 @@ test("The model inside OSSys is timed at the first question, by the processor an
   } finally { await browser.close(); }
 });
 
+// ADR 0194, by the real program and its reading of a model's calls: the tiny model asks for a file whatever it is asked, by a template that takes tools.
+test("A model inside OSSys reads a file only by a yes to OSSys's question, stops at a no, and only talks where the tick is taken away", async ({ page }) => {
+  test.setTimeout(200_000);
+  await page.context().route("https://huggingface.co/**", (r) => r.fulfill({ body: Buffer.from(smallModel("\tDone.", ["read_file", { path: "/home/letter.txt" }])), headers: { "access-control-allow-origin": "*" } }));
+  await page.addInitScript(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) { return attach.call(this, this.localName === "ossys-consent" ? { ...init, mode: "open" } : init); };
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+  await expect(text).toHaveText(/\$ $/, { timeout: 30_000 });
+  const sh = async (line: string) => { await front(term); await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 60_000); };
+  await sh("echo 'Dear Ann, the dog is well.' > letter.txt; /apps/!Configure/!Run Angus >/dev/null 2>&1 &");
+  const form = titled(page, "form", /^Angus configuration$/), tick = form.locator('input[data-name="inside-acts"]');
+  await form.locator('select[data-name="provider"]').selectOption("The model inside OSSys", { timeout: 60_000 });
+  await expect(form).toContainText("With this model Angus only talks");
+  await expect(tick).toHaveCount(0);
+  await form.locator('select[data-name="local"]').selectOption("Granite 4.1 3B (2.1 GB)");
+  await expect(tick).toBeChecked();
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await sh('python -c "from ossys import net, localmodel as l; import os; os.listdir(l.MODELS); m = l.chosen(); open(m.path, \'wb\').write(net.urlopen(m.url).read())"');
+  await sh("/bin/python '/apps/Utilities/!Angus/!RunImage.py' >/dev/null 2>&1 &");
+  const main = titled(page, "document", /Angus$/).first(), said = reader(main), field = main.locator('.toolbar.bottom textarea[data-name="message"]');
+  const ask = async (words: string) => { await front(main); await button(main, "new").click(); await expect(said).toContainText("Write in the field below", { timeout: 60_000 }); await field.click(); await field.fill(words); await field.press("Enter"); };
+  const press = async (name: RegExp) => { await expect(box(page).locator("button", { hasText: /^Yes$/ })).toHaveAttribute("aria-disabled", "false", { timeout: 60_000 }); await box(page).locator("button", { hasText: name }).click(); };
+  await ask("Is it?");
+  await expect(box(page)).toContainText("/home/letter.txt", { timeout: 60_000 });
+  await expect(box(page)).toContainText("the model inside OSSys, which sends it nowhere");
+  await expect(said).not.toContainText("Done.");
+  await press(/^No$/);
+  await expect(said).toContainText("You said no.", { timeout: 30_000 });
+  await expect(said).not.toContainText("Done.");
+  await ask("Is it?");
+  await press(/^Yes$/);
+  await expect(said).toContainText(/Read \/home\/letter\.txt, 27 characters \(you said yes\)[^]*Done\./, { timeout: 30_000 });
+
+  await front(form);
+  await tick.uncheck();
+  await ask("Is it?");
+  await expect(said).toContainText("tool_call", { timeout: 60_000 });
+  await expect(box(page)).toHaveCount(0);
+  await expect(said).not.toContainText("Read /home");
+});
+
 // What changes.py promises, on the filing systems /home may be on: the old file is whole after a write that fails half way, the
 // new one after one that does not, and it is put back. A host folder is a folder of the page's own storage (as in storage.spec.ts).
 for (const [name, kind] of [["Dropbox", "Dropbox"], ["a host folder", "A host folder"]] as const) {

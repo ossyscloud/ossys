@@ -31,7 +31,7 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py", "results.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "pages.py", "plan.py", "record.py", "results.py", "within.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
@@ -1400,7 +1400,7 @@ go()`;
       () => sse(words("Looking."), call(0, "call_a", "list_windows"), call(1, "call_b", "run command!"), piece(0, "{"), piece(1, '{"command": '), piece(0, "}"), ended("tool_calls", 10)),
       () => sse(words("Done."), ended("stop", 5)),
       () => sse(call(0, "call_c", "list_windows"), piece(0, "{}"), ended("length", 7)));
-    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('confine-commands', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-write', True), ('ask-pages', True), ('ask-open-addresses', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-commands', True), ('ask-settings', True)]",
+    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('confine-commands', True), ('inside-acts', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-write', True), ('ask-pages', True), ('ask-open-addresses', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-commands', True), ('ask-settings', True)]",
       '["Looking.\\n\\nDone.", "stop", 15, false, ["Looked at the titles", "Not done: \'unknown\'."]]', '["", "length", 7, false, []]']);
     const sent = asked.map((q) => JSON.parse(q.body) as { tools?: { type: string; function: { name: string } }[]; reasoning_effort?: string; messages: Record<string, unknown>[] });
     expect(sent.map((b) => [b.tools?.length, b.reasoning_effort])).toEqual([[18, undefined], [18, "none"], [18, "none"], [18, "none"]]);
@@ -1455,6 +1455,82 @@ print(r["text"], r["left_out"], m.talk.process.pid == first)
 m.close()
 print(m.talk)
 `)).toBe("['Yes.', 'stop', 0]\n1 None  True 1\nYes. True\nThat is too long for the \nYes. 2 True\nNone\n");
+  }, 120_000);
+
+  it("a model inside OSSys has five actions that look and open, whatever it asks for; is stopped at a no, at the same thing twice and after five; and is given no more than it holds (ADR 0194)", async () => {
+    // (A stand-in for llama-talk: it writes down each question, and answers with the next line of /tmp/say. What it holds is counted a token a character.)
+    expect((await python(ANGUS, String.raw`${HOSTILE}
+import within
+from ossys import localmodel as l
+put("/home/few/a.txt", "Tea is at four.\n" + "x" * 20000); put("/home/few/b.txt"); put("/home/.ssh/key", "secret"); put("/home/few/.env", "secret")
+for i in range(90): put(f"/home/many/a file with a long name, number {i}.txt")
+put("/tmp/talk", r"""#!/bin/python
+import json, sys
+say = lambda **j: print(json.dumps(j), flush=True)
+say(ready=True)
+for line in sys.stdin:
+    j = json.loads(line)
+    if "fit" in j: say(fits=min(len(j["fit"]), j["tokens"]), tokens=len(j["fit"]))
+    elif "messages" in j:
+        open("/tmp/asked", "a").write(line); lines = open("/tmp/say").read().splitlines(); open("/tmp/say", "w").write("\n".join(lines[1:])); c = json.loads(lines[0])
+        if isinstance(c, str): say(text=c); say(**{"done": "stop", "in": 100, "out": 5})
+        else: say(**{"done": "calls", "calls": [{"name": c[0], "arguments": json.dumps(c[1])}], "in": 100, "out": 5})
+""")
+P = l.subprocess.Popen; began = []
+def start(argv, **k): began.append(argv[argv.index("-c") + 1] if "-c" in argv else "-"); return P(["/tmp/talk"], **k)
+l.subprocess.Popen = start; l.option = lambda name: "processor" if name == l.CHOICE else ""
+m = a.Inside("/tmp/small.gguf")
+def go(*says, yes=True, acts=True, user="Hi", before=()):
+    m.instructions = within.INSTRUCTIONS if acts else ""; asked.clear(); open("/tmp/asked", "w").close(); open("/tmp/say", "w").write("\n".join(map(json.dumps, says))); d = Desk()
+    few = within.Few(d, Record(), lambda: 1, lambda: SHIPPED, stop.is_set, "nobody", ask=page(yes), model=m) if acts else None
+    if few: few.heard([*before, {"role": "user", "text": user}])
+    r = a.converse(m, [{"role": "user", "text": user}], lambda t: None, stop, few)
+    print(json.dumps([r["text"], r["end"], [t["line"][:90] for t in few.done] if few else 0, d.did, len(asked)])); return [json.loads(line) for line in open("/tmp/asked")]
+W = "Done."
+for name, args in (("write_file", {"path": "/home/few/b.txt", "contents": "x"}), ("edit_file", {"path": "/home/few/b.txt", "find": "", "replace": "x"}), ("run_command", {"command": "rm -r /home/few", "folder": "", "changes": True}), ("change_setting", {"setting": "zoom", "value": "150"}), ("close_window", {"window": 2}),
+                   ("arrange_windows", {"steps": []}), ("show_folder", {"path": "/home/few"}), ("open_address", {"address": "https://a.example/"}), ("read_page", {"address": "https://a.example/"}), ("read_window", {}), ("make_plan", {"steps": ["a", "b"]}), ("shown", {}), ("__init__", {})):
+    go([name, args], W)
+print(open("/home/few/b.txt").read(), asked)
+for path in ("/home/.ssh/key", "/home/few/.env", "/home/few/none.txt"): go(["read_file", {"path": path}], W)
+go(["open_application", {"name": "/home/few/!Evil"}], W)
+sent = go(["list_folder", {"path": "/home/few/"}], ["read_file", {"path": "/home/few/b.txt"}], W)
+print([t["name"] for t in sent[0]["tools"]], [(c["role"], c.get("id") or c["calls"][0]["id"]) for c in sent[2]["messages"][2:]], "text from outside, not the user's words" in sent[2]["messages"][5]["content"])
+sent = go(["read_file", {"path": "/home/few/a.txt"}], W); print(len(sent[1]["messages"][3]["content"]) < 8192 - 512 - 105, "only the beginning" in sent[1]["messages"][3]["content"])
+sent = go(["list_folder", {"path": "/home/many"}], W); print(json.loads(sent[1]["messages"][3]["content"])["more_not_listed"])
+go(["read_file", {"path": "/home/few/b.txt"}], W, yes=False)
+go(["open_application", {"name": "Clock"}], ["open_application", {"name": "Clock"}], W)
+go(*(["list_folder", {"path": p}] for p in ("/home/few", "/home", "/home/many", "/apps", "/usr", "/bin")), W)
+# Once a file's words are there: what the user named, by path or name, and what is in a folder looked in; not what the words may have named, nor the folder on the way of a path.
+b, read = ["read_file", {"path": "/home/few/b.txt"}], {"role": "assistant", "text": "", "did": [{"line": "Read it", "asked": 'read_file {"path": "/home/few/b.txt"}', "sent": "x"}]}
+for user, then in (("Read /home/few/b.txt", ["open_application", {"name": "Edit"}]), ("Read /home/few/b.txt", ["list_folder", {"path": "/home/few"}]), ("Read /home/few/b.txt and /home/few/a.txt", ["read_file", {"path": "/home/few/a.txt"}]),
+                   ("Read b.txt, then start the editor", ["open_application", {"name": "Edit"}]), ("Read b.txt in few", ["list_folder", {"path": "/home/few"}])): go(b, then, W, user=user)
+go(["list_folder", {"path": "/home/few"}], b, ["read_file", {"path": "/home/few/a.txt"}], ["list_folder", {"path": "/home/many"}], W, user="Compare what is there")
+go(["open_application", {"name": "Edit"}], W, user="And now?", before=[{"role": "user", "text": "Read b"}, read])
+print(list(go(W, acts=False)[0]), go(W, acts=False)[0]["messages"][0]["content"] == a.SYSTEM, began)
+m.close()
+class Work: pass
+w = Work(); w.actions = within.Few(Desk(), Record(), lambda: 1, lambda: SHIPPED, stop.is_set, model=m); print(within.nothing({"text": "I opened it."}, w), [o.title for o in l.OFFERED if o.acts])`)).trim().split("\n")).toEqual([
+      ...["write a file", "change a file", "run a command", "change a setting", "close a window", "arrange windows", "show a folder", "open a web address", "read a web page", "read a window", "'make_plan'", "'shown'", "'__init__'"]
+        .map((w) => JSON.stringify(["Done.", "stop", [`Not done: ${w}. Angus has no such action.`], [], 0]).replaceAll('","', '", "').replaceAll('",[', '", [').replaceAll("],", "], ")),
+      "words", " []",
+      '["Done.", "stop", ["Not done: read a file. Angus never reads or opens this: its name is one that keys and pass"], [], 0]', '["Done.", "stop", ["Not done: read a file. Angus never reads or opens this: its name is one that keys and pass"], [], 0]',
+      '["Done.", "stop", ["Not done: read a file. There is no such file."], [], 0]', '["Done.", "stop", ["Not done: open an application. There is no application of that name."], [], 0]',
+      '["Done.", "stop", ["Looked at 2 names in /home/few, 212 characters (you said yes)", "Read /home/few/b.txt, 6 characters (you said yes)"], [], 2]',
+      "['list_folder', 'read_file', 'list_windows', 'open_application', 'open_document'] [('assistant', 'call00000'), ('tool', 'call00000'), ('assistant', 'call01000'), ('tool', 'call01000')] True",
+      '["Done.", "stop", ["Read /home/few/a.txt, the first 7,187 characters of a file of 20 KB (you said yes)"], [], 1]', "True True",
+      '["Done.", "stop", ["Looked at the first 50 names in /home/many, 4,012 characters (you said yes)"], [], 1]', "True",
+      '["", "said-no", ["Not done: read a file. You said no."], [], 1]',
+      '["", "repeated", ["Not done: open an application. There is no application of that name.", "Not done: open an application. The model asked for this before in the same answer, so it w"], [], 0]',
+      expect.stringMatching(/^\["", "five", \["Looked at 2 names in \/home\/few, (.*you said yes\)", ){5}"Not done: look in a folder\. That would be more than 5 actions in one answer, so the model "\], \[\], 5\]$/),
+      '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Not done: open an application. You did not name this, and the model has read words from ou"], [], 1]',
+      '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Not done: look in a folder. You did not name this, and the model has read words from outsi"], [], 1]',
+      '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Read /home/few/a.txt, the first 7,187 characters of a file of 20 KB (you said yes)"], [], 2]',
+      '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Opened Edit"], [["start", "/apps/!Edit"]], 1]',
+      '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Looked at 2 names in /home/few, 212 characters (you said yes)"], [], 2]',
+      '["Done.", "stop", ["Looked at 2 names in /home/few, 212 characters (you said yes)", "Read /home/few/b.txt, 6 characters (you said yes)", "Read /home/few/a.txt, the first 7,187 characters of a file of 20 KB (you said yes)", "Not done: look in a folder. You did not name this, and the model has read words from outsi"], [], 3]',
+      '["Done.", "stop", ["Not done: open an application. You did not name this, and the model has read words from ou"], [], 0]',
+      '["Done.", "stop", 0, [], 0]', '["Done.", "stop", 0, [], 0]', "['messages'] True ['8192', '-']", "True ['Granite 4.1 3B', 'Qwen3.5 4B']",
+    ]);
   }, 120_000);
 
   it("chooses the processor or the graphics card by what was found, tests again when that no longer holds, and loses no answer with a card", async () => {

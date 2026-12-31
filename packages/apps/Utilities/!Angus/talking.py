@@ -10,6 +10,7 @@ import actions
 import anguslib as a
 import changes
 import record
+import within
 import ossys
 from ossys import localmodel, wimp
 
@@ -17,6 +18,9 @@ ENDS = {"length": "The answer stopped here, at the most it may have. Ask Angus t
         "refused": "The model declined to answer this.", "stopped": "Stopped.",
         "actions": "Angus stopped here, as it was not to go on. Ask it to go on if there is more to do.",
         "refusals": "You said no twice, so Angus stopped here. Tell it what you want instead.",
+        "said-no": "You said no, so Angus stopped here. Tell it what you want instead.",
+        "repeated": "OSSys stopped the model here: it asked for the same thing a second time. Ask in other words, or more exactly.",
+        "five": f"OSSys stopped the model here, after {within.MOST} actions: a model inside OSSys may do no more in one answer. Ask it to go on if there is more to do.",
         "budget": "Angus stopped here: today's limit of tokens is reached."}
 TOLD_EVERY = 60     # seconds between two notices that a question waits, while OSSys is in view
 
@@ -36,9 +40,12 @@ class Work(threading.Thread):
         super().__init__(daemon=True)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
-        self.actions = actions.Actions(app.desk, app.record, app.mine, app.choices, self.halt.is_set, model.who, kept=app.kept,
+        kind = actions.Actions if isinstance(model, a.Provider) else within.Few if model.acts() else None
+        self.actions = kind and kind(app.desk, app.record, app.mine, app.choices, self.halt.is_set, app.giving(), kept=app.kept,
                                        session=app.session, private=actions.holds(talk.messages), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or () if f["path"]},
-                                       changed=self.moved, waiting=self.waits, model=model, left=lambda: budget) if isinstance(model, a.Provider) else None
+                                       changed=self.moved, waiting=self.waits, model=model, left=lambda: budget)
+        if kind is within.Few:
+            self.actions.heard(talk.messages)
 
     def did(self):
         return list(self.actions.done) if self.actions else []
@@ -312,7 +319,17 @@ class Talker:
             self.inside.close()
             self.inside = None
         self.inside = self.inside or a.Inside(path)
+        self.inside.instructions = within.INSTRUCTIONS if self.may_act() else ""
         return self.inside
+
+    ACTS = True      # whether a model inside OSSys may be offered its actions here at all
+
+    def may_act(self):
+        """Whether the model inside OSSys is offered its five actions: only one that did well enough, and only while Configure says so."""
+        try:
+            return self.ACTS and localmodel.chosen().acts and self.choices().get("inside-acts") is True
+        except (LookupError, ossys.Error, ossys.CallError):
+            return False
 
     def lacking(self):
         """The model to download first, None if it is here. (The answer to the question is used up.)"""
@@ -374,9 +391,11 @@ class Talker:
         if result["end"] == "failed":
             self.why[work.talk.name] = result["why"]
         did, steps = work.did(), work.actions.plan.ended(result["end"]) if work.actions else []
+        if within.nothing(result, work):
+            result["nothing"] = True
         self.ended(work, result, steps)
         if result["text"].strip() or did or steps or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note"))) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing"))) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
                 if work.actions and work.actions.before:

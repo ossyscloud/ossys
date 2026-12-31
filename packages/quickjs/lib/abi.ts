@@ -1336,7 +1336,7 @@ export interface ModelRule {
   asking: ModelAsking;
 }
 
-/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `confine-commands`: that commands are confined. As shipped on; safe: on. - `ask-...`: a `rule` as it was before 0.4: on unless it is `never`. Set on, it is as shipped, or `once` where that is `never`. */
+/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `confine-commands`: that commands are confined. As shipped on; safe: on. - `inside-acts`: a model inside OSSys, one of those that can, may look in folders, read files and open things (ADR 0194). As shipped on; safe: off. - `ask-...`: a `rule` as it was before 0.4: on unless it is `never`. Set on, it is as shipped, or `once` where that is `never`. */
 export interface ModelChoice {
   name: string;
   on: boolean;

@@ -11,7 +11,7 @@ requests (ossys:model/asker, granted to this application alone). Configure's Ang
   converse        one question to its answer: tried again where that may help, a long conversation cut
 
 A conversation is a list of messages, {"role": "user" | "assistant", "text", "at", ...}: with "files" where the user showed
-some, "did" where the model did something (actions.py, ADR 0171), and "plan" where it had one (plan.py). The model inside OSSys is offered no tools.
+some, "did" where the model did something (actions.py, ADR 0171), and "plan" where it had one (plan.py). Of the models inside OSSys some are offered five tools (within.py, ADR 0194), the rest none.
 """
 
 import html
@@ -49,6 +49,7 @@ ACTING = ("You are Angus, the assistant of OSSys, an operating system that runs 
 LIST_MOST = 20_000      # characters of changes that one question may be about
 SENT_MOST = 60_000      # characters of a conversation sent at once, about 15,000 tokens: older messages are left out
 REQUEST_MOST = 6_000_000    # bytes of a request, pictures and all: as much as the Net module takes
+KEPT_FREE = 900         # tokens the model inside OSSys keeps for its answer and for the words round what it is given
 PART = 900_000          # of them in one call, which holds 1 MiB
 ANSWER_MOST = 16_000    # tokens an answer may have, where the provider is told
 WAITS = (1, 3, 8)       # seconds before each new try
@@ -817,9 +818,23 @@ class Inside:
     def __init__(self, path):
         self.path, self.talk, self.busy, self.lock = path, None, False, threading.Lock()
         self.on, self.state, self.lost, self.note, self.tell = None, None, False, "", lambda note: None
+        self.instructions, self.spent, self.resting = "", 0, False     # (`instructions`: those for a model that is offered tools; "": it is not)
 
     def acts(self):
-        return False
+        return self.instructions != ""
+
+    def holds(self):
+        """The tokens it is to hold: more where files are to be read, and what they were is kept beside the tools."""
+        return localmodel.HOLDS_ACTING if self.acts() else localmodel.HOLDS
+
+    def fits(self, text):
+        """How many characters of a text there is room for now, beside what has been read and an answer."""
+        with self.lock:
+            talk = self.talk
+            if not talk:
+                return 0
+            talk.write({"fit": text, "tokens": max(0, talk.holds - self.spent - KEPT_FREE)})
+            return min(len(text), talk.line()["fits"])
 
     @staticmethod
     def pictureless():
@@ -839,7 +854,7 @@ class Inside:
         self.lost, self.state = False, None
         try:
             self.on = localmodel.conditions(self.path)
-            tested = localmodel.test(self.path, self.on, self.tell, stop.is_set, self.hold)
+            tested = localmodel.test(self.path, self.on, self.tell, stop.is_set, self.hold, self.holds())
         except (localmodel.Broken, OSError) as e:
             self.close()
             raise self.failed(e) from None
@@ -853,7 +868,8 @@ class Inside:
 
     def ready(self, stop):
         """Has the model in memory, by what should do it now."""
-        state = tuple(map(localmodel.option, ("system.power", localmodel.TICK, localmodel.CHOICE)))
+        self.resting = False
+        state = (*map(localmodel.option, ("system.power", localmodel.TICK, localmodel.CHOICE)), self.holds())
         if self.talk and self.talk.alive() and state == self.state:
             return
         want, card, power = state[2], False, ""
@@ -867,10 +883,10 @@ class Inside:
                     raise Stopped
                 self.note = self.after(tested)
             card = localmodel.decide(tested, want)
-        if not (self.talk and self.talk.alive() and self.talk.card == card and (not card or self.talk.power == power)):
+        if not (self.talk and self.talk.alive() and self.talk.card == card and self.talk.holds == self.holds() and (not card or self.talk.power == power)):
             self.tell("Reading the model into memory...")
             self.close()
-            self.hold(localmodel.Talk(self.path, card, power))
+            self.hold(localmodel.Talk(self.path, card, power, holds=self.holds()))
             if stop.is_set():
                 raise Stopped
             self.talk.line()
@@ -897,7 +913,7 @@ class Inside:
         while True:
             try:
                 self.ready(stop)
-                return self.answer(messages, take, stop, "".join(said))
+                return self.answer(messages, take, stop, "".join(said), steps, tools)
             except localmodel.Broken as e:
                 card = self.talk is not None and self.talk.card
                 self.close()
@@ -912,33 +928,51 @@ class Inside:
                 self.note = "The graphics card failed during this answer, so the processor went on with it. It is used from now on, until you test the speed again."
                 self.tell("The graphics card failed: going on by the processor...")
 
-    def answer(self, messages, say, stop, begun):
+    def said(self, messages, steps, tools):
+        """What the model is to read: the instructions, the conversation, and what this answer did so far."""
+        out = [{"role": "system", "content": self.instructions if tools else SYSTEM}]
+        out += [{"role": m["role"], "content": m["content"] + ("\n\n(You are not given the pictures: you take words alone.)" if m.get("pictures") else "")} for m in messages]
+        for s in steps:
+            out.append({"role": "assistant", "content": s["said"], "calls": [{"id": i, "name": n, "arguments": json.dumps(args_of(g))} for i, n, g in s["calls"]]})
+            out += [{"role": "tool", "id": i, "name": n, "content": text} for (i, n, _), (text, _) in zip(s["calls"], s["results"])]
+        return out
+
+    def answer(self, messages, say, stop, begun, steps=(), tools=()):
         with self.lock:
             self.busy = True
-            self.talk.write({"messages": [{"role": "system", "content": SYSTEM}, *({"role": m["role"], "content": m["content"] + ("\n\n(You are not given the pictures: you take words alone.)" if m.get("pictures") else "")} for m in messages)], **({"begun": begun} if begun else {})})
+            self.talk.write({"messages": self.said(messages, steps, tools), **({"begun": begun} if begun else {}), **({"tools": [{"name": n, "description": d, "parameters": p} for n, d, p in tools]} if tools else {})})
             if stop.is_set():
                 self.talk.write({})
+        words = []
         try:
             while True:
                 said = self.talk.line()
+                self.spent = said.get("in", 0) + said.get("out", 0)
                 if "text" in said:
+                    words.append(said["text"])
                     say(said["text"])
+                elif said.get("done") == "calls":
+                    # (Ids of nine letters and digits, the only kind that every template takes.)
+                    calls = [(f"call{len(steps):02d}{n:03d}", str(c["name"]), str(c["arguments"])) for n, c in enumerate(said["calls"])]
+                    return {"end": "tools", "used": 0, "calls": calls, "said": begun + "".join(words)}
+                elif said.get("done") == "unread":
+                    raise Failure("The model asked for something in a way that could not be read. Try again, or ask in other words.")
                 elif said.get("done") == "stopped":
                     raise Stopped
                 elif "done" in said:
                     return {"end": said["done"], "used": 0}
                 else:
-                    raise Failure("That is too long for the model inside OSSys, which holds about 2,500 words at a time.", long=True)
+                    raise Failure("That is too long for the model inside OSSys, which holds about {:,} words at a time.".format(self.talk.holds * 5 // 8 // 500 * 500), long=True)
         finally:
             with self.lock:
-                self.busy = False
+                self.busy, self.resting = False, True
 
     def halt(self):
         with self.lock:
             talk = self.talk
             if talk and self.busy:
                 talk.write({})
-            elif talk:
+            elif talk and not self.resting:
                 # (Still reading the model into memory, or testing it: that is given up by ending it.)
                 talk.process.kill()
 
@@ -962,7 +996,7 @@ class Off:
 def converse(model, messages, say, stop, actions=None, budget=None):
     """Answers the last of `messages`. Returns {"text", "end", "left_out", "used", "why", "unable"}: `end` is "stop", "length",
     "refused", "stopped" (by the user), "failed" (`why` is then the Failure), "actions" (as many as may be done, and the user has not said to go on),
-    "refusals" (the user said no twice) or "budget"; `text` is what came, all the same. `actions` (actions.Actions; None: talk alone): the tools the model is
+    "refusals" (the user said no twice), "budget", or one of within.py's; `text` is what came, all the same. `actions` (actions.Actions; None: talk alone): the tools the model is
     offered; what it asks for is done, or refused, there, and it is asked again with what came of it. `budget`: the tokens
     left today, looked at before each request after the first. `unable`: it was found not to take tools."""
     text, most, tries, left_out, used, sent, steps, unable, start = [], SENT_MOST, 0, 0, 0, [], [], False, 0
@@ -1009,7 +1043,8 @@ def converse(model, messages, say, stop, actions=None, budget=None):
                 return result(actions.over() if tools else "actions")
             if budget is not None and used >= budget:
                 return result("budget")
-            actions.sending(model.who)
+            if not isinstance(model, Inside):
+                actions.sending(model.who)
         except Stopped:
             return result("stopped")
         except Failure as e:

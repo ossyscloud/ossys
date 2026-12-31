@@ -56,7 +56,7 @@ const RECORD_GIVEN = 200, WHAT_MOST = 1200, SENT_MOST = 200;
 const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0, key: null };
 
 /** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
-const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-titles": { shipped: true, safe: false }, "confine-commands": { shipped: true, safe: true } };
+const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-titles": { shipped: true, safe: false }, "confine-commands": { shipped: true, safe: true }, "inside-acts": { shipped: true, safe: false } };
 /** When each kind of action asks first, as shipped (ADR 0179 has the reasons). What cannot be read is `always`. */
 const RULES: Record<string, ModelAsking> = {
   "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once", "ask-open-addresses": "always",

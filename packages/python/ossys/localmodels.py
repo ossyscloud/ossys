@@ -7,6 +7,7 @@ import sys
 MODELS = "/var/cache/models"  # where: the browser's own storage, not /home, which may be in Dropbox (ADR 0165)
 APACHE = "Apache-2.0: anyone may use it, for any purpose"
 UNSURE = " It can be wrong, and cannot use your files."
+ACTS = " It can be wrong. In Angus it can look in folders, read files and open things, when you ask."
 
 
 class Model:
@@ -14,15 +15,15 @@ class Model:
     (llama.cpp's WebGPU shaders multiply matrices in 16-bit numbers, the greatest 65,504: what a model multiplies has to be measured,
     over many texts, before a card can be trusted with it, ADR 0167); "" where nothing need. `needs`: MiB measured while it answers,
     8,192 tokens held. `converted`: who made the file, where not the maker. `plain`: put by `ask` as it always was, without a
-    system message and without the template's own."""
+    system message and without the template's own. `acts`: whether Angus lets it look in folders, read files and open things (ADR 0194: those that did well enough)."""
 
-    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, keep="", converted="", plain=False):
-        self.choice, self.title, self.maker, self.line, self.size, self.sha256 = choice, title, maker, line + UNSURE, size, sha256
+    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, keep="", converted="", plain=False, acts=False):
+        self.choice, self.title, self.maker, self.line, self.size, self.sha256 = choice, title, maker, line + (ACTS if acts else UNSURE), size, sha256
         self.memory, self.needs, self.keep, self.converted, self.plain = memory, needs, keep, converted, plain
         self.name, self.url = file, f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
         self.path, self.gb = f"{MODELS}/{file}", f"{size / 1e9:.2f} GB".replace("0 GB", " GB")
         self.by = f"made by {maker}{f'; the file converted by {converted}' if converted else ''}"
-        self.about = about
+        self.about, self.acts = about, acts
 
     @property
     def facts(self):
@@ -50,7 +51,7 @@ OFFERED = [
     Model("larger", "Granite 4.1 3B", "IBM", "3.4 billion parameters; English and eleven other languages",
           "Better than Granite 4.0 1B at sums, dates and reasoning, and about half as fast.",
           "ibm-granite/granite-4.1-3b-GGUF", "ab4701481089b58a082ef63cc1cee738887293ff", "granite-4.1-3b-Q4_K_M.gguf",
-          2099501664, "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29", "2.5 to 3 GB", 2800, r"blk\.6\.ffn_down", plain=True),
+          2099501664, "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29", "2.5 to 3 GB", 2800, r"blk\.6\.ffn_down", plain=True, acts=True),
     Model("qwen3.5-2b", "Qwen3.5 2B", "Alibaba's Qwen team", "2 billion parameters; many languages",
           "Quick and light: good for short questions and rewording, weak at programming.",
           "unsloth/Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf",
@@ -62,7 +63,7 @@ OFFERED = [
     Model("qwen3.5-4b", "Qwen3.5 4B", "Alibaba's Qwen team", "4 billion parameters; many languages",
           "The most careful answers of these. It reads a little slower than Granite 4.1 3B.",
           "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523", "Qwen3.5-4B-Q4_K_M.gguf",
-          2740937888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "3.3 to 4 GB", 3340, converted="Unsloth"),
+          2740937888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "3.3 to 4 GB", 3340, converted="Unsloth", acts=True),
     Model("gemma-4-e2b", "Gemma 4 E2B", "Google DeepMind", "2 billion parameters at work at a time; many languages",
           "Reads long texts the fastest of these by far.",
           "ggml-org/gemma-4-E2B-it-GGUF", "2a8538c2e2d4687953a86c422c7c623cfd022880", "gemma-4-E2B-it-Q4_0.gguf",

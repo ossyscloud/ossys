@@ -94,6 +94,8 @@ class Angus(talking.Talker):
             out.append("This conversation is long: its oldest messages were not sent with this question.")
         if result.get("unable"):
             out.append("This model could only talk: by the way Angus asks it, it does not take actions.")
+        if result.get("nothing"):
+            out.append(talking.within.NOTHING)
         if isinstance(result.get("note"), str):
             out.append(result["note"])
         if result["end"] in talking.ENDS:
@@ -228,6 +230,9 @@ class Talk(Angus):
 
 class Once(Angus):
     """One question, given to the command."""
+
+    # (Any program may start it so and read the answer, and nobody is asked before a model inside OSSys: so that one only talks here.)
+    ACTS = False
 
     def __init__(self):
         super().__init__()

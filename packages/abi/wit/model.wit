@@ -81,6 +81,7 @@ interface types {
   /// read is given as the safe choice. The names:
   /// - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off.
   /// - `confine-commands`: that commands are confined. As shipped on; safe: on.
+  /// - `inside-acts`: a model inside OSSys, one of those that can, may look in folders, read files and open things (ADR 0194). As shipped on; safe: off.
   /// - `ask-...`: a `rule` as it was before 0.4: on unless it is `never`. Set on, it is as shipped, or `once` where that is `never`.
   record choice {
     name: string,

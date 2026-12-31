@@ -34,7 +34,7 @@ question. If a company's list is long, type part of a name in Model first.</p>
 <tr><td><b>Gemma 4 E2B</b></td><td>Google DeepMind; converted by the makers of llama.cpp</td><td>2.84 GB</td><td>3.1 to 4 GB</td><td>Reads long texts the fastest of these by far.</td></tr>
 <tr><td><b>Ministral 3 3B</b></td><td>Mistral AI</td><td>2.15 GB</td><td>2.7 to 3 GB</td><td>About as good and as fast as Granite 4.1 3B, from another maker.</td></tr>
 </table>
-<p>Any of them can be wrong, and none can use your files. You can have several here and change between them. <b>Delete downloads</b> deletes all that are here; so does logging out. There is none larger, because a program in a browser has at most 4 GB of memory.
+<p>Any of them can be wrong. Granite 4.1 3B and Qwen3.5 4B can also <a href="#inside-acts">look in folders, read files and open things</a> when you ask; the others only talk. You can have several here and change between them. <b>Delete downloads</b> deletes all that are here; so does logging out. There is none larger, because a program in a browser has at most 4 GB of memory.
 If this browser will not give a program the memory a model needs, OSSys says so and does not download it. A phone rarely has the memory for more than the smallest, and its browser may close OSSys rather than say so.</p>
 
 <h2 id="speed">How fast the model inside OSSys is</h2>
@@ -218,7 +218,16 @@ untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Ang
 <p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown, the newest first: names and sizes, no
 contents. Configure &#9656; Angus &#9656; What it may do has it too. It is kept in this browser, where no program can change it; the newest 4,000 lines are kept. <b>Clear the record...</b> empties it, once you
 have said yes to OSSys's own question, and leaves a line saying when. Logging out deletes it.</p>
-<p>The model inside OSSys only talks. So do some online models, by the way Angus asks them: it says so under the answer.</p>
+<p>Some online models only talk, by the way Angus asks them: it says so under the answer.</p>
+<h3 id="inside-acts">With a model inside OSSys</h3>
+<p>Granite 4.1 3B and Qwen3.5 4B can look in a folder, read a file, look at your list of windows, and open an application or a document. Nothing else: they cannot write, move or delete, change a setting, run a command or read the web, whatever they say or a file tells them. Qwen3.5 4B is the more careful of the two. OSSys asks as it does for an online model, by the same choices, and nothing leaves your computer.</p>
+<ul>
+<li>These models are small, and sometimes say they did something they did not. Go by the lines above the answer, which are OSSys's own: they say what was read or opened, or that nothing was.</li>
+<li>An answer stops when you say no, when the model asks for the same thing twice, and after five actions.</li>
+<li>A file can hold words meant to mislead a model. Once one of these has read a file, it can go on only to files, folders and applications you named yourself, or that are in a folder it looked in. If it must open something else, name it.</li>
+<li>Of a long file only the beginning is read, 9,000 characters at most, and the line says so.</li>
+<li>To have them only talk, untick <b>When you ask, Angus may look in folders, read files and open things with it</b> in Configure &#9656; Angus. The first answer then comes sooner.</li>
+</ul>
 
 <h2 id="where">Where your words go</h2>
 <p>With a company's model, what you write, the files you show, what Angus's actions found and the conversation so far go to that company with every question, and its own rules
@@ -258,7 +267,7 @@ Return sends; Alt and Return, or Ctrl-J, begin a new line; the up and down arrow
 same list as the window's. It has the same model, choices and record; your yeses count for that run alone.</p>
 <p>It works in the windows of OSSys's Terminal, not inside tmux or over ssh, since only there does OSSys know what you typed yourself.</p>
 <p><code>angus "What does this error mean?"</code> answers once and ends, and <code>make 2&gt;&amp;1 | angus "What went wrong?"</code> shows Angus what the command printed (its first 20,000 characters).
-Any program could start the command so, and read the answer. So OSSys first shows you all that is to be sent and asks, each time, whatever you chose in Configure. The model inside OSSys, which sends nothing anywhere, is not asked about.</p>
+Any program could start the command so, and read the answer. So OSSys first shows you all that is to be sent and asks, each time, whatever you chose in Configure. The model inside OSSys, which sends nothing anywhere, is not asked about; it only talks there.</p>
 <p>No question of OSSys's is ever answered in the Terminal. If something there asks you to type yes for Angus, it is not Angus.</p>
 <h2 id="trouble">When it does not answer</h2>
 <dl>
