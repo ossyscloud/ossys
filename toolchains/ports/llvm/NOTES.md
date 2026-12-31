@@ -675,3 +675,17 @@ idle, and spends a quarter of the processor time of 10 or 200 ms on regions a li
 not care. So `patches/ossys.patch` makes 1 ms the default for wasm32 (`KMP_DEFAULT_BLOCKTIME`); `KMP_BLOCKTIME` in the
 environment still sets it (checked: the "default" runs match 1 ms). The recipe unpacks the source again when its
 patches change (`.unpacked` holds their hash).
+
+## Fortran's loops on the graphics card (31 Dec 2026)
+
+`offload/` holds the pass (`flang-offload.cpp`), its runtime (`ossys_offload.c`) and the arithmetic in WGSL; the design is ADR 0195
+and the description `docs/ref/ports.md`. For whoever takes it to LLVM 24:
+
+- flang's FIR for an assumed-shape array's map does not read back in its ordinary form. In MLIR's generic form
+  (`-mmlir --mlir-print-op-generic -mmlir --mlir-print-debuginfo`) every form tried does, with the lines kept. The pass takes it at `-emit-fir`,
+  before flang lowers the directives.
+- Only the dialects the pass meets are registered: all of flang's made the program 24 MB before `wasm-opt`, against 17 MB.
+- `OSSYS_OFFLOAD_KEEP=1` leaves the FIR before and after beside the object; `flang-offload --pass in.mlir out.mlir [single]` runs the pass alone.
+- `libm`'s tables (`__exp_data`, `__log_data`, `__pow_log_data`) are musl's hidden symbols: a new musl that changes their layout needs `exp.wgsl`,
+  `log.wgsl` and `pow.wgsl` looked at, which `test/offload.f90` shows.
+- `lastprivate` on a target loop is refused by flang itself ("not yet implemented").

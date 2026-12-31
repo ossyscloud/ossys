@@ -17,6 +17,8 @@
 //     such a program is linked with threads whether or not -pthread was given, and every program with
 //     threads is given -lomp (lib/threads/libomp.a, toolchains/ports/openmp; an archive, so nothing is taken
 //     from it unless the program calls it), and a Fortran one flang-rt's threaded flavour (lib/flang/threads).
+//   - Loops for the graphics card (flang -foffload=webgpu): an object with them names ossys_offload_*. Such a
+//     program is linked with threads, libossys_offload.a (offload/) and libwebgpu.a.
 //     The objects must have been compiled with atomics, which no linker can make up: clang.cfg and flang.cfg
 //     give every compile atomics and bulk memory, so objects made inside OSSys have them; an object made
 //     elsewhere without them (ossys-cc without -pthread) is refused by wasm-ld, and ossys-ld then says so.
@@ -107,16 +109,17 @@ static void add_arg(const char *arg) {
   free(text);
 }
 
-// What an object names: the exception tag (THROWS), OpenMP's runtime (OPENMP).
-enum { THROWS = 1, OPENMP = 2 };
+// What an object names: the exception tag (THROWS), OpenMP's runtime (OPENMP), that of loops for the graphics card (OFFLOAD).
+enum { THROWS = 1, OPENMP = 2, OFFLOAD = 4 };
 static int names(const char *path) {
   if (!ends_with(path, ".o") && !ends_with(path, ".obj")) return 0;
   size_t size;
   unsigned char *b = slurp(path, &size);
   if (!b) return 0;
-  static const char tag[] = "__cpp_exception", kmpc[] = "__kmpc_";
+  static const char tag[] = "__cpp_exception", kmpc[] = "__kmpc_", offload[] = "ossys_offload_";
   int found = 0;
-  for (size_t i = 0; found != (THROWS | OPENMP) && i + sizeof kmpc - 1 <= size; i++) {
+  for (size_t i = 0; found != (THROWS | OPENMP | OFFLOAD) && i + sizeof kmpc - 1 <= size; i++) {
+    if (b[i] == 'o' && i + sizeof offload - 1 <= size && memcmp(b + i, offload, sizeof offload - 1) == 0) found |= OFFLOAD;
     if (b[i] != '_' || b[i + 1] != '_') continue;
     if (i + sizeof tag - 1 <= size && memcmp(b + i, tag, sizeof tag - 1) == 0) found |= THROWS;
     else if (memcmp(b + i, kmpc, sizeof kmpc - 1) == 0) found |= OPENMP;
@@ -228,26 +231,27 @@ int main(int argc, char **argv) {
 
   add_word("wasm-ld");
   for (int i = 1; i < argc; i++) add_arg(argv[i]);
-  int threads = 0, eh = 0, openmp = 0, asked = 0;
+  int threads = 0, eh = 0, openmp = 0, offload = 0, asked = 0;
   const char *out = "a.out";
   for (int i = 1; i < nwords; i++) {
     if (strcmp(words[i], "--shared-memory") == 0) threads = asked = 1;
     else if (strcmp(words[i], "-o") == 0 && i + 1 < nwords) out = words[i + 1];
-    else if (words[i][0] != '-' && (!eh || !openmp)) {
+    else if (words[i][0] != '-' && (!eh || !openmp || !offload)) {
       int found = names(words[i]);
       eh |= found & THROWS;
       openmp |= (found & OPENMP) != 0;
+      offload |= (found & OFFLOAD) != 0;
     }
   }
-  // (OpenMP's threads are threads.)
-  if (openmp) threads = 1;
+  // (OpenMP's threads are threads, and WebGPU's helper is one.)
+  if (openmp || offload) threads = 1;
   if (!threads && !eh) {
     execv(ld, words);
     fprintf(stderr, "ossys-ld: cannot run %s: %s\n", ld, strerror(errno));
     return 1;
   }
 
-  char **args = calloc(2 * nwords + 10, sizeof *args);
+  char **args = calloc(2 * nwords + 14, sizeof *args);
   int n = 0;
   const char *flavour = threads ? "/threads" : "";
   for (int i = 0; i < nwords; i++) {
@@ -271,6 +275,7 @@ int main(int argc, char **argv) {
   if (threads) {
     if (!asked) args[n++] = "--shared-memory";
     args[n++] = "-lomp";
+    if (offload) { args[n++] = "-lossys_offload"; args[n++] = "-lwebgpu"; args[n++] = "-lm"; }
     args[n++] = "--import-memory";
     args[n++] = "--max-memory=4294967296";
     args[n++] = "--export=__tls_base";
