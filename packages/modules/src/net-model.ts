@@ -16,7 +16,7 @@
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
-import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
+import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRequestImpl, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
 import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
@@ -32,6 +32,8 @@ const ANTHROPIC_VERSION = "2026-10-21";
 const HEAD_MS = 120_000;
 const READ_MOST = 256 * 1024;
 const KEY_MOST = 4096;
+/** Bytes of a request, pictures and all: more than one call holds, so a long one comes in parts (`begin`, ADR 0185). */
+const BODY_MOST = 6_000_000;
 
 /** What is kept: the settings as they are, and the key sealed for the address. */
 export interface Kept {
@@ -330,7 +332,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     net.refresh();
     if (!port || net.config.mode === "Off") return err("network-off");
     const body = bodyFor(k);
-    if (body.length > 1 << 20) return err("too-large");
+    if (body.length > BODY_MOST) return err("too-large");
     let secret: Uint8Array | null;
     try { secret = await open(k); } catch { return err("unreadable"); }
     const url = new URL(k.address + path(k));
@@ -493,6 +495,25 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     models: (caller: Caller) => request("GET", (k) => (k.provider === "anthropic" ? "/models?limit=1000" : "/models"), () => new Uint8Array(0), caller),
     test: (caller: Caller) => request("POST", asking, (k) => utf8.encode(JSON.stringify({ model: k.model, messages: [{ role: "user", content: "Say OK." }], ...(k.provider === "anthropic" ? { max_tokens: 64 } : {}), ...(k.provider === "openai" ? { store: false } : {}) })), caller),
     ask: (body: Uint8Array, caller: Caller) => request("POST", asking, () => body, caller),
+    begin: (): ModelRequestImpl => {
+      let parts: Uint8Array[] = [], size = 0;
+      return {
+        async add(part: Uint8Array): Promise<Result<void, ModelFailure>> {
+          if ((size += part.length) > BODY_MOST) { parts = []; return err("too-large"); }
+          parts.push(part.slice());
+          return ok(undefined);
+        },
+        async ask(caller: Caller) {
+          if (size > BODY_MOST) return err("too-large");
+          const body = new Uint8Array(size);
+          parts.reduce((at, p) => { body.set(p, at); return at + p.length; }, 0);
+          parts = [];
+          size = 0;
+          return body.length ? request("POST", asking, () => body, caller) : err("too-large");
+        },
+        drop() { parts = []; },
+      };
+    },
   };
 }
 

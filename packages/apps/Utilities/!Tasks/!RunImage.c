@@ -780,6 +780,17 @@ static void new_task(const char *line) {
   box(strcmp(why, "not-found") ? text("Could not run '%s': %s.", argv[0], why) : text("Could not run '%s': '%s' not found.", argv[0], argv[0]), false);
 }
 
+/* The Ask bar (ADR 0187) is a window of Angus's: of the Angus that runs, else of one started for it, which nothing is until the key is
+   first pressed. (Pressed again while that one starts, it is on its way.) */
+static void ask_bar(void) {
+  static time_t started;
+  bool taken = false;
+  if (ossys_desktop_wimp_offer_file(ossys_wimp(), "angus:ask", "angus-app", &taken) == 0 && taken) return;
+  if (started && time(NULL) - started < 10) return;
+  started = time(NULL);
+  new_task("/bin/python /apps/Utilities/!Angus/!RunImage.py --ask");
+}
+
 static void show_menu(const char *title, ossys_desktop_menu_entry_t *entries, uint32_t n) {
   if (ossys_desktop_wimp_show_menu(ossys_wimp(), title, (ossys_desktop_menu_entry_list_t){ entries, n }, NULL)) complain("menu");
 }
@@ -1089,6 +1100,7 @@ static void handle(const ossys_desktop_event_t *e) {
       break;
     case OSSYS_DESKTOP_EVENT_KIND_HOTKEY:
       if (!strcmp(e->text, "shutdown")) shutdown_asked();
+      else if (!strcmp(e->text, "ask")) ask_bar();
       /* The user is leaving the page (a reload, Back, or the tab closed and then kept: "leaving <how> <mark>"), with
          Ask before leaving on: Suspend... is offered, and Leave where the page can still go on its way. */
       else if (!strncmp(e->text, "leaving ", 8)) {

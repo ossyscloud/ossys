@@ -43,7 +43,7 @@
       "purpose": "Text editor",
       "author": "OSSys",
       "licence": "BSD-3-Clause",
-      "version": "0.9.0",
+      "version": "0.11.0",
       "sprite": "!edit"
     },
     "quit": {
@@ -91,6 +91,50 @@
           "name": "display",
           "text": "Display",
           "submenu": "display"
+        }
+      ]
+    },
+    "menu-angus": {
+      "class": "Menu",
+      "title": "Edit",
+      "entries": [
+        {
+          "name": "misc",
+          "text": "Misc",
+          "submenu": "misc"
+        },
+        {
+          "name": "save",
+          "text": "Save",
+          "keys": "^S",
+          "event": "save-now"
+        },
+        {
+          "name": "save-as",
+          "text": "Save as",
+          "keys": "F3",
+          "submenu": "saveas"
+        },
+        {
+          "name": "select",
+          "text": "Select",
+          "submenu": "select"
+        },
+        {
+          "name": "edit",
+          "text": "Edit",
+          "submenu": "edit"
+        },
+        {
+          "name": "display",
+          "text": "Display",
+          "submenu": "display",
+          "separator": true
+        },
+        {
+          "name": "ask-angus",
+          "text": "Ask Angus about this",
+          "event": "ask-angus"
         }
       ]
     },

@@ -49,15 +49,53 @@ anywhere.</p>
 <li>If your computer is too slow for it, Angus says so. You can still use it, or choose another model.</li>
 </ul>
 
+<h2 id="bar">The Ask bar</h2>
+<p>Press <b>Ctrl-Shift-Space</b> anywhere on the desktop, type, and press Return. (1Password on Windows uses the same key. To change yours, or have none, go to Configure &#9656; Windows.) Escape closes the bar, and you go on where you were. It needs no model for these, and sends nothing:</p>
+<ul>
+<li><b>An application or a file</b>: <code>edit</code>, <code>letter</code>, <code>~/notes</code>. A file opens in the program for its type. Scripts open in Edit; the bar does not run them.</li>
+<li><b>A setting</b>: <code>zoom 125</code>, <code>bigger text</code>, <code>theme frost</code>, <code>volume 40</code>, <code>mute</code>. The bar shows what it is now and what it will be. To undo it, use <b>Put back...</b> in the menu of Angus's icon.
+Any other setting's name opens Configure where it is.</li>
+<li><b>A sum</b>: <code>12*1.2</code>. Return copies the answer.</li>
+<li><code>find boiler</code> opens Find; <code>help storage</code> opens a help page; <code>go to letter</code> brings a window to the front.</li>
+</ul>
+<p>The bar lists what it can do as you type. The up and down arrows choose another line, and Return does the marked one <b>without asking again</b>, as you chose it. The last line asks Angus and says who would be sent your words. Nothing is sent until you choose it.</p>
+<p>The first time in a session the bar takes a moment to open. You can type at once: the bar keeps what you type.</p>
+<p>LibreOffice uses Ctrl-Shift-Space too, for a space that does not break a line. While that is the bar's key, LibreOffice does not get it.</p>
+
+<h2 id="this">Ask Angus about this</h2>
+<p>Once you have chosen a model, some menus have <b>Ask Angus about this</b>:</p>
+<ul>
+<li><b>Edit</b>: what is selected, or the whole document, with changes you have not saved.</li>
+<li><b>A folder's window</b>: the files you selected, in the menu for the selection.</li>
+<li><b>The Terminal</b>: what is selected, or the end of what the window shows.</li>
+<li><b>The window of a program the Filer started</b>: what it printed. If a program failed, Angus is told how it ended.</li>
+</ul>
+<p>The Ask bar opens and shows what was given, which program gave it, and who would be sent it. <b>See it</b> shows all of it. Type a question and press Return, or just press Return for the one suggested. <b>Nothing is sent before that.</b> Escape throws away what was given.</p>
+<p>You can also drag the icon from a program's <b>Save as</b> onto Angus's window, its icon or the bar. Nothing is saved in your folders by that, and the document still counts as not saved.</p>
+<p>OSSys names the program, not the program itself. "A program of yours" is said of any that OSSys has not checked to be its own; Edit is one of these.
+Angus is told that what was given is not your words, but a model can still be misled by a text, so look at what it then proposes.</p>
+
+<h2 id="use">Using an answer</h2>
+<ul>
+<li><b>Copy</b> copies the answer, or the block of code above the link.</li>
+<li><b>Save...</b> puts up a save box: change the name if you like, and drag the icon to a folder's window or to a program such as Edit. If there is a file of that name, Angus asks before replacing it.</li>
+<li><b>Put in Edit</b> is there when you asked about something from Edit. It goes in place of what you had selected, or at the caret if you gave the whole document, and Edit shows it selected. To take it out, press Edit's window and choose Undo once. If you have changed that part of the document since, nothing is put in and Edit says so.</li>
+<li><b>Named here, and on this computer</b>, under the last answer, lists the files, folders, applications and parts of Configure that it speaks of. Press one to open it. The line says what will be opened, whatever the answer called it, and OSSys asks first where it would ask Angus.</li>
+</ul>
+<p>Nothing in an answer is opened or fetched until you press it, pictures included.</p>
+
 <h2 id="show">Showing it a file</h2>
 <p>Drop a file on Angus's window, press <b>Show a file...</b>, or type its path in your message (<code>~/letter.txt</code>; in quotes
 if there are spaces in it). Angus reads a file only when you do one of these, or say yes when
-<a href="#ask">OSSys asks</a>. An icon dragged straight out of an application is not read: save the file in a folder, then drop it from there. A dropped or chosen file waits for your next message: until
+<a href="#ask">OSSys asks</a>. A dropped or chosen file waits for your next message: until
 then you can look at it or take it out. A path in your
 message is read when you press Send, but only if you typed the whole message. If any of it was pasted, no file is read, since text from
 elsewhere may name a file you did not mean; Angus then says that one was named.</p>
 <ul>
-<li>Text files only. From a PDF, a picture or an office document, copy the words and paste them.</li>
+<li><b>Text files</b>, and <b>PDFs</b> (their words, page by page), <b>office documents</b> (docx, odt, xlsx, ods, pptx, odp: their words and tables) and <b>pictures</b> (JPEG, PNG, GIF, WebP, BMP, TIFF).</li>
+<li>Save an older Word, Excel or PowerPoint file (doc, xls, ppt) as a newer one first, a photograph in HEIC or AVIF as a JPEG, and a file with a password without it.</li>
+<li>From an office document Angus is not given the pictures, comments, deleted text or speaker's notes.</li>
+<li>Each of these files is read apart from everything else, by a program that has no other file and no network, as a file from elsewhere may be made to do harm.</li>
 <li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys). Of a longer file only the beginning
 goes, and Angus says so.</li>
 <li>Files that keys and passwords are kept in are never read: names that begin with a dot at the top of your home folder, !Boot, and
@@ -67,6 +105,12 @@ an ordinary file is not noticed: look before you show it.</li>
 <p>The conversation has a line for each file: what was read, how much, and to whom it went. Press the line to see exactly what was sent.
 What you showed stays in the conversation, is sent again with each later question in it, and is kept in the conversation's file until you
 delete the conversation.</p>
+<h3 id="pictures">Pictures</h3>
+<p>Angus never sends the picture file itself. It draws a smaller one from it, which has nothing in it of the place, the time or the camera. OSSys shows you that picture and asks: <b>what you see is
+what is sent</b>. Look at it all, corners and backgrounds too, before you press Yes.</p>
+<p>A PDF that was scanned has no words in it. Its first pages, four at most, are given as pictures in the same way.</p>
+<p>Only some models take pictures. The one inside OSSys takes words alone. For the others Angus goes by what the company says of the model, and tells you if it takes none. A picture counts as roughly 1,000 to
+2,000 tokens, with some older models many more; the question says how many. One that would go over today's limit is not sent.</p>
 
 <h2 id="window">Showing it a window</h2>
 <p>Press <b>Show a window...</b> and then press the window, or choose it from the list. With an online model you can also ask "what does this window say?", and OSSys asks you to
@@ -147,6 +191,8 @@ else you chose, and none can be put back. Leave it on.</p>
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
 not Angus's description of it. <b>Read it before you say yes.</b> Its buttons are always <b>No</b> and <b>Yes</b>. Return and Escape mean no. If you say no twice, Angus stops and waits for you.
 A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
+<p>When Angus has several changes to files or settings to make, OSSys may ask about up to twelve <b>in one question</b>. It shows each change whole. Take the tick from any you do not want; Yes makes the others. Scroll to the end first, as Yes waits until you have seen them all.
+Commands, addresses, and files that Angus was not shown and did not make are never in such a list.</p>
 <p>In Configure &#9656; Angus, <b>What it may do...</b> has a choice for each kind of action. Angus cannot change them, and As shipped puts them back.</p>
 <ul>
 <li><b>Don't ask</b>: Angus does it, and the conversation says so. As shipped: looking at and arranging windows, opening simple applications and plain documents.</li>
@@ -203,6 +249,14 @@ home folder (<code>.local/share/angus</code>), kept wherever that is kept, Dropb
 confined cannot see them; other programs of yours can, as they can the rest of your files.</p>
 <p>When a conversation is too long for the model, its oldest messages are left out of what is sent, and the window says so.</p>
 
+<h2 id="terminal">In the Terminal</h2>
+<p>Type <code>angus</code> in a Terminal window for a conversation there: you write at the bottom, and the answers come above and stay in the window's scrollback.
+Return sends; Alt and Return, or Ctrl-J, begin a new line; the up and down arrows bring back what you wrote before. Ctrl-C or Escape stops an answer, and Ctrl-C after that leaves, as does Ctrl-D. Each run is a new conversation, kept in the
+same list as the window's. It has the same model, choices and record; your yeses count for that run alone.</p>
+<p>It works in the windows of OSSys's Terminal, not inside tmux or over ssh, since only there does OSSys know what you typed yourself.</p>
+<p><code>angus "What does this error mean?"</code> answers once and ends, and <code>make 2&gt;&amp;1 | angus "What went wrong?"</code> shows Angus what the command printed (its first 20,000 characters).
+Any program could start the command so, and read the answer. So OSSys first shows you all that is to be sent and asks, each time, whatever you chose in Configure. The model inside OSSys, which sends nothing anywhere, is not asked about.</p>
+<p>No question of OSSys's is ever answered in the Terminal. If something there asks you to type yes for Angus, it is not Angus.</p>
 <h2 id="trouble">When it does not answer</h2>
 <dl>
 <dt>It did not accept the key</dt><dd>Paste the key again. Make sure it belongs to the provider chosen.</dd>

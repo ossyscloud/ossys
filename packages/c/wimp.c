@@ -69,3 +69,25 @@ ossys_handle ossys_choose_file(const char *title, const char *start, const char 
   if (id && ossys_desktop_file_choice_id(choice, id) != 0) *id = 0;
   return choice;
 }
+
+bool ossys_angus_answers(void) {
+  const char *on = "";
+  return ossys_desktop_wimp_get_option(ossys_wimp(), "angus.model", &on) == 0 && !strcmp(on, "on");
+}
+
+bool ossys_ask_angus(const char *about, const char *name, const char *data, size_t len) { return ossys_ask_angus_for(about, name, data, len, NULL); }
+
+bool ossys_ask_angus_for(const char *about, const char *name, const char *data, size_t len, const char *reply) {
+  const size_t most = 262144;
+  bool taken = false;
+  if (len > most) {
+    /* (Cut between two characters.) */
+    len = most;
+    while (len > 0 && ((unsigned char)data[len] & 0xC0) == 0x80) len--;
+  }
+  const ossys_bytes given = { (uint8_t *)data, (uint32_t)len };
+  if ((reply ? ossys_desktop_wimp_hand_for_reply(ossys_wimp(), "angus", about, name, given, reply, &taken, NULL) : ossys_desktop_wimp_hand(ossys_wimp(), "angus", about, name, given, &taken, NULL)) != 0) return false;
+  if (taken) return true;
+  const char *const argv[] = { "/bin/python", "/apps/Utilities/!Angus/!RunImage.py", "--handed", NULL };
+  return ossys_start(argv, "/home", true, NULL) == 0;
+}

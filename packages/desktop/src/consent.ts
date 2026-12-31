@@ -12,8 +12,8 @@
 //    count only half a second after the last key, so that what was being typed answers nothing.
 import { element } from "./dom.ts";
 
-/** A question as the Wimp module gives it. `task` "": one of the system's modules asks. `covers`: a yes is to count for this until its asker ends (`lasting`). */
-export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; keyboard: boolean }
+/** A question as the Wimp module gives it. `pictures`: what `show-picture` is about, JPEGs, drawn from the bytes that would be sent. `task` "": one of the system's modules asks. `covers`: a yes is to count for this until its asker ends (`lasting`). `items`: several changes asked about at once (ask-several), and then no kind or details of its own. */
+export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; covers?: string; pictures?: Uint8Array[]; items?: { kind: string; details: [string, string][] }[]; keyboard: boolean }
 
 /** Presses in the first of these milliseconds count for nothing: they were meant for what was there before. */
 const SETTLE_MS = 500;
@@ -79,6 +79,12 @@ const KINDS: Record<string, Words> = {
   // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
   "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]],
     note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
+  // (The interface's own method, as it alone takes pictures: ADR 0185.)
+  "show-picture": { ask: "Let Angus see this picture?", details: [["path", "File"], ["size", "What is sent"], ["to", ""]],
+    note: (d) => `What you see here, and nothing else of the file, will be sent to ${d.to}: it was made smaller and drawn anew, so that no note of the place, the time or the camera is in it.` },
+  // (Whatever is chosen in Configure: the words may be another program's, and so may be who reads the answer. ADR 0183.)
+  "ask-model": { ask: "Send this question to a model?", details: [["question", "Question"], ["text", "What goes with it"], ["to", ""]], shows: { text: { none: "Nothing" } },
+    note: (d) => `The command angus was started with this question. If you did not start it, say no: another program did, and it can read the answer.\nYes sends all that is shown here to ${d.to}, with your key.` },
   "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when." },
   "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this." },
 };
@@ -92,11 +98,12 @@ const site = (says: string) => (d: Record<string, string>): Lasts | null => {
   return at && { covers: at.origin, says: `${says} of this site, ${at.host}. A long or unusual address there is asked about again` };
 };
 const kept = (d: Record<string, string>): Lasts | null => (d.later === "no" ? { covers: d.path!, says: "change this one file again. It is shown in the conversation each time" } : null);
+const reading = (d: Record<string, string>): Lasts => {
+  const folder = d.path!.slice(0, d.path!.lastIndexOf("/"));
+  return /^\/[^/]+\/[^/]/.test(folder) && !d.path!.includes("/.") ? beneath(folder) : { covers: d.path!, says: "read this one file again" };
+};
 const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
-  "read-file": (d) => {
-    const folder = d.path!.slice(0, d.path!.lastIndexOf("/"));
-    return /^\/[^/]+\/[^/]/.test(folder) && !d.path!.includes("/.") ? beneath(folder) : { covers: d.path!, says: "read this one file again" };
-  },
+  "read-file": reading, "show-picture": reading,
   "list-folder": (d) => (d.path === "/" ? null : d.path!.includes("/.") ? { covers: d.path!, says: "see the names in this one folder again" } : beneath(d.path!)),
   "read-page": site("read 20 more pages"), "open-address": site("open 20 more pages"),
   "look-at-windows": () => ({ covers: "all", says: "look at the list again" }), "arrange-windows": () => ({ covers: "all", says: "arrange your windows again, in any way" }),
@@ -111,7 +118,7 @@ const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `text` and `change` have lines of their own. */
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `question`, `text` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
   const out: { text: string; code: boolean }[] = [];
   const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
@@ -138,6 +145,7 @@ export function addressOf(value: string): string | null {
 export function wordsOf(q: Question): { words: Words; details: Record<string, string>; lasts?: string } | null {
   const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
   if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name] || (Object.hasOwn(words.only ?? {}, name) && !words.only![name]!.includes(details[name]))) || q.details.some(([, v]) => v.length > MOST)) return null;
+  if ((q.kind === "show-picture") !== !!q.pictures?.length) return null;
   if (q.kind === "open-address") {
     const href = addressOf(details.address!);
     if (!href) return null;
@@ -148,6 +156,20 @@ export function wordsOf(q: Question): { words: Words; details: Record<string, st
   if (q.covers === undefined) return { words, details };
   const lasts = Object.hasOwn(LASTING, q.kind) ? LASTING[q.kind]!(details) : null;
   return lasts?.covers === q.covers ? { words, details, lasts: `Until Angus quits, yes also lets it ${lasts.says}.` } : null;
+}
+
+/** What may be in a list with one yes (ask-several, ADR 0189), as each is headed there: changes that nothing runs, and that Put back undoes. */
+const LISTED: Record<string, string> = { "change-file": "Change a file", "make-file": "Make a file", "change-setting": "Change a setting" };
+
+/** The changes of a list, or null for one that cannot be asked about at once: with another kind in it, one that something may run, a file or a setting twice, or more than can be judged. */
+export function severalOf(q: Question): { head: string; words: Words; details: Record<string, string> }[] | null {
+  const items = q.items ?? [];
+  if (items.length < 2 || items.length > 12) return null;
+  const all = items.map((i) => (Object.hasOwn(LISTED, i.kind) ? { head: LISTED[i.kind]!, what: wordsOf({ ...q, kind: i.kind, details: i.details, covers: undefined, pictures: undefined }) } : null));
+  if (!all.every((i) => i?.what && (i.what.details.later ?? "no") === "no")) return null;
+  const found = all.map((i) => ({ head: i!.head, words: i!.what!.words, details: i!.what!.details }));
+  if (new Set(found.map((f) => (f.details.path ? `file ${f.details.path}` : `setting ${f.details.setting}`))).size !== found.length) return null;
+  return found.reduce((n, f) => n + (f.details.change?.length ?? 0), 0) > MOST ? null : found;
 }
 
 const SHEET = `
@@ -166,6 +188,11 @@ h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
 .comes { background: #d3f3d3; }
 .where { color: #555; border-top: 1px solid #bbb; }
 .lasts { margin: 0 0 10px; padding: 6px 8px; border-left: 4px solid #b00020; background: #fdeeee; font-weight: 600; overflow-wrap: anywhere; }
+fieldset { margin: 0 0 14px; padding: 8px 12px 2px; border: 1px solid #999; border-radius: 4px; min-width: 0; }
+fieldset.out > :not(.pick) { opacity: .45; }
+.pick { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; font-weight: 600; }
+.pick input { width: 20px; height: 20px; margin: 0; flex: none; }
+.picture { display: block; max-width: 100%; height: auto; margin: 0 auto 10px; border: 1px solid #999; }
 .code { background: #ffd54a; border-radius: 2px; }
 .note { margin: 0 0 10px; white-space: pre-line; }
 .warn { font-weight: 600; color: #b00020; }
@@ -181,12 +208,12 @@ header button:focus-visible { outline-color: #fff; outline-offset: -4px; }
 
 /** The questions' box: one at a time. */
 export class Consent {
-  readonly #answer: (id: number, yes: boolean, also: boolean) => void;
+  readonly #answer: (id: number, yes: boolean, also: boolean, chosen?: boolean[]) => void;
   #host: HTMLElement | null = null;
   #id = 0;
   #done: (() => void) | null = null;
 
-  constructor(answer: (id: number, yes: boolean, also: boolean) => void) { this.#answer = answer; }
+  constructor(answer: (id: number, yes: boolean, also: boolean, chosen?: boolean[]) => void) { this.#answer = answer; }
 
   /** Takes a question from the screen. */
   withdraw(id: number): void { if (this.#host && this.#id === id) this.#close(); }
@@ -200,12 +227,13 @@ export class Consent {
 
   /** `take` takes the keyboard from another's window, and gives what puts it back. `answer`: who hears of it, if not the asker. */
   ask(q: Question, scale: number, take: () => () => void, answer = this.#answer): void {
-    const what = wordsOf(q);
+    const several = q.items ? severalOf(q) : null;
+    const what = several ? { words: { ask: `Make these ${several.length} changes?`, details: [], note: () => "Take the tick from any that is not to be made. Yes makes those that are ticked, and no other." } as Words, details: {} as Record<string, string>, lasts: undefined } : q.items ? null : wordsOf(q);
     if (this.#host || !what) return answer(q.id, false, false);
     const { words, details, lasts } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command || details.text ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${several || details.change || details.command || details.text || q.pictures ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -218,41 +246,65 @@ export class Consent {
     const cross = element("button", "", { type: "button", "aria-label": "No" }, "\u00d7");
     const no = element("button", "no", { type: "button" }, "No"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, "Yes");
     const body = element("div", "body", { tabindex: "0" }, element("h2", "", {}, words.ask));
-    for (const [name, label] of words.details) {
+    const draw = (into: HTMLElement, words: Words, details: Record<string, string>) => { for (const [name, label] of words.details) {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
       // (Each line of a change is a box of its own, coloured by its first character, so that a long one, or one that begins with another's sign, is not taken for two.)
       const warning = name === "change" || name === "command" || name === "address" ? words.warn?.(details) : "";
-      if (warning) body.append(element("p", "note warn", {}, warning));
+      if (warning) into.append(element("p", "note warn", {}, warning));
       if (name === "change") {
         for (const line of details.change!.split("\n")) {
           const row = element("div", `line ${{ "-": "goes", "+": "comes", "@": "where" }[line[0] ?? ""] ?? ""}`.trim());
           for (const piece of shown(line)) row.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
           value.append(row);
         }
-        body.append(element("div", "label", {}, label), value);
+        into.append(element("div", "label", {}, label), value);
         continue;
       }
-      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
-      if (label) body.append(element("div", "label", {}, label));
-      body.append(value);
+      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text" || name === "question")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      if (label) into.append(element("div", "label", {}, label));
+      into.append(value);
+    } };
+    draw(body, words, details);
+    const ticks = (several ?? []).map((s, i) => {
+      const tick = element("input", "", { type: "checkbox" });
+      tick.checked = true;
+      const item = element("fieldset", "", {}, element("label", "pick", {}, tick, `${i + 1}. ${s.head}`));
+      draw(item, s.words, s.details);
+      item.append(element("p", "note", {}, s.words.note(s.details)));
+      tick.addEventListener("change", () => { item.classList.toggle("out", !tick.checked); look(); });
+      body.append(item);
+      return tick;
+    });
+    // (Drawn by the browser from the bytes themselves, as an address of the page's own that is given back when the box goes. None is a no.)
+    const urls: string[] = [];
+    let drawn = !q.pictures?.length;
+    if (q.pictures?.length) {
+      const imgs = q.pictures.map((p, i) => {
+        const img = element("img", "picture", { alt: `Picture ${i + 1} of ${q.pictures!.length}, as it would be sent` });
+        img.src = urls[urls.push(URL.createObjectURL(new Blob([p.slice()], { type: "image/jpeg" }))) - 1]!;
+        body.append(img);
+        return img;
+      });
+      void Promise.all(imgs.map((i) => i.decode())).then(() => { drawn = true; look(); }, () => { if (this.#host === host) { this.#close(); answer(q.id, false, false); } });
     }
     const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
     if (note) body.append(element("p", "note", {}, note));
     if (lasts) body.append(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
     // A change, a command, a window's text, an address to be read or what else a yes covers is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !details.change && !details.command && !details.text && !lasts && q.kind !== "read-page";
+    let live = Infinity, seen = !several && !details.change && !details.command && !details.text && !lasts && !q.pictures && q.kind !== "read-page";
+    const none = () => ticks.length > 0 && !ticks.some((t) => t.checked);
     const look = () => {
-      if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
+      if (!seen && drawn && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
       rest.hidden = seen;
-      yes.setAttribute("aria-disabled", String(!seen || performance.now() < live));
+      yes.setAttribute("aria-disabled", String(!seen || none() || performance.now() < live));
     };
     body.addEventListener("scroll", look);
     // (The asker by the kernel's name for it, as a window's mark says it.)
     shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), body, element("footer", "", {}, rest, no, yes)));
 
-    const end = (said: boolean) => { const { id } = q; this.#close(); answer(id, said, false); };
+    const end = (said: boolean) => { const { id } = q; const chosen = several ? ticks.map((t) => said && t.checked) : undefined; this.#close(); answer(id, said, false, chosen); };
     let down = false;
     // (A browser's timer may end a little before its clock says so, as Firefox's does: Yes would then stay grey.)
     const awake = () => { const early = live - performance.now(); if (early > 0 && early < Infinity) setTimeout(awake, early + 1); else look(); };
@@ -266,9 +318,9 @@ export class Consent {
     no.addEventListener("click", (e) => { if (e.isTrusted && performance.now() >= live) end(false); });
     cross.addEventListener("click", (e) => { if (e.isTrusted) end(false); });
     // (A press begun before the box was live, or begun elsewhere, is not one of Yes.)
-    yes.addEventListener("pointerdown", (e) => { down = e.isTrusted && seen && performance.now() >= live; });
+    yes.addEventListener("pointerdown", (e) => { down = e.isTrusted && seen && !none() && performance.now() >= live; });
     yes.addEventListener("click", (e) => {
-      const pressed = e.isTrusted && seen && performance.now() >= live && (down || e.detail === 0);
+      const pressed = e.isTrusted && seen && !none() && performance.now() >= live && (down || e.detail === 0);
       down = false;
       if (!pressed) return;
       // (Opened here, by the user's own press, so that the browser lets it be and what opens is what was shown.)
@@ -284,7 +336,7 @@ export class Consent {
       if (e.key === "Enter" && !quiet) e.preventDefault();
       else if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); if (e.isTrusted && !e.repeat && performance.now() >= live) end(false); }
       else if (e.key === "Tab") {
-        const ring = [no, yes, cross, body], i = ring.indexOf(shadow.activeElement as HTMLButtonElement);
+        const ring: HTMLElement[] = [no, yes, cross, body, ...ticks], i = ring.indexOf(shadow.activeElement as HTMLElement);
         e.preventDefault();
         ring[(i + (e.shiftKey ? ring.length - 1 : 1)) % ring.length]!.focus();
       } else if (e.key === " " && shadow.activeElement !== body) { if (!quiet || e.repeat || performance.now() < live) { e.preventDefault(); held = "early"; } else held = ""; }
@@ -299,6 +351,7 @@ export class Consent {
     this.#host = host;
     this.#id = q.id;
     this.#done = () => {
+      for (const url of urls) URL.revokeObjectURL(url);
       document.removeEventListener("visibilitychange", settle);
       document.removeEventListener("fullscreenchange", above);
       const mine = document.activeElement === host;

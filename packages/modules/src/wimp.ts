@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopControl, type DesktopDetail, type DesktopError, type DesktopEvent, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopKind, type DesktopPlacedControl, type DesktopQuestionImpl, type DesktopRoom, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type DesktopWindowText, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopChoosingImpl, type DesktopControl, type DesktopDetail, type DesktopError, type DesktopEvent, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopHandedOver, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopKeys, type DesktopKind, type DesktopPlacedControl, type DesktopQuestionImpl, type DesktopRoom, type DesktopRow, type DesktopTerminalStyle, type DesktopTypingImpl, type DesktopWindow, type DesktopWindowImpl, type DesktopWindowText, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
@@ -90,8 +90,12 @@ const STARTING_MOST_MS = 30_000;
 const WINDOWS_ID = "ossys:desktop/windows@0.2.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
+/** How long after a no the command `angus` may not ask again whether a question may be sent (ADR 0183). */
+const REFUSED_MS = 10_000;
+/** Bytes of a picture that the page is asked to draw in its question (show-picture, ADR 0185). */
+const PICTURE_MOST = 250_000;
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.6.0";
+const CONSENT_ID = "ossys:desktop/consent@0.9.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -135,6 +139,22 @@ const BUSY = /at a wait its wait-path list does not name|did not come to a wait 
 const SESSION_NAME = /^[^/.\0-\x1f][^/\0-\x1f]{0,99}$/;
 /** How long an end of a save handed over through a pipe waits to be taken (take-transfer) before it is dropped. */
 const TRANSFER_MS = 30_000;
+/** The most one program may hand another (hand), and how long that waits: for a program that receives it, then to be taken. */
+const HANDED_MOST = 1 << 18, HANDED_MS = 30_000;
+/** What a descriptor holds from where it is, to its end or HANDED_MOST bytes, and the descriptor dropped. */
+async function readAll(from: FsDescriptor): Promise<Uint8Array> {
+  const data = new Uint8Array(HANDED_MOST);
+  let at = 0;
+  try {
+    while (at < HANDED_MOST) {
+      const r = await from.readAsync(Math.min(1 << 16, HANDED_MOST - at));
+      if (!r.ok || !r.value.length) break;
+      data.set(r.value, at);
+      at += r.value.length;
+    }
+  } finally { void from.dropAsync().catch(() => {}); }
+  return data.slice(0, at);
+}
 /** An applet's width: 16 to 1024 pixels, or 0 for the room the bar has left. */
 const appletWidth = (width: number) => width === 0 || (width >= 16 && width <= 1024);
 /** Node programs, whose state is the browser's engine's and is never frozen. Python and QuickJS take route b. */
@@ -153,6 +173,9 @@ const who = (caller: Caller): number => (caller.kind === "process" ? caller.id :
 /** What a recovery copy is sealed as (`seal-copy`): a role, never a session's "<name>/<part>". */
 const RECOVERY_LABEL = "recovery";
 
+/** Who hears a terminal window's input: its process group, what is given each piece (null: only to look again, the size having changed), and what gives the terminal back those not taken. */
+interface Hearing { group: number; give(piece: DesktopKeys | null): void; back(): void }
+
 /** Whose a window is, as the screen marks it (ADR 0135). */
 interface Mark { task: string; personality: string; confined: boolean; system: boolean }
 
@@ -162,8 +185,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.58.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.45.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.64.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -180,19 +203,21 @@ export default {
     /** An asker as the page names it. ("": a module of the system's, whose question the page asks as its own.) */
     const askerCalled = async (caller: Caller) => (caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "");
     /** The question being asked, if any: one at a time. */
-    let asked: { id: number; end(yes: boolean, also: boolean): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0;
-    /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. */
-    const askPage = async (kind: DesktopKind, details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller): Promise<Result<DesktopQuestionImpl, string>> => {
+    let asked: { id: number; end(yes: boolean, also: boolean, chosen?: boolean[]): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
+    /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. `pictures`: what show-picture has it draw. */
+    const askPage = async (kind: DesktopKind | "show-picture", details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller, pictures?: Uint8Array[]): Promise<Result<DesktopQuestionImpl, string>> => {
       if (!display) return err("There is no screen to ask on.");
       if (asked) return err("Another question is waiting for an answer.");
+      // (Any program can start the command that asks this: one that is told no is not to fill the screen with it. ADR 0183.)
+      if (kind === "ask-model" && performance.now() < refusedUntil) return err("You said no to a question like this a moment ago.");
       const id = ++askedId;
       let settle!: (a: { yes: boolean; also: boolean }) => void;
       const answered = new Promise<{ yes: boolean; also: boolean }>((done) => { settle = done; });
-      const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; settle({ yes, also }); } };
+      const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; if (kind === "ask-model" && !yes) refusedUntil = performance.now() + REFUSED_MS; settle({ yes, also }); } };
       asked = mine;
       const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
       const task = await askerCalled(caller);
-      screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, covers, keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
+      screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, covers, ...(pictures && { pictures }), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
       return ok({ answer: () => answered, withdraw, drop: withdraw });
     };
     /** Who waits for the page to say what room there is (windows.wit, `room`), by the number each asked with. */
@@ -272,6 +297,9 @@ export default {
       fixed = false;
       /** For a Terminal window (not a console): the shell on it does not outlive it (endSession). */
       shell = false;
+      /** For a terminal window: whether OSSys's own Terminal made it (or a module), and who hears its input in the terminal's place (hear-keys, ADR 0183). */
+      ours = false;
+      hears: Hearing | null = null;
       /** For a console: whether anything has been written to it. */
       wrote = false;
       /** Running while the owner has a close-request it has not collected. */
@@ -538,6 +566,17 @@ export default {
         });
       }
       scrollPosition() { return this.scrolled; }
+      shownText(most: number): Result<string, DesktopError> | Promise<Result<string, DesktopError>> {
+        if (!this.open) return err("closed");
+        if (!this.tty || !display) return err("invalid");
+        // The page has the text, and answers; a stuck page is not waited for.
+        return new Promise((resolve) => {
+          const request = nextRequest++;
+          const timer = setTimeout(() => { reading.delete(request); resolve(err("no-display")); }, 5000);
+          reading.set(request, (text) => { clearTimeout(timer); reading.delete(request); resolve(ok(text)); });
+          screen({ type: "terminal-text", id: this.number, request, most: Math.min(most, HANDED_MOST) });
+        });
+      }
       paste(text: string) { if (this.open && this.tty && text) display?.send({ type: "terminal-paste", id: this.number, text }); }
       clearScrollback() { if (this.open && this.tty) display?.send({ type: "terminal-clear", id: this.number }); }
       selectAll(all: boolean) { if (this.open && (this.kind === "icons" || this.tty)) display?.send({ type: "window-select", id: this.number, all }); }
@@ -676,7 +715,7 @@ export default {
         // (A save that may go through a pipe: the sender may take its end just after it closes the box, as the Toolbox's
         // save box does; until it does, the file in /tmp is waited for as before.)
         const piped = to ? [...transfers].find(([, t]) => t.window === this.number && t.write)?.[0] : undefined;
-        if (to) void offerWhenSaved(to, piped).catch(() => {});
+        if (to) void offerWhenSaved(this.owner, to, piped).catch(() => {});
       }
     }
     // Icons their owner is about to hand to a program it is starting (icon.promise), each with the batch it was
@@ -988,7 +1027,46 @@ export default {
       return onto && /^directory(_mount)?(_open)?(\t|$)/.test(onto.sprite) ? onto.data : win.data;
     };
     /** Save boxes whose icon was dropped on another program: who gets the file, once it is saved. */
-    const handing = new Map<number, { owner: number; path: string }>();
+    const handing = new Map<number, { owner: number; path: string; target: number }>();
+    /** Who takes what is handed to a name (receive-handed; desktop 0.47.0): the system's programs before any other. */
+    const receivers = new Set<{ owner: number; types: string[]; system: boolean; drop(): void }>();
+    const receives = (owner: number) => [...receivers].some((r) => r.owner === owner);
+    /** What was handed over: told to its receiver and not yet taken, by number; and what waits for a receiver, one for each name. */
+    const handed = new Map<number, { from: number; to: number; what: DesktopHandedOver; reply?: string; timer: ReturnType<typeof setTimeout> }>();
+    const unreceived = new Map<string, { from: number; what: DesktopHandedOver; reply?: string; timer: ReturnType<typeof setTimeout> }>();
+    /** What was taken and may be answered (hand-back; desktop 0.48.0), by the same number: whose it was, who took it, and the giver's own word for it. */
+    const answerable = new Map<number, { from: number; to: number; reply: string }>();
+    let nextHanded = 1;
+    /** Tells `to` that something was handed to it. (One at a time from each giver: the last is what it means.) */
+    const deliver = (from: number, to: number, what: DesktopHandedOver, target = 0, reply?: string) => {
+      for (const [n, h] of handed) if (h.from === from && h.to === to) { clearTimeout(h.timer); handed.delete(n); }
+      const number = nextHanded++;
+      handed.set(number, { from, to, what, reply, timer: setTimeout(() => handed.delete(number), HANDED_MS) });
+      post(to, event("handed", target, { index: number }));
+    };
+    /** Whether the user acted on this program a moment ago; each act counts for one hand-over. */
+    const actedOn = (owner: number) => {
+      const acted = Date.now() - (gestures.get(owner) ?? -Infinity) < GESTURE_MS;
+      if (acted) gestures.delete(owner);
+      return acted;
+    };
+    const handOver = async (to: string, about: string, name: string, data: Uint8Array, reply: string | undefined, caller: Caller): Promise<Result<boolean, DesktopError>> => {
+      const from = who(caller);
+      if (caller.confined || data.length > HANDED_MOST || !/^[a-z-]{1,16}$/.test(to) || !actedOn(from)) return err("invalid");
+      const mark = await markFor(caller);
+      const what: DesktopHandedOver = { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: oneLine(about).slice(0, 32), name: oneLine(name).slice(0, 255), data };
+      const taker = [...receivers].filter((r) => r.types.includes(to)).sort((a, b) => Number(b.system) - Number(a.system))[0];
+      if (taker) { deliver(from, taker.owner, what, 0, reply); return ok(true); }
+      clearTimeout(unreceived.get(to)?.timer);
+      unreceived.set(to, { from, what, reply, timer: setTimeout(() => unreceived.delete(to), HANDED_MS) });
+      return ok(false);
+    };
+    /** What was let go on a window or an icon of a receiver's, as what is handed to it: who gave it is by the kernel's account of the one it was dragged from. */
+    const deliverDropped = (from: number, to: { owner: number; path: string; target: number }, data: Uint8Array) => {
+      const mark = from < 0 ? { task: taskNames.get(from) ?? "", personality: "", confined: false, system: true } : ownerMarks.get(from)?.mark;
+      const { task, personality, confined, system } = !mark || mark instanceof Promise ? { task: "", personality: "", confined: false, system: false } : mark;
+      deliver(from, to.owner, { task, personality, confined, system, dropped: true, about: "document", name: to.path.slice(to.path.lastIndexOf("/") + 1), data }, to.target);
+    };
     /** Who hands saves over through a pipe (use-transfers; desktop 0.30.0). */
     const transferers = new Set<{ owner: number; send: boolean; receive: boolean; drop(): void }>();
     /**
@@ -996,7 +1074,7 @@ export default {
      * handles, never the bytes, which go from the sender to the receiver), the sender's window, and the path in /tmp
      * the file would have had.
      */
-    const transfers = new Map<number, { from: number; window: number; to: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
+    const transfers = new Map<number, { from: number; window: number; to: number; target: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
     let nextTransfer = 1;
     /**
      * Ends of pipes of a session's (its archive on its way to be sealed, or its archive or details opened), by number
@@ -1034,22 +1112,39 @@ export default {
     const rasterising = new Map<number, (r: Result<{ width: number; height: number; data: Uint8Array }, DesktopError>) => void>();
     /** Searches in document windows the page has been asked for, by request number. */
     const finding = new Map<number, (found: boolean) => void>();
+    /** Terminal windows whose text the page has been asked for (shown-text), by request number. */
+    const reading = new Map<number, (text: string) => void>();
     let nextRequest = 1;
+    /** The beginning of a file another program may be writing still; null if it cannot be read. */
+    const startOf = async (root: FsDescriptor, path: string): Promise<Uint8Array | null> => {
+      // (Its sender may be writing it still: it is whole once it has stopped growing.)
+      for (let was = -1n, tries = 0; tries < 50; tries++) {
+        const st = await root.statAtAsync(path.slice(1));
+        if (!st.ok || st.value.kind !== "regular") return null;
+        if (st.value.size === was) break;
+        was = st.value.size;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const file = await root.openAtAsync(path.slice(1), FsOpenFlags.read, 0);
+      return file.ok ? readAll(file.value) : null;
+    };
     /**
      * Offers a handed-over file to the program it was dropped on, once it is there. (The
      * sender may put its save box away a moment before it has written the file; and if the
      * box was closed without saving, there is nothing to offer.)
      */
-    const offerWhenSaved = async (to: { owner: number; path: string }, piped?: number) => {
+    const offerWhenSaved = async (from: number, to: { owner: number; path: string; target: number }, piped?: number) => {
       for (let tries = 0; tries < 30; tries++) {
         // (Its sender took the pipe: the receiver has been offered that instead.)
         if (piped !== undefined && !transfers.get(piped)?.write) return;
         const root = await fs.rootAsync();
         const there = root.ok && (await root.value.statAtAsync(to.path.slice(1))).ok;
+        // (For a receiver it is read here, at once: what it gets is not a file in /tmp that others may write.)
+        const data = there && receives(to.owner) ? await startOf(root.value, to.path) : null;
         if (root.ok) await root.value.dropAsync().catch(() => {});
         if (there) {
           if (piped !== undefined) dropTransfer(piped);
-          return post(to.owner, event("file-offered", 0, { text: to.path }));
+          return data ? deliverDropped(from, to, data) : post(to.owner, event("file-offered", 0, { text: to.path }));
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
@@ -1100,7 +1195,8 @@ export default {
         const e = told as ScreenEvent;
         // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
         if (!QUIET_EVENTS.has(e.type)) activity++;
-        if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also); return; }
+        if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also, e.chosen); return; }
+        if (e.type === "terminal-text") return reading.get(e.request)?.(e.text);
         if (e.type === "consent-window") { if (asked?.id === e.id) asked.window?.(e.window); return; }
         if (e.type === "window-room") { roomHeard.get(e.ask)?.(e); return; }
         if (e.type === "field-pasted") { const pasted = windows.get(e.id)?.pasted; if (e.pasted) pasted?.add(e.name); else pasted?.delete(e.name); return; }
@@ -1258,9 +1354,9 @@ export default {
           // (A form's icon to drag asks where something goes: there is no file to hand to a program.)
           if (!from || from.kind === "form" || owner === undefined || owner === from.owner) return;
           const path = `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`;
-          handing.set(from.number, { owner, path });
+          handing.set(from.number, { owner, path, target: e.id });
           // (Both may hand it over through a pipe: the sender is told the transfer's number with the path.)
-          const piped = [...transferers].some((t) => t.owner === from.owner && t.send) && [...transferers].some((t) => t.owner === owner && t.receive);
+          const piped = [...transferers].some((t) => t.owner === from.owner && t.send) && (receives(owner) || [...transferers].some((t) => t.owner === owner && t.receive));
           // (Whatever an earlier hand-over left there goes first, so that it cannot be taken for this one.)
           void (async () => {
             const root = await fs.rootAsync();
@@ -1269,7 +1365,7 @@ export default {
             if (piped && handing.get(from.number)?.path === path) {
               const [read, write] = await procs.pipeAsync();
               index = nextTransfer++;
-              transfers.set(index, { from: from.owner, window: from.number, to: owner, path, read, write, timer: setTimeout(() => dropTransfer(index), TRANSFER_MS) });
+              transfers.set(index, { from: from.owner, window: from.number, to: owner, target: e.id, path, read, write, timer: setTimeout(() => dropTransfer(index), TRANSFER_MS) });
             }
             post(from.owner, event("item-sent", from.number, { text: path, index }));
           })().catch(() => {});
@@ -1289,13 +1385,20 @@ export default {
           // (see "save-drop"): the menu's owner saves in /tmp, and the other program is offered the file.
           const owner = e.icon ? icons.get(e.id)?.owner : onto?.owner;
           if (owner === undefined || owner === menuOwner) return;
-          const to = { owner, path: `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}` };
+          const to = { owner, path: `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`, target: e.id };
           const saver = menuOwner;
           void (async () => {
             const root = await fs.rootAsync();
             if (root.ok) { await root.value.unlinkAtAsync(to.path.slice(1)); await root.value.dropAsync(); }
-            post(saver, event("menu-choice", 0, { index: e.index, text: to.path }));
-            await offerWhenSaved(to);
+            // (Through a pipe where both can, as a save box window's: the transfer's number is the event's `y`.)
+            let number = 0;
+            if ([...transferers].some((t) => t.owner === saver && t.send) && (receives(owner) || [...transferers].some((t) => t.owner === owner && t.receive))) {
+              const [read, write] = await procs.pipeAsync();
+              number = nextTransfer++;
+              transfers.set(number, { from: saver, window: 0, to: owner, target: e.id, path: to.path, read, write, timer: setTimeout(() => dropTransfer(number), TRANSFER_MS) });
+            }
+            post(saver, event("menu-choice", 0, { index: e.index, text: to.path, y: number }));
+            await offerWhenSaved(saver, to, number || undefined);
           })().catch(() => {});
           return;
         }
@@ -1438,11 +1541,13 @@ export default {
         } else if (e.type === "terminal-selection") {
           win.picked = e.text;
         } else if (e.type === "terminal-input") {
-          win.port?.onInput?.(e.bytes);
+          if (win.hears && win.tty?.state().foreground === win.hears.group) win.hears.give({ data: e.bytes, origin: e.origin ?? "other" });
+          else { win.hears?.back(); win.port?.onInput?.(e.bytes); }
         } else if (e.type === "terminal-size" && win.port) {
           win.port.rows = e.rows;
           win.port.cols = e.cols;
           win.port.onResize?.();
+          win.hears?.give(null);
         }
       };
     }
@@ -1509,6 +1614,7 @@ export default {
       if (cols < 10 || cols > 500 || rows < 2 || rows > 300) return err("invalid");
       const win = new Window(who(caller));
       const id = win.number;
+      win.ours = caller.kind !== "process" || caller.program?.startsWith("/apps/!Terminal/") === true;
       win.port = { write: (bytes) => { win.wrote = true; display.send({ type: "terminal-output", id, bytes }); }, onInput: null, rows, cols, onResize: null };
       // Each terminal window is /dev/ttyN (4:N, the lowest number free), so tty, ps and /proc name it.
       const n = thawed && thawed.number > 0 && !terminals.get(deviceNumber(4, thawed.number)) ? thawed.number : terminals.nextWindow();
@@ -2219,7 +2325,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.45.0": {
+        "ossys:desktop/wimp@0.48.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2398,6 +2504,13 @@ export default {
               handing.delete(t.window);
               clearTimeout(t.timer);
               t.timer = setTimeout(() => dropTransfer(number), TRANSFER_MS);
+              if (receives(t.to)) {
+                // (A receiver of what is handed gets it whole, with who gave it: read here, to its end.)
+                const read = t.read!;
+                t.read = null;
+                void readAll(read).then((data) => deliverDropped(t.from, { owner: t.to, path: t.path, target: t.target }, data)).catch(() => {}).finally(() => dropTransfer(number));
+                return ok(write);
+              }
               post(t.to, event("file-offered", 0, { text: t.path, index: number }));
               return ok(write);
             }
@@ -2408,6 +2521,44 @@ export default {
               return ok(read);
             }
             return err("invalid");
+          },
+          hand: (to, about, name, data, caller) => handOver(to, about, name, data, undefined, caller),
+          handForReply: (to, about, name, data, reply, caller) => (reply.length > 64 ? err("invalid") : handOver(to, about, name, data, reply, caller)),
+          takesReply: (number, caller) => answerable.get(number)?.to === who(caller),
+          async handBack(number, data, caller) {
+            const from = who(caller), a = answerable.get(number);
+            if (!a || a.to !== from || data.length > HANDED_MOST || !actedOn(from)) return err("invalid");
+            const mark = await markFor(caller);
+            if (a.from >= 0 && !(await procs.listAsync().catch(() => [])).some((p) => p.pid === a.from)) { answerable.delete(number); return err("invalid"); }
+            deliver(from, a.from, { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: "reply", name: a.reply, data });
+            return ok(undefined);
+          },
+          async receiveHanded(types, caller) {
+            if (caller.confined) return err("invalid");
+            const { system } = await markFor(caller);
+            const r = { owner: who(caller), types: [...types], system, drop() { receivers.delete(r); } };
+            receivers.add(r);
+            // (What was handed while its receiver was being started.)
+            for (const type of types) {
+              const w = unreceived.get(type);
+              if (!w) continue;
+              clearTimeout(w.timer);
+              unreceived.delete(type);
+              deliver(w.from, r.owner, w.what, 0, w.reply);
+            }
+            return ok(r);
+          },
+          takeHanded(number, caller) {
+            const h = handed.get(number);
+            if (!h || h.to !== who(caller)) return err("invalid");
+            clearTimeout(h.timer);
+            handed.delete(number);
+            if (h.reply !== undefined) {
+              answerable.set(number, { from: h.from, to: h.to, reply: h.reply });
+              // (The oldest goes: nothing says when the last answer to one has been given.)
+              if (answerable.size > 64) answerable.delete(answerable.keys().next().value!);
+            }
+            return ok(h.what);
           },
           offerFile(path, fileType) {
             const type = fileType.toLowerCase();
@@ -2992,6 +3143,48 @@ export default {
         [CONSENT_ID]: {
           ask: (kind, details, also, caller) => askPage(kind, details, also, undefined, caller),
           askLasting: (kind, details, covers, caller) => askPage(kind, details, false, covers, caller),
+          async hearKeys(terminal, caller): Promise<Result<DesktopTypingImpl, string>> {
+            const win = [...windows.values()].find((w) => w.open && w.tty && deviceNumber(4, w.ttyNumber) === terminal);
+            if (!win?.ours) return err("Angus talks in a window of OSSys's Terminal, as only there is it known what you type.");
+            const group = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.group ?? 0 : 0;
+            if (!group || win.tty!.state().foreground !== group) return err("Angus was not started in the front of this terminal.");
+            if (win.hears) return err("Angus is in use in this window already.");
+            const pieces: DesktopKeys[] = [];
+            let waiting: (() => void) | null = null, again = false;
+            const mine: Hearing = win.hears = { group, give(piece) { if (piece) pieces.push(piece); again = !waiting; waiting?.(); },
+              // (Typed ahead, for the shell, as the hearer was ending.)
+              back() { for (const p of pieces.splice(0)) win.port?.onInput?.(p.data); } };
+            const drop = () => { if (win.hears === mine) win.hears = null; mine.back(); waiting?.(); };
+            return ok({
+              window: () => win.number,
+              next: (timeoutMs, by) => new Promise<DesktopKeys | undefined>((done) => {
+                if (pieces.length || timeoutMs === 0 || again) { again = false; return done(pieces.shift()); }
+                const end = () => { waiting = null; clearTimeout(timer); forget(); done(pieces.shift()); };
+                const timer = timeoutMs > 0 ? setTimeout(end, timeoutMs) : undefined, forget = by.onInterrupt(() => end());
+                waiting?.();
+                waiting = end;
+              }),
+              drop,
+            });
+          },
+          async showPicture(details, covers, pictures, caller) {
+            if (!pictures.length || pictures.length > 4 || pictures.some((p) => p.length > PICTURE_MOST || p[0] !== 0xff || p[1] !== 0xd8 || p[2] !== 0xff)) return err("Those are not pictures that can be shown.");
+            return askPage("show-picture", details, false, covers || undefined, caller, pictures.map((p) => p.slice()));
+          },
+          async askSeveral(items, caller): Promise<Result<DesktopChoosingImpl, string>> {
+            if (!display) return err("There is no screen to ask on.");
+            if (asked) return err("Another question is waiting for an answer.");
+            if (items.length < 2 || items.length > 12) return err("That is not a list that can be asked about.");
+            const id = ++askedId, no = items.map(() => false);
+            let settle!: (chosen: boolean[]) => void;
+            const answered = new Promise<boolean[]>((done) => { settle = done; });
+            const mine = { id, end(yes: boolean, _also: boolean, chosen?: boolean[]) { if (asked === mine) asked = null; settle(yes && chosen?.length === items.length ? chosen : no); } };
+            asked = mine;
+            const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
+            const task = await askerCalled(caller);
+            if (asked === mine) screen({ type: "consent-ask", id, task, kind: "", details: [], also: false, items: items.map((i) => ({ kind: i.kind, details: i.details.map((d): [string, string] => [d.name, d.value]) })), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
+            return ok({ answer: () => answered, withdraw, drop: withdraw });
+          },
           async point(to, most, caller) {
             if (!display) return err("There is no screen to ask on.");
             if (asked) return err("Another question is waiting for an answer.");
@@ -3099,10 +3292,10 @@ export default {
           (c as Choice).chooser = chooser;
           post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
         },
-        watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers },
+        watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, receivers, transfers: transferers },
         makeWatch: (set, owner, d) => {
-          const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;
-          const w = { owner, ...(d.names ? { names: d.names } : {}), ...(d.types ? { types: d.types } : {}), ...(set === "transfers" ? { send: d.send === true, receive: d.receive === true } : {}), drop() { into.delete(w); if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: false }); } };
+          const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, receivers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;
+          const w = { owner, ...(d.names ? { names: d.names } : {}), ...(d.types ? { types: d.types } : {}), ...(set === "receivers" ? { system: d.system === true } : {}), ...(set === "transfers" ? { send: d.send === true, receive: d.receive === true } : {}), drop() { into.delete(w); if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: false }); } };
           if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: true });
           into.add(w);
           return w;

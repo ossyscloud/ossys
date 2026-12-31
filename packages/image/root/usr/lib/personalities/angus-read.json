@@ -1,0 +1,16 @@
+{
+  "name": "angus-read",
+  "title": "What reads documents and pictures for Angus",
+  "version": "system",
+  "kind": "confined",
+  "always": true,
+  "program": "/usr/libexec/angus-read",
+  "launch": ["/usr/libexec/angus-read"],
+  "recognise": [],
+  "reach": {
+    "interfaces": ["ossys:kernel/process", "ossys:fs/locks", "ossys:sync/regions"],
+    "files": { "/bin": "ro", "/usr": "ro" },
+    "starts": ["/bin", "/usr/bin", "/usr/libexec/ossys-ld"]
+  },
+  "note": "Reads the PDF, picture or office document that Angus is shown: with a copy of that one file, no network, no window, and nothing else of yours."
+}

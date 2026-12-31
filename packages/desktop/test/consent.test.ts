@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { addressOf, shown, wordsOf } from "../src/consent.ts";
+import { addressOf, severalOf, shown, wordsOf } from "../src/consent.ts";
 import { putIn } from "../src/pasted.ts";
 
 // The words of the page's question (consent.ts, ADR 0171); its box is tried in a browser (tests/e2e/angus.spec.ts).
@@ -17,7 +17,7 @@ it("shows a detail whole, with what cannot be seen in it as codes", () => {
 it("has words for every kind of the interface, and asks only with the details each has", () => {
   const wit = readFileSync(new URL("../../abi/wit/consent.wit", import.meta.url), "utf8"), body = wit.slice(wit.indexOf("enum kind {"), wit.indexOf("record detail"));
   const kinds = [...body.matchAll(/((?:\s*\/\/\/.*\n)+)\s+([a-z-]+),/g)].map(([, doc, kind]) => [kind!, [...new Set([...doc!.matchAll(/`(\w+)`/g)].map((m) => m[1]!))]] as const);
-  expect(kinds.length).toBe(21);
+  expect(kinds.length).toBe(22);
   for (const [kind, names] of kinds) {
     const details = names.map((n): [string, string] => [n, n === "address" ? "https://a.example/" : n === "later" ? "script" : n === "kept" ? "days" : "x"]);
     if (!names.length) { expect([kind, ask(kind, []) !== null, ask(kind, [["more", "x"]])]).toEqual([kind, true, null]); continue; }
@@ -42,6 +42,22 @@ it("says what a yes covers until its asker ends, and asks nothing where that is 
   expect([change("no") !== undefined, change("script")]).toEqual([true, undefined]);
   for (const kind of ["run-command-writing", "run-command-free"]) expect(lasts(kind, "rm x", ["command", "rm x"], ["folder", "/home/work"], ["to", "x"])).toBeUndefined();
   expect(lasts("go-on", "1", ["done", "1"])).toBeUndefined();
+  // A picture: as a file is, and only with what is to be drawn, which no other kind has (ADR 0185).
+  const picture = (kind: string, covers?: string, pictures?: Uint8Array[]) => wordsOf({ id: 1, task: "Angus", kind, details: [["path", "/home/work/a.jpg"], ["size", "1"], ["to", "x"]], also: false, covers, pictures, keyboard: true });
+  const jpeg = [new Uint8Array(4)];
+  expect([picture("show-picture", "/home/work/", jpeg)?.lasts?.includes("everything in /home/work"), picture("show-picture", "/home/", jpeg), picture("show-picture", undefined, jpeg) !== null, picture("show-picture"), picture("show-picture", undefined, []), picture("read-file", undefined, jpeg)]).toEqual([true, null, true, null, null, null]);
+});
+
+it("asks at once only about plain changes, each whole, each thing once (ADR 0189)", () => {
+  const file = (path: string, more: Record<string, string> = {}, kind = "change-file") => ({ kind, details: Object.entries({ path, change: "+ y", later: "no", kept: "days", ...more }) as [string, string][] });
+  const setting = { kind: "change-setting", details: [["setting", "Zoom"], ["from", "100%"], ["to", "125%"]] as [string, string][] };
+  const several = (...items: { kind: string; details: [string, string][] }[]) => severalOf({ id: 1, task: "Angus", kind: "", details: [], also: false, keyboard: true, items })?.map((i) => i.head) ?? null;
+  expect(several(file("/home/a.txt"), file("/home/b.txt", {}, "make-file"), setting)).toEqual(["Change a file", "Make a file", "Change a setting"]);
+  const other = (kind: string, ...details: [string, string][]) => several(file("/home/a.txt"), { kind, details });
+  expect([several(file("/home/a.txt")), several(file("/home/a.txt"), file("/home/a.txt", {}, "make-file")), several(setting, setting), several(file("/home/a.txt"), file("/home/b.sh", { later: "script" })),
+    several(...Array.from({ length: 13 }, (_, i) => file(`/home/${i}`))), several(file("/home/a.txt", { change: "x".repeat(11_000) }), file("/home/b.txt", { change: "x".repeat(11_000) })),
+    other("run-command", ["command", "ls"], ["folder", "none"], ["to", "x"]), other("open-address", ["address", "https://a.example/"]), other("read-file", ["path", "/home/b.txt"], ["size", "1"], ["to", "x"]),
+    other("close-window", ["title", "x"], ["program", "y"]), other("constructor")]).toEqual(Array(11).fill(null));
 });
 
 it("opens web addresses alone, shown as the browser reads them", () => {

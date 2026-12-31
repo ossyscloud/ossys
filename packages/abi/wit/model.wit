@@ -1,4 +1,4 @@
-package ossys:model@0.4.0;
+package ossys:model@0.5.0;
 
 /// The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net
 /// module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it
@@ -114,6 +114,14 @@ interface types {
     /// written it back, is replaced by "[key]".
     read: func(len: u32) -> result<list<u8>, failure>;
   }
+
+  /// A question longer than a call holds (1 MiB), handed over in parts: one with pictures in it (0.5, ADR 0185).
+  resource request {
+    /// The next part of the body. `too-large` past 6 MB in all.
+    add: func(part: list<u8>) -> result<_, failure>;
+    /// Sends the whole, as `asker.ask` sends a body: once.
+    ask: func() -> result<reply, failure>;
+  }
 }
 
 /// For the program that sets the model: /apps/!Configure alone.
@@ -149,7 +157,7 @@ interface keeper {
 
 /// For the program that asks: /apps/Utilities/!Angus alone.
 interface asker {
-  use types.{settings, choice, rule, entry, failure, reply};
+  use types.{settings, choice, rule, entry, failure, reply, request};
 
   status: func() -> settings;
   /// What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else.
@@ -168,4 +176,8 @@ interface asker {
   /// there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the
   /// caller's.
   ask: func(body: list<u8>) -> result<reply, failure>;
+  /// The same, for a body longer than a call holds (0.5).
+  begin: func() -> request;
+  /// The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5).
+  models: func() -> result<reply, failure>;
 }

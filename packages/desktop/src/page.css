@@ -150,7 +150,7 @@ body[data-console] #console { flex: 1 1 0; min-height: 0; overflow: hidden; }
   --syntax-function: #795e26;
 }
 /* The desktop: windows above an icon bar. The system console (#boot) shows instead of it. */
-#desktop { position: fixed; inset: 0; display: none; background: var(--backdrop, var(--backdrop-colour)); overflow: hidden; user-select: none; }
+#desktop { position: fixed; inset: 0; display: none; background: var(--backdrop, var(--backdrop-colour)); overflow: clip; user-select: none; }
 body[data-view="desktop"] #desktop { display: block; }
 body[data-view="desktop"] #boot { display: none; }
 /* (Clipped, not hidden: so that giving the keyboard to a window hanging off an edge cannot scroll the desktop.) */
