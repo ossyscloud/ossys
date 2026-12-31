@@ -72,6 +72,7 @@
     "blink",
     "tunneld",
     "webgpu",
+    "llvm/offload/build.sh",
     "llama-cpp"
   ],
   "last": [
