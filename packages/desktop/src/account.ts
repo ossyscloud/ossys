@@ -42,7 +42,7 @@ const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
  * of before), the copy of the files kept for offline use and the changes waiting to be sent (OPFS `ossys-cloud`, and
  * `ossys-home`, of OPFSFS before 1.6), the language models downloaded (OPFS `ossys-models`), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), the
  * WireGuard tunnel's configuration and key (IndexedDB `ossys-tunnel`, sealed by the Net module: net-tunnel.ts), Angus's model
- * and its key (`ossys-model`, sealed by it too: net-model.ts), and
+ * and its key (`ossys-model`, sealed by it too: net-model.ts), the pairing with OSSys Helper (`ossys-helper`: net-helper.ts), and
  * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above, and the Net module's kept
  * downloads of the account (`whose`, the note's `<name>:<uid>`: Cache Storage `ossys-net-kept <name>:<uid>`,
  * net-keep.ts), which may have been fetched with its Authorization header; every account's where it is not known whose
@@ -62,7 +62,7 @@ export async function forgetAccount(noted = false, whose: string | null = note()
       .catch(() => {});
     jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-models", "ossys-look"].map((name) => remove(root, name)))));
   }
-  if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel", "ossys-model"].map(deleteDatabase));
+  if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel", "ossys-model", "ossys-helper"].map(deleteDatabase));
   if (typeof caches !== "undefined") {
     const kept = whose ? Promise.resolve([`${NET_KEPT}${whose}`]) : caches.keys().then((names) => names.filter((n) => n.startsWith(NET_KEPT)));
     jobs.push(kept.then((names) => Promise.all(names.map((n) => caches.delete(n)))));

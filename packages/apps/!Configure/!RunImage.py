@@ -791,7 +791,12 @@ def main(argv):
                 keeper.handle(event)
         elif kind == "file-offered":
             # (A section's own form may claim a type of its own: Scheduled tasks' cron-changed.)
-            if not any(keeper.handle(event) for keeper in list(forms.values())):
+            # (So may a section's part: Network's, when OSSys Helper has answered.)
+            waiting = next(((s, p) for s, p in panes.values() if s["part"] and event["text"] == getattr(part_of(s), "WAKE", None)), None)
+            if waiting:
+                part_of(waiting[0]).handle(kind, event["text"], waiting[1].get_values())
+                wimp.set_controls(waiting[1], controls(waiting[0], over=dict(waiting[1].get_values())))
+            elif not any(keeper.handle(event) for keeper in list(forms.values())):
                 open_named(event["text"])
         elif kind == "item-drop" and target in panes and target not in own:
             # A directory dropped on a pane that loads one (Look and feel's: a theme, or an icon set if it is not one).

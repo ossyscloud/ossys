@@ -331,6 +331,17 @@ INTERFACES = {
         "resources": {
         },
     },
+    "ossys:helper/pairing@0.1.0": {
+        "funcs": {
+            "status": ("status", [], ("record", [("paired", "bool"), ("connected", "bool"), ("number", "string"), ("message", "string")])),
+            "pair": ("pair", [], ("result", "string", "string")),
+            "outcome": ("outcome", [], ("result", None, "string")),
+            "cancel": ("cancel", [], None),
+            "forget": ("forget", [], ("result", None, "string")),
+        },
+        "resources": {
+        },
+    },
     "ossys:fs/host@0.1.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("name", "string"), ("writable", "bool"), ("allowed", "bool")]))),

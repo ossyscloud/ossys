@@ -5,12 +5,14 @@
   "style": "both",
   "live": false,
   "status": "network",
-  "part": "tunnel",
+  "part": "network",
   "controls": [
     ["radio", "network.mode", "Mode", "Automatic", ["Automatic", "Relay only", "Browser only", "Off"]],
+    ["radio", "network.first", "Tried first", "This computer", ["This computer", "The site"]],
+    ["label", "", "This computer is OSSys Helper, below, once paired. The site is the site's own relay, or the one whose address and token are given here. Whichever of the two is not there, the other is used, and then the browser alone.", "", null],
     ["field", "network.relay", "Relay address", "ws://127.0.0.1:7677/ossys-net/1", null],
     ["field", "network.token", "Token", "", ["secret"]],
-    ["label", "", "The relay is ossys-netd, a small program run on this computer, given this page's address (ossys-netd --origin https://...): it prints the token to enter here. Without it, only names and HTTP(S) to sites that allow it work (Automatic falls back to that).", "", null],
+    ["label", "", "Address and token are for ossys-netd, a relay you run yourself, given this page's address (ossys-netd --origin https://...): it prints the token to enter here. OSSys Helper needs neither. With no relay, only names and HTTP(S) to sites that allow it work (Automatic falls back to that).", "", null],
     ["label", "", "Where OSSys is served behind a sign-in and your account allows networking, the site's own relay is used while no token is given here: leave the address and the token as they are.", "", null]
   ]
 }

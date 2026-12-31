@@ -2,14 +2,21 @@
 
 The helper runs in the test's own event loop, on an ephemeral loopback port, and the
 tests talk to it through a small WebSocket client written here.
+
+With OSSYS_RELAY naming a program, the tests of a user's own relay are run against that instead, in a process of its
+own: OSSys Helper (tools/ossys-helper), whose job Network speaks the same protocol. What does not apply to it is
+skipped, each with its reason (`netd_only`).
 """
 
 import asyncio
 import base64
+import hashlib
 import importlib.util
+import json
 import os
 import socket
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -21,6 +28,46 @@ spec.loader.exec_module(netd)
 TOKEN = "test-token-0123456789abcdef"
 ORIGIN = "http://localhost:5173"
 netd.AUTH_FAIL_DELAY = 0
+RELAY = os.environ.get("OSSYS_RELAY")
+
+
+def netd_only(why):
+    """A test of ossys-netd's own: of its command line, or of its insides."""
+    return unittest.skipIf(RELAY, why)
+
+
+class OtherRelay:
+    """The program OSSYS_RELAY names, paired with the tests' origin and token by the settings it is started with."""
+
+    def __init__(self, args):
+        self.args = args
+
+    async def start(self):
+        self.dir = tempfile.TemporaryDirectory()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        origins, more, args = [ORIGIN], [], list(self.args)
+        while args:
+            a = args.pop(0)
+            if a == "--origin":
+                origins.append(args.pop(0))
+            elif a == "--max-connections":
+                more += [a, args.pop(0)]
+        kept = base64.b64encode(hashlib.sha256(TOKEN.encode()).digest()).decode()
+        with open(os.path.join(self.dir.name, "settings.json"), "w") as f:
+            json.dump({"version": 1, "jobs": {"network": {"on": True, "ticks": {"home": "--no-private" not in self.args}}},
+                       "sites": [{"id": "test%d" % i, "origin": o, "browser": "a test", "hash": kept, "jobs": ["network"]}
+                                 for i, o in enumerate(origins)]}, f)
+        self.process = subprocess.Popen([RELAY, "--folder", self.dir.name, "--port", str(self.port)] + more,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        await asyncio.to_thread(self.process.stdout.readline)  # (it says that it listens)
+
+    async def stop(self):
+        self.process.terminate()
+        self.process.wait()
+        self.process.stdout.close()
+        self.dir.cleanup()
 
 
 def u16(n):
@@ -173,8 +220,10 @@ class Base(unittest.IsolatedAsyncioTestCase):
     args = []
 
     async def asyncSetUp(self):
-        cfg = netd.parse_args(["--port", "0"] + self.args)
-        self.srv = netd.NetServer(cfg, TOKEN)
+        if RELAY:
+            self.srv = OtherRelay(self.args)
+        else:
+            self.srv = netd.NetServer(netd.parse_args(["--port", "0"] + self.args), TOKEN)
         await self.srv.start()
         self.port = self.srv.port
         self.clients = []
@@ -246,7 +295,7 @@ class HandshakeTests(Base):
         old, netd.HELLO_DEADLINE = netd.HELLO_DEADLINE, 0.5
         try:
             c = await self.client(authed=False)
-            op, sid, payload = await c.recv(3)
+            op, sid, payload = await c.recv(8 if RELAY else 3)
             self.assertEqual((op, struct.unpack("<H", payload[:2])[0]), (netd.ERROR, netd.AUTH))
         finally:
             netd.HELLO_DEADLINE = old
@@ -300,8 +349,11 @@ class HandshakeTests(Base):
         op, sid, payload = await c.hello()
         self.assertEqual((op, struct.unpack("<H", payload[:2])[0]), (netd.ERROR, netd.INVALID))
 
+
+class ConnectionCapTests(Base):
+    args = ["--max-connections", "1"]
+
     async def test_connection_cap(self):
-        self.srv.cfg.max_connections = 1
         await self.client()
         self.assertEqual(await Client.connect(self.port, raw_status=True), 503)
 
@@ -314,6 +366,7 @@ class SiteOriginTests(Base):
         self.assertIsNotNone(c)
 
 
+@netd_only("OSSys Helper has no such option: a connection with no Origin is always refused")
 class NoOriginTests(Base):
     args = ["--allow-no-origin"]
 
@@ -433,6 +486,7 @@ class FlowControlTests(Base):
         got = sum(len(p) for op, _, p in await c.quiet(0.8) if op == netd.R_DATA)
         self.assertEqual(got, 100000)
 
+    @netd_only("it holds back ossys-netd's credit from inside: internal/network/network_test.go does so for OSSys Helper")
     async def test_sending_beyond_credit_is_invalid(self):
         old, netd.CREDIT_STEP = netd.CREDIT_STEP, 1 << 30  # never give credit back
         try:
@@ -489,6 +543,7 @@ class UdpTests(Base):
         await c.send(netd.CLOSE, 1)
         self.assertEqual((await c.recv())[0], netd.CLOSED)
 
+    @netd_only("it stops ossys-netd's WebSocket from inside: internal/network/network_test.go does so for OSSys Helper")
     async def test_udp_burst_held(self):
         """A burst larger than the 64 datagrams once held (a TCP window inside a tunnel) waits for OSSys, none dropped."""
         c = await self.client()
@@ -599,6 +654,7 @@ class ResolveEchoTests(Base):
         self.assertEqual((op, struct.unpack("<H", payload[:2])[0]), (netd.ERROR, netd.UNSUPPORTED))
 
 
+@netd_only("it pretends, inside ossys-netd, that the system refuses ICMP sockets")
 class NoIcmpTests(Base):
     """What a client sees where the OS refuses unprivileged ICMP sockets (simulated)."""
 
@@ -632,6 +688,7 @@ class NoPrivateTests(Base):
         op, sid, payload = await self.open_tcp(c, 1, address=name("localhost"))
         self.assertEqual((op, struct.unpack("<H", payload[:2])[0]), (netd.ERROR, netd.DENIED))
 
+    @netd_only("it asks ossys-netd's Policy itself: internal/network/network_test.go has the same table for OSSys Helper")
     async def test_private_ranges(self):
         policy = netd.Policy(True, None, {25})
         for ip in ("10.1.2.3", "192.168.0.1", "172.16.5.5", "169.254.1.1", "127.0.0.1", "::1", "fe80::1",
@@ -641,6 +698,7 @@ class NoPrivateTests(Base):
         policy.check_ip("93.184.216.34")
 
 
+@netd_only("ossys-netd's options --deny-port and --allow-port, which OSSys Helper has not")
 class PolicyTests(unittest.TestCase):
     def test_port_lists(self):
         p = netd.Policy(False, None, {25, 6667})
@@ -654,6 +712,7 @@ class PolicyTests(unittest.TestCase):
             only.check_port(80)
 
 
+@netd_only("ossys-netd's command line")
 class CommandLineTests(unittest.TestCase):
     def fails(self, *args):
         with self.assertRaises(SystemExit), unittest.mock.patch("sys.stderr"):
@@ -679,6 +738,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(netd.parse_args(["--deny-port", "23,6667"]).deny_ports, {25, 23, 6667})
 
 
+@netd_only("ossys-netd's token file: OSSys Helper pairs each site, and keeps hashes")
 class TokenTests(unittest.TestCase):
     def test_created_private_and_reused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -765,6 +825,7 @@ class FakeGate:
         self.server.close()
 
 
+@netd_only("the site's relay (--tickets), not a user's own")
 class TicketTests(Base):
     """The relay on the site's server: tickets, each account's limits, refusals, the gate's reports and control."""
 

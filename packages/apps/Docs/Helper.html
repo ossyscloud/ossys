@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OSSys Helper</title></head>
+<body>
+<h1>OSSys Helper</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>OSSys Helper is an app for Windows 11. While it runs, OSSys's programs (ssh, git, mail, <code>curl</code> and the
+rest) can connect to the internet from your own computer. A web page cannot make such connections itself. The app takes
+the place of the site's relay, and needs nothing else installed.</p>
+
+<h2>Pair it with OSSys</h2>
+<ol>
+<li>Start OSSys Helper on this computer. Its icon appears by the clock.</li>
+<li>In OSSys, open <b>Configure &#9656; Network</b> and press <b>Pair</b>, under <b>OSSys Helper on this computer</b>.</li>
+<li>The browser may ask whether this site may reach this computer, or other apps on this device. Allow it.</li>
+<li>OSSys Helper shows this site's address and a number. If Configure shows the same number, press <b>Yes, let it</b>. If
+not, or if you did not ask, press <b>No</b>.</li>
+</ol>
+<p>Each browser is paired by itself. Logging out of OSSys forgets the pairing.</p>
+
+<h2>Which connection is used</h2>
+<p><b>Tried first</b>, in Configure &#9656; Network, is <b>This computer</b> unless you change it. If the app is not
+running, the site's relay is used, if your account has one, and then the browser alone. When the app starts again, new
+connections go through it. Press <b>Test</b> to see what is used now, or run <code>netstatus</code> in a Terminal.</p>
+
+<h2>Your home network</h2>
+<p>At first, OSSys cannot reach printers, routers and other devices on your home network, nor programs on this
+computer. To allow it, tick <b>OSSys may also reach the devices on your home network</b> in the app's Network tab. Many
+such devices ask for no password, and every program you run in OSSys can then reach them. A model server on this
+computer, such as Ollama for Angus, needs the tick too.</p>
+
+<h2>What the app shows and keeps</h2>
+<p>Its Network tab shows how much was sent and received, the connections open now, and those it refused. That list is
+never written to the disc. The app keeps its settings and the sites you paired. It sends no reports and looks for no
+updates.</p>
+
+<h2>Stop it</h2>
+<ul>
+<li>To pause it or quit, press the right mouse button on its icon by the clock. Closing its window leaves it running.</li>
+<li>To forget it, press <b>Forget</b> in Configure &#9656; Network, or <b>Remove</b> in the app's Sites tab.</li>
+</ul>
+
+<h2>If it does not work</h2>
+<dl>
+<dt>OSSys Helper did not answer</dt>
+<dd>Start the app. If it runs, the browser may have been told not to let this site reach this computer: open the site's
+settings with the button at the left of the address, allow it, and pair again.</dd>
+<dt>OSSys Helper is not letting sites ask</dt>
+<dd>After an answer of No, or three questions left unanswered, the app stops listening to questions. In its Sites tab,
+press <b>Let a site ask</b>.</dd>
+<dt>Network is off in OSSys Helper, or OSSys Helper is paused</dt>
+<dd>Turn it on in the app.</dd>
+</dl>
+</body>
+</html>
