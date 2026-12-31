@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "4c30e7a5c1850744cbec1ff5ee49f5ed265079de",
+    "commit": "983bf0daeee2e3e814c6c29ec3b0035b2d912348",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [

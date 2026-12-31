@@ -573,6 +573,128 @@ test("The user points at a window and sees its text before Angus is given it, by
   } finally { helper.kill(); }
 });
 
+test("A window that its program draws is given as a picture: only one pointed at, its own drawing alone, the very bytes shown, after a yes; refused before it is taken where the model takes none, out of sight, or with a password's field (ADR 0190)", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  const asked = await obeying(context);
+  // (Every picture the page makes is counted: none before it is asked for.)
+  await page.addInitScript(() => {
+    const made = OffscreenCanvas.prototype.convertToBlob, count = Object.assign(globalThis, { picturesMade: 0 });
+    OffscreenCanvas.prototype.convertToBlob = function (o) { count.picturesMade++; return made.call(this, o); };
+  });
+  const made = () => page.evaluate(() => (globalThis as unknown as { picturesMade: number }).picturesMade);
+  const { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes"), img = ask.locator("img"), point = page.locator("ossys-pointing"), why = point.locator(".why");
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const choose = async (name: string) => { await expect(point).toBeVisible({ timeout: 60_000 }); await page.waitForTimeout(600); await point.locator(".list button", { hasText: name }).first().click(); };
+  const none = async () => { await point.locator(".none").click(); await expect(point).toHaveCount(0); };
+  const showing = async () => { await toFront(main); await button(main, "window").click(); };
+  const send = async (text: string) => { await expect(button(main, "send")).toHaveCount(1, { timeout: 30_000 }); await toFront(main); await field.click(); await field.fill(text); await field.press("Enter"); };
+  const canvas = (title: string | RegExp) => page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: title }) });
+  /** How far the picture in the question is from the window's canvas, by the means of parts of 32 pixels, and whether the picture has anything drawn in it. */
+  const apart = async (win: Locator) => page.evaluate(([c, i]) => {
+    const { width, height } = c as HTMLCanvasElement, w = Math.ceil(width / 32), h = Math.ceil(height / 32);
+    const [a, b] = [c, i].map((from) => {
+      const k = new OffscreenCanvas(width, height), x = k.getContext("2d")!, sums = new Float64Array(w * h * 3);
+      x.drawImage(from as HTMLCanvasElement, 0, 0, width, height);
+      x.getImageData(0, 0, width, height).data.forEach((v, n) => { const p = n >> 2; if (n % 4 < 3) sums[((Math.floor(p / width) >> 5) * w + ((p % width) >> 5)) * 3 + (n % 4)]! += v / 1024; });
+      return [...sums];
+    }) as [number[], number[]];
+    return { size: [width, height, (i as HTMLImageElement).naturalWidth, (i as HTMLImageElement).naturalHeight].join(), most: Math.max(...a.map((v, n) => Math.abs(v - b[n]!))), drawn: new Set(b.map(Math.round)).size > 3 };
+  }, [await win.locator("canvas").first().elementHandle(), await img.elementHandle()] as const);
+
+  // Drawn by commands, by pixels of its own, and by OpenGL ES in its own worker (whose buffer is empty once it is shown).
+  await toFront(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "!Scribble").dblclick();
+  const scribble = canvas(/^Scribble/);
+  await expect(scribble).toBeVisible({ timeout: 60_000 });
+  const at = (await scribble.locator("canvas").boundingBox())!;
+  await page.mouse.move(at.x + 30, at.y + 30);
+  await page.mouse.down();
+  for (let n = 1; n < 12; n++) await page.mouse.move(at.x + 30 + n * 16, at.y + 30 + (n % 2) * 90, { steps: 3 });
+  await page.mouse.up();
+  await toFront(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "!Paint").dblclick();
+  await button(titled(page, "form", /Create new picture/), "ok").click({ timeout: 60_000 });
+  const paint = canvas(/^(\* )?Untitled$/).first();
+  await expect(paint).toBeVisible({ timeout: 60_000 });
+  const windows = [["Scribble", scribble], ["Paint", paint]] as [string, Locator][];
+  if (await page.evaluate(() => { try { return !!new OffscreenCanvas(1, 1).getContext("webgl2"); } catch { return false; } })) {
+    const term = page.locator('.window[data-kind="terminal"]:visible').first();
+    await toFront(term);
+    await typeCommand(page, term.locator(".window-text"), "/bin/posix/gltest > /tmp/gl.log 2>&1 &", 30_000);
+    await expect(canvas("GL test")).toBeVisible({ timeout: 30_000 });
+    windows.push(["GL test", canvas("GL test")]);
+  }
+
+  // The model takes no pictures: said in words, and none is made. A window with words in it is given as words all the same.
+  await showing();
+  await choose("Scribble");
+  await expect(why).toContainText("the model that answers takes none");
+  await expect(ask).toHaveCount(0);
+  await choose("Terminal");
+  await expect(ask).toContainText("Show Angus this window?");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  expect(await made()).toBe(0);
+  await toFront(form);
+  await form.locator('input[data-name="model"]').fill("gpt-5-mini");
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+
+  // Each kind, with Angus's own window over it: the picture is the window's own drawing. A no gives nothing.
+  for (const [name, win] of windows) {
+    await showing();
+    await choose(name);
+    await expect(ask).toContainText("Show Angus a picture of this window?", { timeout: 20_000 });
+    await expect(ask).toContainText("OSSys cannot tell what is in a picture.");
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeTruthy();
+    await expect.poll(async () => (await apart(win)).most, { message: name }).toBeLessThan(12);
+    const { drawn, size } = await apart(win);
+    expect([drawn, size.split(",").slice(0, 2)], name).toEqual([true, size.split(",").slice(2)]);
+    await shot(`picture-${name.replace(" ", "-")}`);
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+  }
+  await expect(said).not.toContainText("a picture of it");
+
+  // A password's field in its toolbar: refused, and none is made. Iconised: out of sight, so what it shows is not known.
+  let before = await made();
+  await scribble.evaluate((w) => { const i = document.createElement("input"); i.type = "password"; i.id = "for-a-test"; w.append(i); });
+  await showing();
+  await choose("Scribble");
+  await expect(why).toContainText("asks for a password or a key");
+  await none();
+  await page.evaluate(() => document.getElementById("for-a-test")!.remove());
+  await toFront(paint);
+  await paint.locator(".titlebar .iconise").click();
+  await expect(paint).toBeHidden();
+  await showing();
+  await choose("Paint");
+  await expect(why).toContainText("out of sight");
+  await none();
+  expect(await made()).toBe(before);
+
+  // Asked for by the model: it cannot name one, and the user chooses. What is sent is, byte for byte, what was shown.
+  await send('DO read_window {"window": 3}');
+  await expect(said).toContainText("Not done: read a window.", { timeout: 60_000 });
+  await expect(point).toHaveCount(0);
+  await send("DO read_window {}");
+  await choose("Scribble");
+  await expect(ask).toContainText("will be sent to OpenAI", { timeout: 20_000 });
+  const bytes = await img.evaluate(async (i: HTMLImageElement) => { const b = new Uint8Array(await (await fetch(i.src)).arrayBuffer()); return btoa(Array.from(b, (c) => String.fromCharCode(c)).join("")); });
+  expect(asked.every((q) => !q.pictures.length)).toBe(true);
+  // (Drawn on while the question waits: that is not followed.)
+  before = await made();
+  await ask.locator(".body").evaluate((b) => b.scrollTo(0, b.scrollHeight));
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await shot("picture-question");
+  await yes.click();
+  await expect(said).toContainText(/Saw the window '.*' \(Scribble\), a picture of it, [\d,]+ by [\d,]+ pixels \(you said yes\)/, { timeout: 60_000 });
+  await expect.poll(() => asked.at(-1)!.pictures).toEqual([`data:image/jpeg;base64,${bytes}`]);
+  expect(asked.at(-1)!.messages.map((m) => m.content).join("\n")).toMatch(/The user pointed at a window for you\. It goes with this as a picture[^]*Program: "Scribble"/);
+  expect(await made()).toBe(before);
+});
+
 test("In the Terminal: what the user types goes, what a program types there does not; a question given to the command is shown by the page first; Ctrl-C stops, then leaves (ADR 0183)", async ({ page, context }) => {
   test.setTimeout(240_000);
   const asked = await obeying(context);

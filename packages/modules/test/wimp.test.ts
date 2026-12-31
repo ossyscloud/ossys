@@ -342,7 +342,7 @@ describe("Wimp", () => {
   });
 
   it("gives a terminal window's input to one that hears it, with where it came from, only in front and only in a window of the Terminal's; asks no second question for a command just told no (ADR 0183)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.9.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.10.0"]!;
     const as = { id: 890, kind: "process", name: "angus", onInterrupt: () => () => {} }, user = host.user as (e: unknown) => void;
     type Typing = { ok: boolean; error?: string; value: { window(): number; next(ms: number, by: unknown): Promise<unknown>; drop(): void } };
     const made = await wimp.createTerminalAsync("T", 80, 24);
@@ -390,7 +390,7 @@ describe("Wimp", () => {
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.9.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.10.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;
@@ -443,6 +443,12 @@ describe("Wimp", () => {
     user({ type: "consent-window", id: 999, window });
     user({ type: "consent-window", id: at.id, window });
     expect(await pointed.value.answer()).toEqual(window);
+    // A window that draws itself: its picture only once answered, only from an asking that takes one, whose word for whether it can the page is told (ADR 0190).
+    type Seen = { ok: true; value: { answer(): Promise<unknown>; picture(): Uint8Array | undefined; withdraw(): void } };
+    const drawn = await api.pointWithPicture!("the provider", 900, "takes", as) as Seen;
+    expect([sent().at(-1), drawn.value.picture(), (at as { sight?: string }).sight]).toEqual([expect.objectContaining({ type: "consent-point", sight: "takes" }), undefined, undefined]);
+    user({ type: "consent-window", id: sent().at(-1)!.id, window: { ...window, text: "", picture: jpeg } });
+    expect([await drawn.value.answer(), drawn.value.picture()]).toEqual([{ ...window, text: "" }, jpeg]);
     const none = await point();
     none.value.withdraw();
     user({ type: "consent-window", id: sent().at(-1)!.id, window });

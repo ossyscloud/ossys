@@ -155,11 +155,15 @@ class Talker:
         limit = self.settings["daily_limit"]
         return max(0, limit - self.used.today()) if limit and self.settings["provider"] != "inside" else None
 
+    def answers(self):
+        """The model chosen, to ask what it takes."""
+        return {"none": a.Off, "inside": a.Inside}.get(self.settings["provider"]) or a.Provider(self.asker, self.settings)
+
     def gather(self, paths, done):
         """Reads the files the user showed, then calls done(those read, [(path, why)] of the others). A PDF, a picture or an office document takes a while, and
         the page asks about pictures, so where there is one it is done by a thread, and `done` called by `gathered`: `reading` is set until then."""
         to, room, taken, left = self.giving(), self.room(), {f["path"] for f in [*self.showing, *self.given]}, self.left()
-        model = {"none": a.Off, "inside": a.Inside}.get(self.settings["provider"]) or a.Provider(self.asker, self.settings)
+        model = self.answers()
         stop, talk, count = threading.Event(), self.talk, len(self.showing) + len(self.given)
 
         def read():

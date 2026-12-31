@@ -199,7 +199,7 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.9.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.10.0 ----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
 export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page" | "ask-model";
@@ -274,14 +274,23 @@ export interface DesktopPointing extends Handle {
   answerAsync(): Promise<DesktopWindowText | undefined>;
   withdraw(): void;
   withdrawAsync(): Promise<void>;
+  /** Once answered, of a window its program draws itself (0.10, ADR 0190): the picture of it, a JPEG of 200,000 bytes at most and nothing in it but what draws it, the very bytes the user was shown; the text is then empty. None of any other, and before the answer. */
+  picture(): Uint8Array | undefined;
+  pictureAsync(): Promise<Uint8Array | undefined>;
 }
 export interface DesktopPointingImpl {
   /** Waits for the user. None: they pointed at none, or said no, or it was taken back. */
   answer(caller: Caller): MaybePromise<DesktopWindowText | undefined>;
   withdraw(caller: Caller): MaybePromise<void>;
+  /** Once answered, of a window its program draws itself (0.10, ADR 0190): the picture of it, a JPEG of 200,000 bytes at most and nothing in it but what draws it, the very bytes the user was shown; the text is then empty. None of any other, and before the answer. */
+  picture(caller: Caller): MaybePromise<Uint8Array | undefined>;
   /** Called when the last handle to this object is closed. */
   drop?(): MaybePromise<void>;
 }
+
+/** Whether who is to be given a window can be given a picture of it, or why not, which the page tells the user in its own words. */
+export type DesktopSight = "takes" | "takes-none" | "unknown" | "no-room" | "over-limit";
+const T_desktop_consent_sight: TypeDesc = { k: "enum", cases: ["takes", "takes-none", "unknown", "no-room", "over-limit"], name: "sight" };
 
 /** Where a piece of a terminal window's input came from (0.7): typed by the user, pasted by the user, or neither, as far as the page knows: what a program typed (`type-text`), what the terminal itself answers to codes written to it. */
 export type DesktopOrigin = "typed" | "pasted" | "other";
@@ -328,6 +337,9 @@ export interface DesktopConsent extends Handle {
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number): Result<DesktopPointing, string>;
   pointAsync(to: string, most: number): Promise<Result<DesktopPointing, string>>;
+  /** As point, and of a window whose program draws it itself (a canvas), a picture (0.10, ADR 0190): what is seen of its contents, taken once, at the press, from the window's own drawing, with nothing that lies over it. The page draws the picture in its question. With any `sight` but takes, such a window is refused before anything is taken. A window whose text OSSys holds is given as text, whatever `sight` says. */
+  pointWithPicture(to: string, most: number, sight: DesktopSight): Result<DesktopPointing, string>;
+  pointWithPictureAsync(to: string, most: number, sight: DesktopSight): Promise<Result<DesktopPointing, string>>;
   /** Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into any other terminal and have it pass for the user. */
   hearKeys(terminal: bigint): Result<DesktopTyping, string>;
   hearKeysAsync(terminal: bigint): Promise<Result<DesktopTyping, string>>;
@@ -343,6 +355,8 @@ export interface DesktopConsentImpl {
   askSeveral(items: DesktopListedChange[], caller: Caller): MaybePromise<Result<DesktopChoosingImpl | DesktopChoosing, string>>;
   /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
   point(to: string, most: number, caller: Caller): MaybePromise<Result<DesktopPointingImpl | DesktopPointing, string>>;
+  /** As point, and of a window whose program draws it itself (a canvas), a picture (0.10, ADR 0190): what is seen of its contents, taken once, at the press, from the window's own drawing, with nothing that lies over it. The page draws the picture in its question. With any `sight` but takes, such a window is refused before anything is taken. A window whose text OSSys holds is given as text, whatever `sight` says. */
+  pointWithPicture(to: string, most: number, sight: DesktopSight, caller: Caller): MaybePromise<Result<DesktopPointingImpl | DesktopPointing, string>>;
   /** Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into any other terminal and have it pass for the user. */
   hearKeys(terminal: bigint, caller: Caller): MaybePromise<Result<DesktopTypingImpl | DesktopTyping, string>>;
 }
@@ -3819,30 +3833,32 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.9.0": {
-    id: "ossys:desktop/consent@0.9.0",
+  "ossys:desktop/consent@0.10.0": {
+    id: "ossys:desktop/consent@0.10.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
-      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#choosing" }, err: "string" }, names: ["items"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#pointing" }, err: "string" }, names: ["to", "most"] },
-      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#typing" }, err: "string" }, names: ["terminal"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
+      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#choosing" }, err: "string" }, names: ["items"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "point-with-picture", js: "pointWithPicture", params: ["string", "u32", T_desktop_consent_sight], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most", "sight"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.9.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.10.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "choosing": { key: "ossys:desktop/consent@0.9.0#choosing", methods: [
+      "choosing": { key: "ossys:desktop/consent@0.10.0#choosing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "list", t: "bool" }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.9.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.10.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
+        { name: "picture", js: "picture", params: [], result: { k: "option", t: { k: "list", t: "u8" } }, names: [] },
       ] },
-      "typing": { key: "ossys:desktop/consent@0.9.0#typing", methods: [
+      "typing": { key: "ossys:desktop/consent@0.10.0#typing", methods: [
         { name: "window", js: "window", params: [], result: "u32", names: [] },
         { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },
@@ -4524,7 +4540,7 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.9.0": DesktopConsent;
+  "ossys:desktop/consent@0.10.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
@@ -4535,6 +4551,7 @@ export interface InterfaceMap {
   "ossys:desktop/consent@0.7": DesktopConsent;
   "ossys:desktop/consent@0.8": DesktopConsent;
   "ossys:desktop/consent@0.9": DesktopConsent;
+  "ossys:desktop/consent@0.10": DesktopConsent;
   "ossys:desktop/wimp@0.48.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4804,7 +4821,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.9.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.10.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.48.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;

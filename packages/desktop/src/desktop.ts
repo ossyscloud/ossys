@@ -1049,7 +1049,9 @@ export class Desktop {
       // (The user is to point at a window: pointing.ts, loaded when that is first asked.)
       if (command.type === "consent-point") {
         const { Pointing } = await import("./pointing.ts");
-        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup"))
+        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup")
+          // (Not one never shown: the console of a program the Filer started that has printed nothing.)
+          && !(w.el.hidden && this.#open.get(w.group?.active ?? id)?.iconised !== true))
           .map(([id, w]) => ({ id, el: w.el, content: w.content, terminal: w.terminal, reader: w.doc?.reader ?? null, site: !!w.doc?.site, owner: this.#owners.get(id)?.owner ?? null })),
         (id, window) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-window", id, window }));
         return this.#pointing.ask(command, this.#scale, take);

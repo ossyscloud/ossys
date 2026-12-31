@@ -239,6 +239,31 @@ def office(held, most):
     return {"text": text.decode("utf-8", "replace"), "cut": cut, "part": f"{f'{one} 1' if given == 1 else f'{many} 1 to {given:,}'} of {count:,}{', the last in part' if cut else ''}" if one and given else ""}
 
 
+def sound(jpeg):
+    """A JPEG the page made of a window (ADR 0190), as `drawn` gives one of a file. Raises Refused for one with anything in it but what draws it."""
+    try:
+        w, h = jpeg_size(jpeg)
+        if len(jpeg) > JPEG_MOST or max(w, h) > SIDE:
+            raise ValueError("size")
+    except ValueError:
+        raise x.Refused("The picture of that window was not made as it should be, so it is not sent.") from None
+    return {"width": w, "height": h, "data": base64.b64encode(jpeg).decode()}
+
+
+def sight(model, room, left):
+    """Whether a picture of a window can be given to `model`, or why not, in the page's word for it (consent.wit), known before the user points: by the
+    largest there may be, so that none is agreed to and then not sent."""
+    try:
+        if model.pictureless():
+            return "takes-none"
+    except a.Failure:
+        return "unknown"
+    if room < WEIGHT:
+        return "no-room"
+    over = left()
+    return "over-limit" if over is not None and max(model.picture_tokens(*size) for size in ((1072, 1072), (SIDE, AREA // SIDE))) > over else "takes"
+
+
 class Sight:
     """What there is to see pictures with: the model that answers. `room`: the characters left with this message, or in this answer; `left()`: the tokens left of
     today's limit, or None where there is none."""

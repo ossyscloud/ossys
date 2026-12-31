@@ -60,6 +60,10 @@ typedef struct { bool some; ossys_desktop_window_text_t value; } ossys_desktop_w
 static inline void ossys_put_desktop_window_text_option(const ossys_desktop_window_text_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_put_desktop_window_text(&v->value); } }
 static inline void ossys_get_desktop_window_text_option(ossys_desktop_window_text_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { ossys_get_desktop_window_text(&v->value); } }
 
+typedef struct { bool some; ossys_bytes value; } ossys_bytes_option_t;
+static inline void ossys_put_bytes_option(const ossys_bytes_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_w_bytes(v->value.data, v->value.len); } }
+static inline void ossys_get_bytes_option(ossys_bytes_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { v->value = ossys_r_bytes(); } }
+
 typedef enum { OSSYS_DESKTOP_ORIGIN_TYPED, OSSYS_DESKTOP_ORIGIN_PASTED, OSSYS_DESKTOP_ORIGIN_OTHER } ossys_desktop_origin_t;
 static inline const char *ossys_desktop_origin_name(ossys_desktop_origin_t v) { static const char *const names[] = { "typed", "pasted", "other" }; return (unsigned)v < 3 ? names[v] : "?"; }
 static inline void ossys_put_desktop_origin(const ossys_desktop_origin_t *v) { ossys_w_u8((uint8_t)*v); }
@@ -97,6 +101,11 @@ static inline void ossys_get_desktop_listed_change(ossys_desktop_listed_change_t
 typedef struct { ossys_desktop_listed_change_t *items; uint32_t len; } ossys_desktop_listed_change_list_t;
 static inline void ossys_put_desktop_listed_change_list(const ossys_desktop_listed_change_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_desktop_listed_change(&v->items[i]); } }
 static inline void ossys_get_desktop_listed_change_list(ossys_desktop_listed_change_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_desktop_listed_change(&v->items[i]); } }
+
+typedef enum { OSSYS_DESKTOP_SIGHT_TAKES, OSSYS_DESKTOP_SIGHT_TAKES_NONE, OSSYS_DESKTOP_SIGHT_UNKNOWN, OSSYS_DESKTOP_SIGHT_NO_ROOM, OSSYS_DESKTOP_SIGHT_OVER_LIMIT } ossys_desktop_sight_t;
+static inline const char *ossys_desktop_sight_name(ossys_desktop_sight_t v) { static const char *const names[] = { "takes", "takes-none", "unknown", "no-room", "over-limit" }; return (unsigned)v < 5 ? names[v] : "?"; }
+static inline void ossys_put_desktop_sight(const ossys_desktop_sight_t *v) { ossys_w_u8((uint8_t)*v); }
+static inline void ossys_get_desktop_sight(ossys_desktop_sight_t *v) { *v = (ossys_desktop_sight_t)ossys_r_u8(); }
 
 typedef enum { OSSYS_DESKTOP_ERROR_NO_DISPLAY, OSSYS_DESKTOP_ERROR_INVALID, OSSYS_DESKTOP_ERROR_CLOSED, OSSYS_DESKTOP_ERROR_INTERRUPTED } ossys_desktop_error_t;
 static inline const char *ossys_desktop_error_name(ossys_desktop_error_t v) { static const char *const names[] = { "no-display", "invalid", "closed", "interrupted" }; return (unsigned)v < 4 ? names[v] : "?"; }
@@ -1194,15 +1203,15 @@ static inline int ossys_fs_cloud_discard_waiting(ossys_handle self, const char *
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/consent@0.9.0 ----------------------------------------------------- */
+/* ---- ossys:desktop/consent@0.10.0 ---------------------------------------------------- */
 
 /* The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot); and the system's modules may ask, as Net does before it clears Angus's record.  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
-#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.9"
+#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.10"
 
 /* Waits for the user. No, for a question taken back. */
 static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop_answer_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "question.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "question.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_answer_t got; ossys_get_desktop_answer(&got); if (out) *out = got; }
@@ -1212,7 +1221,7 @@ static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop
 /* Takes it back: whoever waits for the answer has no. */
 static inline int ossys_desktop_question_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "question.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "question.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1221,7 +1230,7 @@ static inline int ossys_desktop_question_withdraw(ossys_handle self) {
 /* Waits for the user: for each item, in order, whether it may be done. All no for a No, or a question taken back. */
 static inline int ossys_desktop_choosing_answer(ossys_handle self, ossys_bool_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "choosing.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "choosing.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_bool_list_t got; ossys_get_bool_list(&got); if (out) *out = got; }
@@ -1230,7 +1239,7 @@ static inline int ossys_desktop_choosing_answer(ossys_handle self, ossys_bool_li
 
 static inline int ossys_desktop_choosing_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "choosing.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "choosing.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1239,7 +1248,7 @@ static inline int ossys_desktop_choosing_withdraw(ossys_handle self) {
 /* Waits for the user. None: they pointed at none, or said no, or it was taken back. */
 static inline int ossys_desktop_pointing_answer(ossys_handle self, ossys_desktop_window_text_option_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "pointing.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "pointing.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_window_text_option_t got; ossys_get_desktop_window_text_option(&got); if (out) *out = got; }
@@ -1248,16 +1257,26 @@ static inline int ossys_desktop_pointing_answer(ossys_handle self, ossys_desktop
 
 static inline int ossys_desktop_pointing_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "pointing.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "pointing.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Once answered, of a window its program draws itself (0.10, ADR 0190): the picture of it, a JPEG of 200,000 bytes at most and nothing in it but what draws it, the very bytes the user was shown; the text is then empty. None of any other, and before the answer. */
+static inline int ossys_desktop_pointing_picture(ossys_handle self, ossys_bytes_option_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "pointing.picture"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_bytes_option_t got; ossys_get_bytes_option(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
 /* The window's number, as `ossys:desktop/windows` has it. */
 static inline int ossys_desktop_typing_window(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "typing.window"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "typing.window"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1267,7 +1286,7 @@ static inline int ossys_desktop_typing_window(ossys_handle self, uint32_t *out) 
 /* The next piece, waiting `timeout-ms` for it at most (-1: for ever). None: the time is up, a signal came or the window has another size. */
 static inline int ossys_desktop_typing_next(ossys_handle self, int32_t timeout_ms, ossys_desktop_keys_option_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "typing.next"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "typing.next"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_keys_option_t got; ossys_get_desktop_keys_option(&got); if (out) *out = got; }
@@ -1277,7 +1296,7 @@ static inline int ossys_desktop_typing_next(ossys_handle self, int32_t timeout_m
 /* Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
 static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, bool also, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "ask"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_bool(also);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1288,7 +1307,7 @@ static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kin
 /* Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
 static inline int ossys_desktop_consent_ask_lasting(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, const char *covers, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "ask-lasting"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "ask-lasting"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_string(covers);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1299,7 +1318,7 @@ static inline int ossys_desktop_consent_ask_lasting(ossys_handle self, ossys_des
 /* Asks whether these pictures may be sent, which the page draws in the box (0.8, ADR 0185): one to four JPEGs, the very bytes that would be sent, 250,000 at most each. The details are `path`, the file they were made of; `size`, in words; `to`, who is sent them. `covers`: as ask-lasting has it for read-file; or empty, for a yes that counts this once. One that cannot be drawn is a no. */
 static inline int ossys_desktop_consent_show_picture(ossys_handle self, ossys_desktop_detail_list_t details, const char *covers, ossys_bytes_list_t pictures, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "show-picture"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "show-picture"))) return -1;
   ossys_w_reset(); ossys_put_desktop_detail_list(&details); ossys_w_string(covers); ossys_put_bytes_list(&pictures);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1310,7 +1329,7 @@ static inline int ossys_desktop_consent_show_picture(ossys_handle self, ossys_de
 /* Asks once about two to twelve changes (0.9, ADR 0189). The page shows each whole, one below the other, and the user may take any out before Yes, which cannot be pressed until all of them have been in view. Only change-file and make-file whose `later` is "no", and change-setting; each file and setting once; the changes 20,000 characters together. A list with anything else in it is not shown, and is a no. A yes counts this once. */
 static inline int ossys_desktop_consent_ask_several(ossys_handle self, ossys_desktop_listed_change_list_t items, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "ask-several"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "ask-several"))) return -1;
   ossys_w_reset(); ossys_put_desktop_listed_change_list(&items);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1321,8 +1340,19 @@ static inline int ossys_desktop_consent_ask_several(ossys_handle self, ossys_des
 /* Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
 static inline int ossys_desktop_consent_point(ossys_handle self, const char *to, uint32_t most, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "point"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "point"))) return -1;
   ossys_w_reset(); ossys_w_string(to); ossys_w_u32(most);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* As point, and of a window whose program draws it itself (a canvas), a picture (0.10, ADR 0190): what is seen of its contents, taken once, at the press, from the window's own drawing, with nothing that lies over it. The page draws the picture in its question. With any `sight` but takes, such a window is refused before anything is taken. A window whose text OSSys holds is given as text, whatever `sight` says. */
+static inline int ossys_desktop_consent_point_with_picture(ossys_handle self, const char *to, uint32_t most, ossys_desktop_sight_t sight, ossys_handle *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "point-with-picture"))) return -1;
+  ossys_w_reset(); ossys_w_string(to); ossys_w_u32(most); ossys_put_desktop_sight(&sight);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1332,7 +1362,7 @@ static inline int ossys_desktop_consent_point(ossys_handle self, const char *to,
 /* Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into any other terminal and have it pass for the user. */
 static inline int ossys_desktop_consent_hear_keys(ossys_handle self, uint64_t terminal, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.9.0", "hear-keys"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.10.0", "hear-keys"))) return -1;
   ossys_w_reset(); ossys_w_u64(terminal);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }

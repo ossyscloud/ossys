@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopChoosingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopChoosingImpl, type DesktopPointingImpl, type DesktopSight, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -95,7 +95,7 @@ const REFUSED_MS = 10_000;
 /** Bytes of a picture that the page is asked to draw in its question (show-picture, ADR 0185). */
 const PICTURE_MOST = 250_000;
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.9.0";
+const CONSENT_ID = "ossys:desktop/consent@0.10.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -185,7 +185,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.63.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.64.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -203,7 +203,7 @@ export default {
     /** An asker as the page names it. ("": a module of the system's, whose question the page asks as its own.) */
     const askerCalled = async (caller: Caller) => (caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "");
     /** The question being asked, if any: one at a time. */
-    let asked: { id: number; end(yes: boolean, also: boolean, chosen?: boolean[]): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
+    let asked: { id: number; end(yes: boolean, also: boolean, chosen?: boolean[]): void; window?(w: (DesktopWindowText & { picture?: Uint8Array }) | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
     /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. `pictures`: what show-picture has it draw. */
     const askPage = async (kind: DesktopKind | "show-picture", details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller, pictures?: Uint8Array[]): Promise<Result<DesktopQuestionImpl, string>> => {
       if (!display) return err("There is no screen to ask on.");
@@ -219,6 +219,26 @@ export default {
       const task = await askerCalled(caller);
       screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, covers, ...(pictures && { pictures }), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
       return ok({ answer: () => answered, withdraw, drop: withdraw });
+    };
+    /** Has the user point at a window (consent.wit). `sight`: whether a picture of one can be given; undefined, for a caller that takes none. */
+    const askPoint = async (to: string, most: number, sight: DesktopSight | undefined, caller: Caller): Promise<Result<DesktopPointingImpl, string>> => {
+      if (!display) return err("There is no screen to ask on.");
+      if (asked) return err("Another question is waiting for an answer.");
+      const id = ++askedId;
+      let settle!: (w: DesktopWindowText | undefined) => void, picture: Uint8Array | undefined;
+      const answered = new Promise<DesktopWindowText | undefined>((done) => { settle = done; });
+      const window = (w: (DesktopWindowText & { picture?: Uint8Array }) | null) => {
+        if (asked === mine) asked = null;
+        picture = w?.picture;
+        settle(w ? { title: w.title, program: w.program, text: w.text, cut: w.cut } : undefined);
+      };
+      const mine = { id, end: () => window(null), window };
+      asked = mine;
+      const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); window(null); };
+      const task = await askerCalled(caller);
+      // (Taken back meanwhile.)
+      if (asked === mine) screen({ type: "consent-point", id, task, to, most, ...(sight && { sight }), own: [...windows.values()].filter((w) => w.owner === who(caller)).map((w) => w.number) });
+      return ok({ answer: () => answered, picture: () => picture, withdraw, drop: withdraw });
     };
     /** Who waits for the page to say what room there is (windows.wit, `room`), by the number each asked with. */
     const roomHeard = new Map<number, (room: DesktopRoom) => void>();
@@ -3150,21 +3170,8 @@ export default {
             if (asked === mine) screen({ type: "consent-ask", id, task, kind: "", details: [], also: false, items: items.map((i) => ({ kind: i.kind, details: i.details.map((d): [string, string] => [d.name, d.value]) })), keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
             return ok({ answer: () => answered, withdraw, drop: withdraw });
           },
-          async point(to, most, caller) {
-            if (!display) return err("There is no screen to ask on.");
-            if (asked) return err("Another question is waiting for an answer.");
-            const id = ++askedId;
-            let settle!: (w: DesktopWindowText | undefined) => void;
-            const answered = new Promise<DesktopWindowText | undefined>((done) => { settle = done; });
-            const window = (w: DesktopWindowText | null) => { if (asked === mine) asked = null; settle(w ?? undefined); };
-            const mine = { id, end: () => window(null), window };
-            asked = mine;
-            const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); window(null); };
-            const task = await askerCalled(caller);
-            // (Taken back meanwhile.)
-            if (asked === mine) screen({ type: "consent-point", id, task, to, most, own: [...windows.values()].filter((w) => w.owner === who(caller)).map((w) => w.number) });
-            return ok({ answer: () => answered, withdraw, drop: withdraw });
-          },
+          point: (to, most, caller) => askPoint(to, most, undefined, caller),
+          pointWithPicture: (to, most, sight, caller) => askPoint(to, most, sight, caller),
         },
         [WINDOWS_ID]: {
           async list() {

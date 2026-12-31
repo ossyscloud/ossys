@@ -18,6 +18,7 @@ const T_desktop_consent_detail: TypeDesc = { k: "record", fields: [["name", "str
 const T_desktop_consent_answer: TypeDesc = { k: "record", fields: [["yes", "bool"], ["also", "bool"]], name: "answer" };
 const T_desktop_consent_listed_change: TypeDesc = { k: "record", fields: [["kind", T_desktop_consent_kind], ["details", { k: "list", t: T_desktop_consent_detail }]], name: "listed-change" };
 const T_desktop_consent_window_text: TypeDesc = { k: "record", fields: [["title", "string"], ["program", "string"], ["text", "string"], ["cut", "bool"]], name: "window-text" };
+const T_desktop_consent_sight: TypeDesc = { k: "enum", cases: ["takes", "takes-none", "unknown", "no-room", "over-limit"], name: "sight" };
 const T_desktop_consent_origin: TypeDesc = { k: "enum", cases: ["typed", "pasted", "other"], name: "origin" };
 const T_desktop_consent_keys: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["origin", T_desktop_consent_origin]], name: "keys" };
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -200,30 +201,32 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.9.0": {
-    id: "ossys:desktop/consent@0.9.0",
+  "ossys:desktop/consent@0.10.0": {
+    id: "ossys:desktop/consent@0.10.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
-      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#choosing" }, err: "string" }, names: ["items"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#pointing" }, err: "string" }, names: ["to", "most"] },
-      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.9.0#typing" }, err: "string" }, names: ["terminal"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
+      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#choosing" }, err: "string" }, names: ["items"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "point-with-picture", js: "pointWithPicture", params: ["string", "u32", T_desktop_consent_sight], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most", "sight"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.9.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.10.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "choosing": { key: "ossys:desktop/consent@0.9.0#choosing", methods: [
+      "choosing": { key: "ossys:desktop/consent@0.10.0#choosing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "list", t: "bool" }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.9.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.10.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
+        { name: "picture", js: "picture", params: [], result: { k: "option", t: { k: "list", t: "u8" } }, names: [] },
       ] },
-      "typing": { key: "ossys:desktop/consent@0.9.0#typing", methods: [
+      "typing": { key: "ossys:desktop/consent@0.10.0#typing", methods: [
         { name: "window", js: "window", params: [], result: "u32", names: [] },
         { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },

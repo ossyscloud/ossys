@@ -560,11 +560,11 @@ class Angus(talking.Talker):
         most = min(self.room(), actions.POINTED_MOST)
         if len(self.showing) >= actions.FILES_MOST or most < 200:
             return self.box("There is no room left for it with this message.")
-        to = self.giving()
+        to, room, model, left = self.giving(), self.room(), self.answers(), self.left()
 
         def ask():
             try:
-                w = actions.point_page(to, most).answer()
+                w = actions.point_page(to, most, actions.documents.sight(model, room, lambda: left)).answer()
                 said = (to, w and actions.window_shown(w, self.choices().get("window-titles") is True), "")
             except actions.Refused as e:
                 said = (to, None, str(e))

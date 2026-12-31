@@ -79,6 +79,9 @@ const KINDS: Record<string, Words> = {
   // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
   "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]],
     note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
+  "show-window-picture": { ask: "Show Angus a picture of this window?", details: [["title", "Window"], ["program", "Program"], ["size", "What is sent"], ["to", ""]],
+    warn: () => "OSSys cannot tell what is in a picture. Say no if there is a password, a key or anything else in it that is private.",
+    note: (d) => `The picture you see here, and nothing else of the window or the screen, will be sent to ${d.to}. It was taken once: what the window shows later is not sent.` },
   // (The interface's own method, as it alone takes pictures: ADR 0185.)
   "show-picture": { ask: "Let Angus see this picture?", details: [["path", "File"], ["size", "What is sent"], ["to", ""]],
     note: (d) => `What you see here, and nothing else of the file, will be sent to ${d.to}: it was made smaller and drawn anew, so that no note of the place, the time or the camera is in it.` },
@@ -145,7 +148,7 @@ export function addressOf(value: string): string | null {
 export function wordsOf(q: Question): { words: Words; details: Record<string, string>; lasts?: string } | null {
   const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
   if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name] || (Object.hasOwn(words.only ?? {}, name) && !words.only![name]!.includes(details[name]))) || q.details.some(([, v]) => v.length > MOST)) return null;
-  if ((q.kind === "show-picture") !== !!q.pictures?.length) return null;
+  if ((q.kind === "show-picture" || q.kind === "show-window-picture") !== !!q.pictures?.length) return null;
   if (q.kind === "open-address") {
     const href = addressOf(details.address!);
     if (!href) return null;
@@ -250,7 +253,7 @@ export class Consent {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
       // (Each line of a change is a box of its own, coloured by its first character, so that a long one, or one that begins with another's sign, is not taken for two.)
-      const warning = name === "change" || name === "command" || name === "address" ? words.warn?.(details) : "";
+      const warning = name === "change" || name === "command" || name === "address" || name === "size" ? words.warn?.(details) : "";
       if (warning) into.append(element("p", "note warn", {}, warning));
       if (name === "change") {
         for (const line of details.change!.split("\n")) {

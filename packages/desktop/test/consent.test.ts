@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { bare, sizeOf } from "../src/window-picture.ts";
 import { addressOf, severalOf, shown, wordsOf } from "../src/consent.ts";
 import { putIn } from "../src/pasted.ts";
 
@@ -58,6 +59,18 @@ it("asks at once only about plain changes, each whole, each thing once (ADR 0189
     several(...Array.from({ length: 13 }, (_, i) => file(`/home/${i}`))), several(file("/home/a.txt", { change: "x".repeat(11_000) }), file("/home/b.txt", { change: "x".repeat(11_000) })),
     other("run-command", ["command", "ls"], ["folder", "none"], ["to", "x"]), other("open-address", ["address", "https://a.example/"]), other("read-file", ["path", "/home/b.txt"], ["size", "1"], ["to", "x"]),
     other("close-window", ["title", "x"], ["program", "y"]), other("constructor")]).toEqual(Array(11).fill(null));
+});
+
+it("sends a picture of a window small enough, with nothing in it but what draws it (ADR 0190)", () => {
+  expect([sizeOf(300, 200), sizeOf(3136, 100), sizeOf(8192, 2048)[0], sizeOf(9000, 1)]).toEqual([[300, 200], [1568, 50], 1568, [1568, 1]]);
+  const [w, h] = sizeOf(4000, 4000);
+  expect(w === h && w * h <= 1_150_000 && w > 1050).toBe(true);
+  const part = (kind: number, ...b: number[]) => [0xff, kind, 0, b.length + 2, ...b], jpeg = (...parts: number[][]) => Uint8Array.from([0xff, 0xd8, ...parts.flat()]), scan = [...part(0xda, 1, 2), 9, 0xff, 0, 9, 0xff, 0xd9];
+  expect(bare(jpeg(part(0xe0, 1), part(0xe2, 7, 7), part(0xdb, 2), part(0xfe, 8), part(0xe1, 3), part(0xc0, 4), scan))).toEqual(jpeg(part(0xe0, 1), part(0xdb, 2), part(0xc0, 4), scan));
+  expect([jpeg(part(0xc2, 1), scan), jpeg(part(0xc0, 4)), Uint8Array.of(0x89, 0x50, 0x4e, 0x47), jpeg([0xff, 0xdb, 0xff, 0xff, 1]), jpeg([0xff, 0xdb, 0, 0, 1])].map(bare)).toEqual(Array(5).fill(null));
+  // Whoever asks cannot have this question asked by its name without a picture, nor a picture asked about as anything else.
+  const details = [["title", "x"], ["program", "y"], ["size", "1"], ["to", "z"]] as [string, string][], q = { id: 1, task: "Angus", details, also: false, keyboard: true };
+  expect([wordsOf({ ...q, kind: "show-window-picture" }), wordsOf({ ...q, kind: "show-window-picture", pictures: [Uint8Array.of(1)], covers: "x" }), wordsOf({ ...q, kind: "show-window", details: [["title", "x"], ["program", "y"], ["text", "t"], ["to", "z"]], pictures: [Uint8Array.of(1)] })]).toEqual([null, null, null]);
 });
 
 it("opens web addresses alone, shown as the browser reads them", () => {

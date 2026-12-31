@@ -256,9 +256,12 @@ POINTED_MOST = 20_000       # characters of a window that are given: what the pa
 
 
 def window_shown(w, titles=True):
-    """A window the user pointed at, and let be given, as `show_file` gives a file: with no path, so that it is never taken for one. Raises Refused.
-    `titles`: whether the user lets windows' titles be sent."""
+    """A window the user pointed at, and let be given, as `show_file` gives a file: with no path, so that it is never taken for one. Of one its program
+    draws itself, "pictures" (ADR 0190). Raises Refused. `titles`: whether the user lets windows' titles be sent."""
     text = clean(str(w["text"]))
+    if w.get("picture"):
+        return {"path": "", "title": a.one_line(clean(str(w["title"])), 200) if titles else "", "program": a.one_line(clean(str(w["program"]))) or "a program", "size": len(w["picture"]),
+                "chars": 0, "cut": False, "mark": f"---- {secrets.token_hex(8)} ----", "text": "", "pictures": [documents.sound(w["picture"])]}
     if "PRIVATE KEY" in text or not text.strip():
         raise Refused("There is a private key in it, and Angus is never given one." if text.strip() else "There are no words in that window.")
     return {"path": "", "title": a.one_line(clean(str(w["title"])), 200) if titles else "", "program": a.one_line(clean(str(w["program"]))) or "a program", "size": len(text.encode("utf-8", "replace")),
@@ -303,6 +306,8 @@ def size_words(n):
 
 def file_words(f):
     """What is said of a file or a window shown: what and how much."""
+    if f.get("program") and f.get("pictures"):
+        return f"{a.named(f)}, a picture of it, " + "{width:,} by {height:,} pixels".format(**f["pictures"][0])
     if f.get("program") or f.get("piped"):
         return f"{a.named(f)}, {'part of its text, ' if f['cut'] else ''}{f['chars']:,} characters"
     if f.get("pictures"):
@@ -521,11 +526,21 @@ def several_page(items):
     return ossys.lookup("ossys:desktop/consent@0.9").ask_several([{"kind": kind, "details": [{"name": k, "value": v} for k, v in details.items()]} for kind, details in items])
 
 
-def point_page(to, most):
-    """The page's asking the user to point at a window for `to` to read. Its handle: `answer` waits for the user, and gives the text of
-    the one window they let be given, or None. Nothing here can name a window, nor hears of any other."""
+class Pointing:
+    """The user being asked: `answer` waits for them, and gives the one window they let be given, its "text", or its "picture" if its program draws it; or None."""
+
+    def __init__(self, asked):
+        self.asked, self.withdraw = asked, asked.withdraw
+
+    def answer(self):
+        w = self.asked.answer()
+        return w if w is None or w["text"] else {**w, "picture": self.asked.picture()}
+
+
+def point_page(to, most, sight):
+    """The page's asking the user to point at a window for `to` to read; `sight`: documents.sight's. Nothing here can name a window, nor hears of any other."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.9").point(to, most)
+    return Pointing(ossys.lookup("ossys:desktop/consent@0.10").point_with_picture(to, most, sight))
 
 
 def away():
@@ -680,7 +695,7 @@ class Actions:
             ("read_page", "Reads a public web page: you are given its words and its links. The user may be shown the address, whole, and asked: use the links a page gave you rather than addresses you make up. It is fetched without the user's cookies or sign-ins. "
                           "Never put anything of the user's (what is in a file, a window, or this conversation) into an address, unless the user asked for just that.",
              takes(address={"type": "string", "description": "The whole address, https or http, as the user gave it, a page showed it, or you know it."})),
-            ("read_window", "Asks the user to point at one of the windows, and gives you the text in it. The user chooses which, not you, sees the text first, and may say no. "
+            ("read_window", "Asks the user to point at one of the windows, and gives you the text in it, or a picture of it if its program draws it (a game, a drawing, a web page). The user chooses which, not you, sees first what you get, and may say no. "
                             "Only when the request is about what is in a window. For a file, read_file is better.", takes()),
             ("edit_file", "Changes a part of a text file in the user's home folder. The user is shown the whole difference and asked; the old file is kept. Read the file first, unless you add to its end.",
              takes(path=path, find={"type": "string", "description": "The exact words to be replaced, which must be in the file once. Empty: `replace` is added at the end."}, replace={"type": "string"})),
@@ -950,7 +965,8 @@ class Actions:
         most = min(self.room, POINTED_MOST)
         if most < 200:
             raise Refused("There is no room left for it in this answer.")
-        w = self.put(lambda: self.point(self.to, most))
+        sight = documents.sight(self.model, self.room, self.left)
+        w = self.put(lambda: self.point(self.to, most, sight))
         if w is None or self.stopped():
             self.noes += 1
             self.refused.add(key)
@@ -961,8 +977,8 @@ class Actions:
         except Exception:
             titles = False
         f = window_shown(w, titles)
-        self.room -= f["chars"]
-        step.line, step.sent = f"Read {file_words(f)}", a.block(f, "The user pointed at a window for you.")
+        self.room -= weight(f)
+        step.line, step.sent, step.pictures = f"{'Saw' if f.get('pictures') else 'Read'} {file_words(f)}", a.block(f, "The user pointed at a window for you."), f.get("pictures") or []
         return f"a window of {f['program']}"
 
     def write(self, *line):

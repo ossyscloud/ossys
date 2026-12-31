@@ -18,6 +18,7 @@ Not yet released. This section is not shown on the public page.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
 - The Ask bar: press Ctrl-Shift-Space anywhere and type. It opens applications and files, changes settings and does sums at once, with no model needed; a question goes on to Angus. Choose another key, or none, in Configure ▸ Windows.
 - Ask Angus about this, in the menus of Edit, folder windows, the Terminal and the windows programs print in, once a model is chosen. The Ask bar shows what would be sent, and nothing goes until you press Return. A program's save icon can be dragged onto Angus too.
+- Show Angus a window that has no text of its own, such as a web page in WebDog, a drawing or a game: point at it, and OSSys shows you the picture before it is sent. It needs an online model that takes pictures.
 - Use Angus's answers: save one, or a block of code in it, by dragging an icon; put new words back into Edit where the old ones were, with one Undo to take them out; and press the files, folders and applications it names to open them.
 - Several changes Angus wants to make to files or settings come as one question, each shown whole, and you can take any out before Yes.
 - On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
