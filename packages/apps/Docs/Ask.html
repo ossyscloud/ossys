@@ -25,6 +25,9 @@ nearly full; <code>ask</code> then offers to download it again.</li>
 <li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory. For one of the seven, its name does:
 <code>ask -m qwen3.5-2b --get</code> downloads it, <code>ask -m qwen3.5-2b "..."</code> asks it, whichever is chosen in Configure
 (<code>ask --help</code> says how they are written).</li>
+<li>On trial: <code>ask -m qwen3.5-9b --get</code> downloads Qwen3.5 9B (5.7 GB), a better model than the seven and too large for the
+processor here. It needs a graphics card with 8 GB of memory of its own, which programs may use: OSSys tries whether it fits before it offers
+the download. Close games and other programs that use the card.</li>
 </ul>
 
 <h2 id="card">The graphics card</h2>

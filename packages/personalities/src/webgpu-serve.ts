@@ -11,8 +11,8 @@
 import { ABOUT, ANSWER, CTL, DO, EVENT, FEATURES, G, LANGUAGE, LIMITS, OP, TIMES } from "./webgpu.ts";
 import type { Times } from "./webgpu-times.ts";
 
-/** The most memory a program may have in buffers on the GPU: as much again as it may have of the ordinary kind. */
-export const MOST_BYTES = 4 * 2 ** 30;
+/** The most memory a program may have in buffers on the GPU: more than its own 4 GiB, since what is there need never be in it (ADR 0197). The card, or the computer whose memory it shares, may have less. */
+export const MOST_BYTES = 16 * 2 ** 30;
 /** Data on its way to the GPU at once (the browser keeps a copy until the GPU has taken it). */
 const PACE = 32 * 2 ** 20;
 const ADAPTER_MS = 10_000, DEVICE_MS = 30_000;

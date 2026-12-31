@@ -745,7 +745,7 @@ describe("ask, on llama.cpp", () => {
   it("uses the graphics card where the answer should come sooner by it, and not where it fails", async () => {
     // (Stand-ins for the card, for llama-bench and for the test's llama-talk, which say what they are told to; what answers is the real one.)
     await put("tmp/granite-4.0-1b-Q4_K_M.gguf", smallModel("\nYes."));
-    await put("bin/webgpuinfo", new TextEncoder().encode(`#!/bin/python\nprint('graphics card: maker "acme", kind "one"\\n16-bit numbers: yes; subgroups: no')\n`));
+    await put("bin/webgpuinfo", new TextEncoder().encode(`#!/bin/python\nimport os, sys\nprint('graphics card: maker "acme", kind "one"\\n16-bit numbers: yes; subgroups: no')\nif sys.argv[1:] == ["--room", "6000"]:\n    print("room for 6000 MB:", "no: refused" if os.path.exists("/tmp/card") else "yes")\n`));
     await put("usr/bin/llama-bench", new TextEncoder().encode(`#!/bin/python
 import json, os, sys, time
 card = os.environ.get("OSSYS_WEBGPU") != "0"
@@ -778,6 +778,15 @@ print(len(json.load(open("/var/cache/models/faster.json"))["tests"]), "kept")
 open("/tmp/card", "w").close()
 ask("--speed")
 ask("Is it so?")
+# A model only the card can hold: whether it can is asked before it is offered for download, and the processor never tries it.
+from ossys import localmodel, localmodels
+large = localmodel.TRIAL[0]
+print(localmodels.no_room(large)[:73], large in localmodel.OFFERED, localmodel.of("/x/" + large.name) is large)
+os.remove("/tmp/card")
+print([localmodels.no_room(large)])
+open(large.path, "w").close()
+print(subprocess.run(["ask", "-m", large.short, "--processor", "Is it so?"], capture_output=True, text=True).stderr)
+os.remove(large.path)
 for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench", "/usr/bin/llama-talk", "/var/cache/models/faster.json"):
     os.remove(name)
 os.rmdir("/var/cache/models")
@@ -786,6 +795,7 @@ os.rmdir("/var/cache/models")
     expect(said).toMatch(/ 8 threads, reading 512 +100\.0 .*\n.* writing 16 +50\.0 .*\n.* reading 512 +1000\.0 /);
     expect(said).toMatch(/For a text of 100 tokens ask uses the processor: about [56] s; the graphics card, acme one, about [678]\n/);
     expect(said).toMatch(/For a text of 7000 tokens ask uses the graphics card: acme one, about 1\d s; the processor about 7\d\n/);
-    expect(said).toMatch(/\n1 kept\n[^]*\nFor a text of 100 tokens ask uses the processor: not the graphics card, acme one: it failed: too large \(ask --speed tries it again\)\n[^]*\nYes\.\n/);
+    expect(said).toMatch(/\n1 kept\n[^]*\nFor a text of 100 tokens ask uses the processor: not the graphics card, acme one: it failed: there is not enough memory on it \(ask --speed tries it again\)\n[^]*\nYes\.\n/);
+    expect(said).toContain("Qwen3.5 9B needs 6 GB of the graphics card's memory, and so much is not f False True\n['']\nask: Qwen3.5 9B is too large for a program's own memory: only the graphics card");
   }, 120_000);
 });

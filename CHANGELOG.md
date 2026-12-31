@@ -10,6 +10,7 @@ Not yet released. This section is not shown on the public page.
 
 - Models inside OSSys write faster on the graphics card in Chrome and Edge. `ask --times` shows where the time goes, as a table to copy.
 - Both Granite models run wholly on the graphics card, and write faster by it. `ask -m granite-4.1-3b` asks a model by name, whichever is chosen in Configure.
+- On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
 - Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
 - A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.

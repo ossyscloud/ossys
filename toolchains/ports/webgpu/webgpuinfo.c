@@ -125,11 +125,77 @@ static int test(void) {
   return one || two || wrong || errors > before;
 }
 
+// ---- Whether so much fits on the card ----
+
+static const char reading[] =
+  "@group(0) @binding(0) var<storage, read> a: array<vec4u>; @group(0) @binding(1) var<storage, read_write> b: array<atomic<u32>, 1>;\n"
+  "@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u) { let n = arrayLength(&a) / 65536u; var x = vec4u(0u); let at = g.x + g.y * 256u;\n"
+  "  for (var i = 0u; i < n; i++) { x ^= a[at + i * 65536u]; } if ((x.x | x.y | x.z | x.w) != 0u) { atomicAdd(&b[0], 1u); } }";
+#define PIECE (UINT64_C(256) << 20)
+#define PIECES 128
+
+/** Reads buffers `from` to `to`, each whole, and waits; the milliseconds, or -1. */
+static double read_all(WGPUBindGroup *groups, int from, int to, WGPUBuffer sum, WGPUBuffer back) {
+  double start = ms();
+  // (A GiB at a time, so that no one piece of work needs all of the card.)
+  for (int at = from; at < to;) {
+    WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(device, NULL);
+    WGPUComputePassEncoder p = wgpuCommandEncoderBeginComputePass(e, NULL);
+    wgpuComputePassEncoderSetPipeline(p, pipeline);
+    for (int end = at + 4; at < to && at < end; at++) { wgpuComputePassEncoderSetBindGroup(p, 0, groups[at], 0, NULL); wgpuComputePassEncoderDispatchWorkgroups(p, 1, 256, 1); }
+    wgpuComputePassEncoderEnd(p);
+    wgpuComputePassEncoderRelease(p);
+    if (at >= to) wgpuCommandEncoderCopyBufferToBuffer(e, sum, 0, back, 0, 4);
+    WGPUCommandBuffer c = wgpuCommandEncoderFinish(e, NULL);
+    wgpuCommandEncoderRelease(e);
+    wgpuQueueSubmit(queue, 1, &c);
+    wgpuCommandBufferRelease(c);
+  }
+  uint32_t wrong = 1;
+  if (!read_back(back, &wrong, 4) || wrong || errors) return -1;
+  return ms() - start;
+}
+
+/** Whether `mb` fit. A browser does not say how much memory a card has. Some refuse what does not fit; Chrome on Windows does not: it moves
+ * what was used longest ago out to the computer's memory, and all goes on, many times slower. So it is filled, read whole, and timed. */
+static int room(unsigned long mb) {
+  int n = (int)((((uint64_t)mb << 20) + PIECE - 1) / PIECE);
+  if (n < 4) n = 4;
+  if (n > PIECES || (uint64_t)n * PIECE + (1 << 20) > OSSYS_WEBGPU_MEMORY) { printf("room for %lu MB: no: OSSys lets a program have %" PRIu64 " MB on the card\n", mb, OSSYS_WEBGPU_MEMORY >> 20); return 1; }
+  WGPUShaderSourceWGSL source = {.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = str(reading)};
+  WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &(WGPUShaderModuleDescriptor){.nextInChain = &source.chain, .label = str("webgpuinfo room")});
+  pipeline = wgpuDeviceCreateComputePipeline(device, &(WGPUComputePipelineDescriptor){.label = str("webgpuinfo room"), .compute = {.module = module, .entryPoint = str("main")}});
+  WGPUBindGroupLayout layout = wgpuComputePipelineGetBindGroupLayout(pipeline, 0);
+  static WGPUBuffer held[PIECES];
+  static WGPUBindGroup groups[PIECES];
+  WGPUBuffer sum = buffer(4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc), back = buffer(4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+  double few = 0, all = 0;
+  int have = 0;
+  for (int i = 0; i < n && !errors; i++) {
+    held[i] = buffer(PIECE, WGPUBufferUsage_Storage);
+    groups[i] = wgpuDeviceCreateBindGroup(device, &(WGPUBindGroupDescriptor){.layout = layout, .entryCount = 2, .entries = (WGPUBindGroupEntry[]){{.binding = 0, .buffer = held[i], .size = PIECE}, {.binding = 1, .buffer = sum, .size = 4}}});
+    // (Its first use has the browser write zeros all over it, and tells whether it was refused.)
+    if (read_all(groups, i, i + 1, sum, back) < 0) break;
+    have++;
+    if (have == 4) for (int t = 0; t < 4; t++) { double took = read_all(groups, 0, 4, sum, back); if (!t || took < few) few = took; }
+  }
+  for (int t = 0; t < 3 && have == n && all >= 0; t++) { double took = read_all(groups, 0, n, sum, back); if (!t || took < all) all = took; }
+  int fits = have == n && all >= 0 && !errors;
+  double gb = (double)PIECE / (1 << 30), first = fits ? 4 * gb / few * 1e3 : 0, whole = fits ? n * gb / all * 1e3 : 0;
+  if (!fits) printf("room for %lu MB: no: refused after %d MB\n", mb, have * 256);
+  else if (whole < first / 3) { printf("room for %lu MB: no: it would not all stay on the card (read at %.0f GB a second, the first GB at %.0f)\n", mb, whole, first); fits = 0; }
+  else printf("room for %lu MB: yes (read at %.0f GB a second, the first GB at %.0f)\n", mb, whole, first);
+  for (int i = 0; i < n; i++) { if (groups[i]) wgpuBindGroupRelease(groups[i]); if (held[i]) { wgpuBufferDestroy(held[i]); wgpuBufferRelease(held[i]); } }
+  wgpuDeviceDestroy(device);
+  return !fits;
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   int testing = argc > 1 && !strcmp(argv[1], "--test");
-  if (argc > 1 && !testing) {
-    puts("webgpuinfo [--test]: what graphics card programs have for computing here; with --test, whether it computes rightly and how long an answer takes");
+  unsigned long mb = argc > 2 && !strcmp(argv[1], "--room") ? strtoul(argv[2], NULL, 10) : 0;
+  if (argc > 1 && !testing && !mb) {
+    puts("webgpuinfo [--test | --room MB]: what graphics card programs have for computing here; with --test, whether it computes rightly and how long an answer takes; with --room, whether so much memory is to be had on it");
     return strcmp(argv[1], "--help") ? 2 : 0;
   }
   const char *why = ossysWebGPUWhy();
@@ -157,7 +223,7 @@ int main(int argc, char **argv) {
   if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_Subgroups)) printf("%u to %u", info.subgroupMinSize, info.subgroupMaxSize); else printf("no");
   printf("; 8-bit dot products: %s\n", wgpuInstanceHasWGSLLanguageFeature(instance, WGPUWGSLLanguageFeatureName_Packed4x8IntegerDotProduct) ? "yes" : "no");
   wgpuAdapterInfoFreeMembers(info);
-  if (!testing) return 0;
+  if (!testing && !mb) return 0;
   double from = ms();
   WGPUDeviceDescriptor want = {.requiredLimits = &limits, .deviceLostCallbackInfo = {.mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_lost}, .uncapturedErrorCallbackInfo = {.callback = on_error}};
   w = (WGPUFutureWaitInfo){.future = wgpuAdapterRequestDevice(adapter, &want, (WGPURequestDeviceCallbackInfo){.mode = WGPUCallbackMode_WaitAnyOnly, .callback = on_device, .userdata1 = &device})};
@@ -165,11 +231,11 @@ int main(int argc, char **argv) {
   if (!device) { printf("no device: %s\n", failed); return 1; }
   printf("device: in %.0f ms\n", ms() - from);
   queue = wgpuDeviceGetQueue(device);
-  int bad = test();
+  int bad = mb ? room(mb) : test();
   wgpuQueueRelease(queue);
   wgpuDeviceRelease(device);
   wgpuAdapterRelease(adapter);
   wgpuInstanceRelease(instance);
-  puts(bad ? "failed" : "passed");
+  if (!mb) puts(bad ? "failed" : "passed");
   return bad;
 }

@@ -8,7 +8,9 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
 - "larger than 4 GiB" is not nothing on a 32-bit computer: every table marked for reading as it is wanted was, which needs mmap;
 - a product whose model asks for a wide accumulator (`prec_policy`, as for the Vulkan back end) is given what it is multiplied by in
   32 bits by the WebGPU shaders, not 16 (at most 65,504), and Granite asks for it for ffn_down, which passes that (ADR 0196). To be
-  carried to a newer llama.cpp whole: it is the part from "=== The 16-bit range" on. Other products keep their shaders.
+  carried to a newer llama.cpp whole: it is the part from "=== The 16-bit range" on. Other products keep their shaders;
+- a file may be larger than a program's own 4 GB where a card holds its tables (ADR 0197): places and sizes in it are 64-bit, and a table
+  over 64 MiB is read and sent in pieces, not whole. The part from "=== Models larger" on, by itself too.
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -81,7 +81,11 @@
@@ -354,3 +356,350 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
  
          // src1 type
          switch (context.src1->type) {
+=== Models larger than a 32-bit program's memory ===
+--- a/ggml/include/gguf.h
++++ b/ggml/include/gguf.h
+@@ -94,7 +94,7 @@ extern "C" {
+ 
+     GGML_API uint32_t gguf_get_version    (const struct gguf_context * ctx);
+     GGML_API size_t   gguf_get_alignment  (const struct gguf_context * ctx);
+-    GGML_API size_t   gguf_get_data_offset(const struct gguf_context * ctx);  // padded to gguf_get_alignment if and only if the gguf_context contains at least one tensor
++    GGML_API uint64_t gguf_get_data_offset(const struct gguf_context * ctx);  // padded to gguf_get_alignment if and only if the gguf_context contains at least one tensor
+ 
+     GGML_API int64_t      gguf_get_n_kv(const struct gguf_context * ctx);
+     GGML_API int64_t      gguf_find_key(const struct gguf_context * ctx, const char * key); // returns -1 if key is not found
+@@ -128,7 +128,7 @@ extern "C" {
+ 
+     GGML_API int64_t         gguf_get_n_tensors    (const struct gguf_context * ctx);
+     GGML_API int64_t         gguf_find_tensor      (const struct gguf_context * ctx, const char * name); // returns -1 if the tensor is not found
+-    GGML_API size_t          gguf_get_tensor_offset(const struct gguf_context * ctx, int64_t tensor_id);
++    GGML_API uint64_t        gguf_get_tensor_offset(const struct gguf_context * ctx, int64_t tensor_id);
+     GGML_API const char *    gguf_get_tensor_name  (const struct gguf_context * ctx, int64_t tensor_id);
+     GGML_API const int64_t * gguf_get_tensor_ne    (const struct gguf_context * ctx, int64_t tensor_id); // returns ne, an array of GGML_MAX_DIMS elements; ne[dim] is 1 for dim >= n_dims
+     GGML_API enum ggml_type  gguf_get_tensor_type  (const struct gguf_context * ctx, int64_t tensor_id);
+--- a/ggml/src/gguf.cpp
++++ b/ggml/src/gguf.cpp
+@@ -223,8 +223,8 @@ struct gguf_context {
+     std::vector<struct gguf_tensor_info> info;
+ 
+     size_t alignment = GGUF_DEFAULT_ALIGNMENT;
+-    size_t offset    = 0; // offset of `data` from beginning of file
+-    size_t size      = 0; // size of `data` in bytes
++    uint64_t offset  = 0; // offset of `data` from beginning of file
++    uint64_t size    = 0; // size of `data` in bytes
+ 
+     void * data = nullptr;
+ };
+@@ -789,7 +789,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
+         for (size_t i = 0; i < ctx->info.size(); ++i) {
+             const gguf_tensor_info & ti = ctx->info[i];
+             if (ti.offset != ctx->size) {
+-                GGML_LOG_ERROR("%s: tensor '%s' has offset %" PRIu64 ", expected %zu\n",
++                GGML_LOG_ERROR("%s: tensor '%s' has offset %" PRIu64 ", expected %" PRIu64 "\n",
+                     __func__, ti.t.name, ti.offset, ctx->size);
+                 GGML_LOG_ERROR("%s: failed to read tensor data\n", __func__);
+                 gguf_free(ctx);
+@@ -805,8 +805,8 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
+                 return nullptr;
+             }
+             const size_t padded_size = GGML_PAD(nbytes, ctx->alignment);
+-            if (SIZE_MAX - ctx->size < padded_size) {
+-                GGML_LOG_ERROR("%s: tensor '%s' size overflow, cannot accumulate size %zu + %zu\n",
++            if (UINT64_MAX - ctx->size < padded_size) {
++                GGML_LOG_ERROR("%s: tensor '%s' size overflow, cannot accumulate size %" PRIu64 " + %zu\n",
+                     __func__, ti.t.name, ctx->size, padded_size);
+                 gguf_free(ctx);
+                 return nullptr;
+@@ -1043,7 +1043,7 @@ size_t gguf_get_alignment(const struct gguf_context * ctx) {
+     return ctx->alignment;
+ }
+ 
+-size_t gguf_get_data_offset(const struct gguf_context * ctx) {
++uint64_t gguf_get_data_offset(const struct gguf_context * ctx) {
+     return ctx->offset;
+ }
+ 
+@@ -1206,7 +1206,7 @@ int64_t gguf_find_tensor(const struct gguf_context * ctx, const char * name) {
+     return tensor_id;
+ }
+ 
+-size_t gguf_get_tensor_offset(const struct gguf_context * ctx, int64_t tensor_id) {
++uint64_t gguf_get_tensor_offset(const struct gguf_context * ctx, int64_t tensor_id) {
+     GGML_ASSERT(tensor_id >= 0 && tensor_id < gguf_get_n_tensors(ctx));
+     return ctx->info[tensor_id].offset;
+ }
+--- a/src/llama-adapter.cpp
++++ b/src/llama-adapter.cpp
+@@ -403,7 +403,7 @@ static void llama_adapter_lora_init_impl(llama_model & model, FILE * file, llama
+     {
+         std::vector<uint8_t> read_buf;
+         auto set_tensor = [&](ggml_tensor * orig, ggml_tensor * dev) {
+-            const size_t offs = gguf_get_data_offset(ctx_gguf.get()) + gguf_get_tensor_offset(ctx_gguf.get(), gguf_find_tensor(ctx_gguf.get(), orig->name));
++            const uint64_t offs = gguf_get_data_offset(ctx_gguf.get()) + gguf_get_tensor_offset(ctx_gguf.get(), gguf_find_tensor(ctx_gguf.get(), orig->name));
+             const size_t size = ggml_nbytes(orig);
+             if (offs + size < offs || offs + size > gguf_file.size()) {
+                 throw std::runtime_error(format("LoRA tensor '%s' data is not within the file bounds, file is corrupted or incomplete", orig->name));
+--- a/src/llama-mmap.cpp
++++ b/src/llama-mmap.cpp
+@@ -454,24 +454,24 @@ struct llama_file::impl {
+         seek(0, SEEK_SET);
+     }
+ 
+-    size_t tell() const {
++    uint64_t tell() const {
+         if (fd == -1) {
+             off_t ret = llama_mmap_ftell(fp);
+             if (ret == -1) {
+                 throw std::runtime_error(format("ftell error: %s", strerror(errno)));
+             }
+ 
+-            return (size_t) ret;
++            return (uint64_t) ret;
+         }
+ 
+         off_t pos = lseek(fd, 0, SEEK_CUR);
+         if (pos == -1) {
+             throw std::runtime_error(format("lseek error: %s", strerror(errno)));
+         }
+-        return (size_t) pos;
++        return (uint64_t) pos;
+     }
+ 
+-    void seek(size_t offset, int whence) const {
++    void seek(uint64_t offset, int whence) const {
+         off_t ret = 0;
+         if (fd == -1) {
+             ret = llama_mmap_fseek(fp, offset, whence);
+@@ -489,8 +489,8 @@ struct llama_file::impl {
+         }
+         errno = 0;
+         if (fd == -1) {
+-            const size_t read_offset = tell();
+-            const size_t to_read = std::min(len, size - read_offset);
++            const uint64_t read_offset = tell();
++            const size_t to_read = std::min<uint64_t>(len, size - read_offset);
+ 
+             std::size_t ret = std::fread(ptr, to_read, 1, fp);
+             if (ferror(fp)) {
+@@ -512,7 +512,7 @@ struct llama_file::impl {
+                     if (errno == EFAULT || errno == EINVAL || errno == EIO) {
+                         LLAMA_LOG_WARN("%s: file '%s' falling back to buffered I/O due to %s\n",
+                                        __func__, fname.c_str(), strerror(errno));
+-                        const size_t read_offset = tell();
++                        const uint64_t read_offset = tell();
+                         close(fd);
+                         fd = -1;
+                         alignment = 1;
+@@ -525,7 +525,7 @@ struct llama_file::impl {
+                 }
+                 if (ret == 0) {
+                     off_t pos = lseek(fd, 0, SEEK_CUR);
+-                    if (pos != -1 && (size_t) pos == size) {
++                    if (pos != -1 && (uint64_t) pos == size) {
+                         std::memset(reinterpret_cast<char *>(ptr) + bytes_read, 0, len - bytes_read);
+                         return;
+                     }
+@@ -538,8 +538,8 @@ struct llama_file::impl {
+     }
+ 
+     void read_aligned_chunk(void * dest, size_t len) {
+-        size_t offset = tell();
+-        off_t aligned_offset = offset & ~(alignment - 1);
++        uint64_t offset = tell();
++        off_t aligned_offset = offset & ~(uint64_t) (alignment - 1);
+         off_t offset_from_alignment = offset - aligned_offset;
+         size_t bytes_to_read = (offset_from_alignment + len + alignment - 1) & ~(alignment - 1);
+ 
+@@ -635,7 +635,7 @@ struct llama_file::impl {
+     size_t alignment = 1;
+ 
+     FILE * fp{};
+-    size_t size{};
++    uint64_t size{};
+     bool owns_fp = true;
+ };
+ 
+@@ -646,8 +646,8 @@ llama_file::llama_file(FILE * file) : pimpl(std::make_unique<impl>(file)) {}
+ 
+ llama_file::~llama_file() = default;
+ 
+-size_t llama_file::tell() const { return pimpl->tell(); }
+-size_t llama_file::size() const { return pimpl->size; }
++uint64_t llama_file::tell() const { return pimpl->tell(); }
++uint64_t llama_file::size() const { return pimpl->size; }
+ 
+ size_t llama_file::read_alignment() const { return pimpl->read_alignment(); }
+ bool llama_file::has_direct_io() const { return pimpl->has_direct_io(); }
+@@ -669,7 +669,7 @@ int llama_file::file_id() const {
+ #endif
+ }
+ 
+-void llama_file::seek(size_t offset, int whence) const { pimpl->seek(offset, whence); }
++void llama_file::seek(uint64_t offset, int whence) const { pimpl->seek(offset, whence); }
+ void llama_file::read_raw(void * ptr, size_t len) { pimpl->read_raw(ptr, len); }
+ void llama_file::read_raw_unsafe(void * ptr, size_t len) { pimpl->read_raw_unsafe(ptr, len); }
+ 
+@@ -708,6 +708,9 @@ struct llama_mmap::impl {
+     std::vector<std::pair<size_t, size_t>> mapped_fragments;
+ 
+     impl(struct llama_file * file, size_t prefetch, bool numa, const llama_mmap::ranges & lazy_ranges) {
++        if (file->size() > SIZE_MAX) {
++            throw std::runtime_error("the file is larger than this program can map");
++        }
+         size = file->size();
+         int fd = file->file_id();
+         int flags = MAP_SHARED;
+@@ -729,7 +732,7 @@ struct llama_mmap::impl {
+         auto advise = [&](size_t beg, size_t end, int advice, const char * name) {
+             const size_t page_size = sysconf(_SC_PAGESIZE);
+             beg = beg & ~(page_size - 1);
+-            end = std::min((end + page_size - 1) & ~(page_size - 1), file->size());
++            end = std::min<size_t>((end + page_size - 1) & ~(page_size - 1), file->size());
+             if (beg >= end) {
+                 return;
+             }
+@@ -739,7 +742,7 @@ struct llama_mmap::impl {
+         };
+ 
+         if (prefetch > 0) {
+-            for (const auto & range : ranges_complement(lazy_ranges, std::min(file->size(), prefetch))) {
++            for (const auto & range : ranges_complement(lazy_ranges, std::min<size_t>(file->size(), prefetch))) {
+                 advise(range.first, range.second, POSIX_MADV_WILLNEED, "POSIX_MADV_WILLNEED");
+             }
+         }
+--- a/src/llama-mmap.h
++++ b/src/llama-mmap.h
+@@ -22,12 +22,12 @@ struct llama_file {
+     llama_file(FILE * file);
+     ~llama_file();
+ 
+-    size_t tell() const;
+-    size_t size() const;
++    uint64_t tell() const;
++    uint64_t size() const;
+ 
+     int file_id() const; // fileno overload
+ 
+-    void seek(size_t offset, int whence) const;
++    void seek(uint64_t offset, int whence) const;
+ 
+     void read_raw(void * ptr, size_t len);
+     void read_raw_unsafe(void * ptr, size_t len);
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -776,7 +776,7 @@ llama_model_loader::llama_model_loader(
+         // mmap places tensors at their file offsets, so an embedded GGUF must be aligned in the file too
+         const size_t tensor_align = ggml_backend_buft_get_alignment(ggml_backend_cpu_buffer_type());
+         if (use_mmap && gguf_get_data_offset(metadata) % tensor_align != 0) {
+-            throw std::runtime_error(format("%s: GGUF data section at file offset %zu is not %zu byte aligned, cannot mmap",
++            throw std::runtime_error(format("%s: GGUF data section at file offset %" PRIu64 " is not %zu byte aligned, cannot mmap",
+                 __func__, gguf_get_data_offset(metadata), tensor_align));
+         }
+ 
+@@ -1652,7 +1652,7 @@ static mapping_ranges sub_ranges(const mapping_ranges & a, const mapping_ranges
+     mapping_ranges res;
+ 
+     for (const auto & x : a) {
+-        size_t cur = x.first;
++        uint64_t cur = x.first;
+         for (const auto & y : sub) {
+             if (y.last <= cur || y.first >= x.last) {
+                 continue;
+@@ -1914,8 +1914,8 @@ bool llama_model_loader::load_all_data(
+                 }
+ 
+                 auto & mmap_used = mmaps_used[weight->idx];
+-                mmap_used.first  = std::min(mmap_used.first,  weight->offs);
+-                mmap_used.second = std::max(mmap_used.second, weight->offs + n_size);
++                mmap_used.first  = std::min<uint64_t>(mmap_used.first,  weight->offs);
++                mmap_used.second = std::max<uint64_t>(mmap_used.second, weight->offs + n_size);
+             } else {
+                 ggml_backend_tensor_set(cur, data, 0, n_size);
+             }
+@@ -1985,10 +1985,31 @@ bool llama_model_loader::load_all_data(
+                         buffer_idx %= n_buffers;
+                     }
+                 } else {
++                    // OSSys: a piece at a time, so that no tensor is whole in the program's memory
++                    constexpr size_t piece = 64 * 1024 * 1024;
++                    if (n_size > piece && file->read_alignment() == 1 && !check_tensors) {
++                        if (!read_buf || ggml_backend_buffer_get_size(read_buf.get()) != piece) {
++                            read_buf.reset();
++                            read_buf.reset(ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), piece));
++                            if (!read_buf) {
++                                throw std::runtime_error(format("failed to allocate a %zu-byte staging buffer", piece));
++                            }
++                        }
++                        void * data = ggml_backend_buffer_get_base(read_buf.get());
++                        file->seek(weight->offs, SEEK_SET);
++                        for (size_t done = 0; done < n_size; done += piece) {
++                            const size_t n = std::min(piece, n_size - done);
++                            file->read_raw_unsafe(data, n);
++                            ggml_backend_tensor_set(cur, data, done, n);
++                        }
++                        size_done += n_size;
++                        continue;
++                    }
++
+                     // with direct IO read the aligned range around the tensor and use the data inside it, so no bounce buffer is needed
+                     const size_t align          = file->read_alignment();
+-                    const size_t aligned_offset = weight->offs & ~(align - 1);
+-                    const size_t pad            = weight->offs - aligned_offset;
++                    const uint64_t aligned_offset = weight->offs & ~(uint64_t) (align - 1);
++                    const size_t   pad            = weight->offs - aligned_offset;
+                     const size_t read_size      = (pad + n_size + align - 1) & ~(align - 1);
+                     const size_t buf_size       = read_size + align - 1;
+ 
+--- a/src/llama-model-loader.h
++++ b/src/llama-model-loader.h
+@@ -31,7 +31,7 @@ struct llama_model_loader {
+     // Holds information on a model weight
+     struct llama_tensor_weight {
+         uint16_t  idx; // source file index
+-        size_t   offs; // tensor data offset in the original file
++        uint64_t offs; // tensor data offset in the original file
+ 
+         ggml_tensor * tensor;
+ 
+@@ -75,7 +75,7 @@ struct llama_model_loader {
+     int n_created = 0;
+ 
+     uint64_t n_elements = 0;
+-    size_t   n_bytes    = 0;
++    uint64_t n_bytes    = 0;
+ 
+     bool use_mmap = false;
+     bool use_direct_io = false;
+@@ -135,8 +135,8 @@ struct llama_model_loader {
+     std::string arch_name;
+     LLM_KV      llm_kv    = LLM_KV(LLM_ARCH_UNKNOWN);
+ 
+-    size_t size_done = 0;
+-    size_t size_data = 0;
++    uint64_t size_done = 0;
++    uint64_t size_data = 0;
+     std::vector<std::pair<size_t, size_t>> mmaps_used;
+ 
+     // define a comparator for the buft -> ctx map to ensure that the order is well-defined:
+@@ -246,8 +246,8 @@ struct llama_model_loader {
+ 
+     // byte range within a mapped file
+     struct mapping_range {
+-        size_t first; // inclusive
+-        size_t last;  // exclusive
++        uint64_t first; // inclusive
++        uint64_t last;  // exclusive
+     };
+ 
+     // sorted, non-overlapping ranges of file 'idx' that back the tensors of 'ctx'
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1475,7 +1475,7 @@ struct llama_model::impl {
+ 
+     uint64_t n_elements = 0;
+ 
+-    size_t n_bytes = 0;
++    uint64_t n_bytes = 0;
+ 
+     std::string desc_str;
+ 

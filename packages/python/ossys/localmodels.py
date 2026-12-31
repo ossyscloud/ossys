@@ -1,6 +1,7 @@
 """ossys.localmodels: the language models offered to run inside OSSys, for ossys.localmodel: what each is, and whether this browser
 gives a program the memory it takes. (Why these, and what was measured of each: the note of 30 December 2026 on ADR 0174.)"""
 import os
+import re
 import subprocess
 import sys
 
@@ -15,15 +16,16 @@ class Model:
     where a model's code in it asks for more, as Granite's does here: what another model multiplies has to be measured, over many texts,
     before a card can be trusted with it, ADR 0167.) `needs`: MiB measured while it answers,
     8,192 tokens held. `converted`: who made the file, where not the maker. `plain`: put by `ask` as it always was, without a
-    system message and without the template's own. `acts`: whether Angus lets it look in folders, read files and open things (ADR 0194: those that did well enough)."""
+    system message and without the template's own. `room`: MiB it takes on the graphics card, for one too large for a
+    program's own 4 GB, which only the card can run (ADR 0197). `acts`: whether Angus lets it look in folders, read files and open things (ADR 0194: those that did well enough)."""
 
-    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, converted="", plain=False, acts=False):
+    def __init__(self, choice, title, maker, about, line, repo, commit, file, size, sha256, memory, needs, converted="", plain=False, acts=False, room=0):
         self.choice, self.title, self.maker, self.line, self.size, self.sha256 = choice, title, maker, line + (ACTS if acts else UNSURE), size, sha256
         self.memory, self.needs, self.converted, self.plain = memory, needs, converted, plain
         self.name, self.url = file, f"https://huggingface.co/{repo}/resolve/{commit}/{file}"
         self.path, self.gb = f"{MODELS}/{file}", f"{size / 1e9:.2f} GB".replace("0 GB", " GB")
         self.by = f"made by {maker}{f'; the file converted by {converted}' if converted else ''}"
-        self.about, self.acts = about, acts
+        self.about, self.acts, self.room = about, acts, room
         self.short = title.lower().replace(" ", "-")  # what `ask -m` calls it
 
     @property
@@ -75,6 +77,14 @@ OFFERED = [
           2147023008, "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8", "2.7 to 3 GB", 3030),
 ]
 
+# Only by its name, `ask -m qwen3.5-9b`, while it is on trial (ADR 0197): not in Configure, and not for Angus. (Greatest in its products: 338.)
+TRIAL = [
+    Model("", "Qwen3.5 9B", "Alibaba's Qwen team", "9 billion parameters; many languages",
+          "On trial: better answers than any of the smaller ones, by a graphics card with 8 GB of its own memory.",
+          "unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5", "Qwen3.5-9B-Q4_K_M.gguf",
+          5680522464, "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", "1 GB, and 6 GB of the graphics card's,", 1100, converted="Unsloth", room=6000),
+]
+
 # Asked for 64 MiB at a time and never written to, so that the browser sets it aside at most; given back as this ends.
 PROBE = """import mmap, sys
 want, held = int(sys.argv[1]), []
@@ -90,17 +100,34 @@ given = {}
 def refusal(model):
     """Why `model` cannot run in this browser as things are, "" if nothing is known against it. Asked before it is downloaded: a program
     is started that asks for the memory the model takes. (A phone's browser may promise it and end the page later: nothing tells that.)"""
-    if given.get(model.needs):
+    if given.get((model.needs, model.room)):
         return ""
     try:
         got = int(subprocess.run([sys.executable or "/bin/python", "-c", PROBE, str(model.needs)], stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout or 0)
     except (OSError, ValueError):
         got = 0
     if got >= model.needs:
-        given[model.needs] = True
-        return ""
+        why = no_room(model) if model.room else ""
+        given[model.needs, model.room] = not why
+        return why
     return (f"{model.title} needs {model.needs / 1024:.1f} GB of memory, and this browser gives a program only {got / 1024:.1f} GB now. "
             "Close some programs or tabs, or choose a model that needs less in Configure, Angus")
+
+
+def no_room(model):
+    """Why the graphics card cannot hold `model`, "" if it can. No browser says how much memory a card has, so it is tried (webgpuinfo --room)."""
+    try:
+        said = subprocess.run(["webgpuinfo", "--room", str(model.room)], stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
+    except OSError:
+        said = ""
+    if said.startswith("none: "):
+        return f"{model.title} runs only by a graphics card, and {said[6:].strip()}"
+    if "16-bit numbers: yes" not in said:
+        return f"{model.title} runs only by a graphics card that has 16-bit numbers in shaders, and there is none here"
+    if re.search(r"^room for \d+ MB: yes", said, re.M):
+        return ""
+    return (f"{model.title} needs {model.room / 1000:.0f} GB of the graphics card's memory, and so much is not free on this one. "
+            "Close other programs and tabs that use it, or choose a smaller model")
 
 
 def less(path):
