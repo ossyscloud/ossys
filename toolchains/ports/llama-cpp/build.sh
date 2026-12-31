@@ -37,7 +37,7 @@ patch -s -d "$src" -p1 < "$here/ossys.patch"
 cp "$here/talk.cpp" "$src/talk.cpp"
 cat >> "$src/CMakeLists.txt" <<'END'
 add_executable(llama-talk talk.cpp)
-target_include_directories(llama-talk PRIVATE vendor common)
+target_include_directories(llama-talk PRIVATE vendor common ${CMAKE_FIND_ROOT_PATH}/include)
 target_link_libraries(llama-talk PRIVATE llama-common llama)
 target_compile_features(llama-talk PRIVATE cxx_std_17)
 END

@@ -30,7 +30,12 @@ export const EVENT = { STATE: 0, DEVICE: 1, KIND: 2, LENGTH: 3, TEXT: 4, MOST: 1
 export const ANSWER = { DONE: 0, STATUS: 1, VALUE: 2, LENGTH: 3, TEXT: 4, MOST: 240, WORDS: 64 } as const;
 export const OP = {
   PAD: 0, ADAPTER: 1, DEVICE: 2, BUFFER: 3, WRITE: 4, WRITE_FROM: 5, SHADER: 6, PIPELINE: 7, LAYOUT_OF: 8, BIND_GROUP: 9, SUBMIT: 10,
-  READ: 11, WORK_DONE: 12, DESTROY: 13, RELEASE: 14, INDIRECT: 15,
+  READ: 11, WORK_DONE: 12, DESTROY: 13, RELEASE: 14, INDIRECT: 15, TIMES: 16, TIMES_READ: 17,
+} as const;
+/** The block of a measurement (webgpu-times.ts), in doubles: the helper's. (The program's own follow: ossys.h has them all.) */
+export const TIMES = {
+  WAKES: 0, BUSY: 1, REPLAY: 2, SUBMITTING: 3, GROUPS: 4, WRITING: 5, COMMANDS: 6, SUBMITS: 7, DISPATCHES: 8, GROUPS_MADE: 9, WRITES: 10, WRITE_BYTES: 11, WAITS: 12, READ_BYTES: 13,
+  WAITED: 14, COPYING: 15, RING_BYTES: 16, CARD_BUSY: 17, CARD_IDLE: 18, CARD_PASSES: 19, ASKED: 20, HELPER_END: 24,
 } as const;
 /** What a submission is made of. */
 export const DO = { PASS: 1, PIPELINE: 2, BIND: 3, DISPATCH: 4, END: 5, COPY: 6, CLEAR: 7, FINISH: 8 } as const;

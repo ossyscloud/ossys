@@ -11,6 +11,8 @@
 // {"measure": {"text", "question", "tokens", "seconds", "follow"}}: how fast it is here. It reads the text, no more than so many
 // tokens or seconds, then the question, and writes up to 64 tokens. With "follow" (the "wrote" of the other of processor and
 // card) it is given those tokens in place of its own, and says of each by how much another had the better score with it.
+// {"times": {"text", "read", "write"}}: where the time goes by the card, for a program started with OSSYS_WEBGPU_TIMES=1 (docs/ref/graphics.md): so many
+// tokens of the text read, so many written after them, and some of both again with each shader timed by itself.
 // The conversation is put as the model's own template has it, told not to think first.
 // With "tools": [{"name", "description", "parameters": a JSON Schema}, ...] (ADR 0194) the model may ask for one of them, by its own template,
 // llama.cpp's grammar for it and llama.cpp's reader of what it writes; the messages may then hold what it asked for before, {"role":
@@ -27,6 +29,7 @@
 //   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "...",
 //                 "wrote": [token, ...], "gaps": [score, ...]}}   ("first": the first piece, read once before, uncounted: a card's programs are
 //                                             made then; "gaps": 0 where its own choice was the same)
+//   {"timed": {"reading": {...}, "writing": {...}}}   (each: "tokens", "ms", what webgpu/ossys.h names, "stage": [ms, ...], "shaders": "ms count name\n...", for "shaders_tokens")
 //   {"error": "..."}
 // A line that comes during an answer stops it; one with no messages does nothing else. The end of the input ends the program.
 #include "chat.h"
@@ -45,6 +48,7 @@
 #include <poll.h>
 #include <string>
 #include <vector>
+#include <webgpu/ossys.h>
 
 using json = nlohmann::ordered_json;
 
@@ -326,6 +330,65 @@ int main(int argc, char ** argv) {
         say({{"measured", {{"tokens", read}, {"read", read / std::max(reading, 1e-6)}, {"write", timed / std::max(writing, 1e-6)}, {"first", first}, {"words", words}, {"wrote", wrote}, {"gaps", gaps}}}});
     };
 
+    auto times = [&](const json & j) {
+        auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        std::vector<llama_token> text = tokens_of(j.at("text").get<std::string>(), true);
+        const int read = std::min(j.at("read").get<int>(), n_ctx / 2), write = std::clamp(j.at("write").get<int>(), 1, 256);
+        while (!text.empty() && (int) text.size() < read) text.insert(text.end(), text.begin(), text.begin() + (long) std::min(text.size(), (size_t) read - text.size()));
+        struct ossysWebGPUTimes t;
+        std::vector<char> shaders(4096);
+        if ((int) text.size() < read || read < 1 || !ossysWebGPUTimesRead(&t, nullptr, 0, false)) { say({{"error", "nothing is measured here"}}); return; }
+        bool failed = false;
+        auto reading = [&] {
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1);
+            held.clear();
+            llama_sampler_reset(sampler);
+            for (int at = 0; at < read && !failed; at += step) {
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_BEFORE);
+                failed = !feed(text.data() + at, std::min(step, read - at));
+                llama_synchronize(ctx);
+            }
+        };
+        auto writing = [&](int n) {
+            for (int i = 0; i < n && !failed; i++) {
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_OWN);
+                llama_token next = llama_sampler_sample(sampler, ctx, -1);
+                piece_of(next);
+                ossysWebGPUTimesStage(OSSYS_WEBGPU_BEFORE);
+                failed = !feed(&next, 1);
+                llama_synchronize(ctx);
+            }
+        };
+        // Once unmeasured: the card's programs are made then. Then each alone.
+        reading();
+        writing(4);
+        json out;
+        auto measured = [&](int tokens, auto && work, bool apart) {
+            ossysWebGPUTimesRead(&t, nullptr, 0, apart);
+            const double from = now();
+            work();
+            const double ms = now() - from;
+            ossysWebGPUTimesRead(&t, shaders.data(), shaders.size(), false);
+            json m = {{"tokens", tokens}, {"ms", ms}};
+#define PUT(name) m[#name] = t.name;
+            PUT(wakes) PUT(busy) PUT(replay) PUT(submitting) PUT(groups) PUT(writing) PUT(commands) PUT(submits) PUT(dispatches) PUT(groups_made) PUT(writes) PUT(write_bytes) PUT(waits)
+            PUT(read_bytes) PUT(waited) PUT(copying) PUT(ring_bytes) PUT(card_busy) PUT(card_idle) PUT(card_passes) PUT(asked)
+            m["stage"] = std::vector<double>(t.stage, t.stage + OSSYS_WEBGPU_STAGES);
+            return m;
+        };
+        out["reading"] = measured(read, reading, false);
+        out["writing"] = measured(write, [&] { writing(write); }, false);
+        const int few = std::min(write, 16);
+        json by = measured(few, [&] { writing(few); }, true);
+        out["writing"]["shaders"] = shaders.data(); out["writing"]["shaders_tokens"] = few;
+        by = measured(read, reading, true);
+        out["reading"]["shaders"] = shaders.data(); out["reading"]["shaders_tokens"] = read;
+        llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1);
+        held.clear();
+        if (failed) say({{"error", "the model stopped working"}});
+        else say({{"timed", out}});
+    };
+
     std::string line;
     while (std::getline(std::cin, line)) {
         Said said;
@@ -334,6 +397,7 @@ int main(int argc, char ** argv) {
         try {
             json j = json::parse(line);
             if (j.contains("measure")) { measure(j["measure"]); continue; }
+            if (j.contains("times")) { times(j["times"]); continue; }
             if (j.contains("fit")) {
                 const std::string text = j["fit"].get<std::string>();
                 const std::vector<llama_token> tokens = tokens_of(text, false);

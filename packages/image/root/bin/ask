@@ -22,6 +22,8 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
   --remove      deletes what was downloaded
   --speed       measures how fast the model reads and writes here, by the processor
                 and by the graphics card
+  --times       where the time goes by the graphics card: a table to copy, with no
+                name of yours in it. It is sent nowhere. About a minute
 """
 import argparse
 import json
@@ -31,7 +33,7 @@ import signal
 import subprocess
 import sys
 
-from ossys.localmodel import (NO_SHORT, Broken, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
+from ossys.localmodel import (NO_SHORT, QUESTION, Broken, Talk, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, refusal, remove, test,
                               threads)
 
 KEPT = """
@@ -202,13 +204,79 @@ def speed(model, threads, more, own):
     return status
 
 
+STAGES = ("llama.cpp makes ready", "commands are made", "handed over, waited for", "waiting for the card", "the processor's part", "the next word chosen")
+
+
+def times(model, threads, own):
+    """Prints where the time goes by the card (docs/ref/graphics.md): two columns, a batch of 512 tokens read and a token written."""
+    info = card_info()
+    if why := no_card(info):
+        fail(why)
+    print("(under two minutes; close busy programs first)", file=sys.stderr, flush=True)
+    text = (__doc__ + open(__file__, encoding="utf-8").read())[:6000]
+
+    def run(line, timed):
+        os.environ.pop("OSSYS_WEBGPU_TIMES", None)
+        if timed:
+            os.environ["OSSYS_WEBGPU_TIMES"] = "1"
+        talk = Talk(model, True, option("system.power"), threads)
+        try:
+            talk.line()
+            talk.write(line)
+            return talk.line()
+        finally:
+            talk.close()
+    try:
+        plain = run({"measure": {"text": text, "question": QUESTION, "tokens": 1024, "seconds": 12, "follow": []}}, False)["measured"]
+        got = run({"times": {"text": text, "read": 1024, "write": 48}}, True)["timed"]
+    except Broken as e:
+        fail(f"the graphics card failed: {e}")
+    limits = re.search(r"^browser: (.*)$", info, re.M)
+    print(f"model: {own.title if own else 'another'}; card: {card_name(info) or 'not named'}; {limits[1] if limits else ''}; {os.cpu_count()} processors, {threads} threads; power: {option('system.power') or 'not known'}")
+    read, write = got["reading"], got["writing"]
+    parts = ((read, read["tokens"] / 512), (write, write["tokens"]))
+    row = lambda name, f, form="{:10.2f}": print(f"{name:<38}" + "".join(form.format(f(m) / n) for m, n in parts))
+    print(f"\n{'milliseconds':<38}{'512 read':>10}{'1 written':>10}")
+    row("in all", lambda m: m["ms"])
+    for i, name in enumerate(STAGES):
+        row("  " + name, lambda m: m["stage"][i])
+        if i == 3:
+            row("    until the browser sees it done", lambda m: m["waited"])
+            row("    copying it", lambda m: m["copying"])
+            row("    the helper, before and after", lambda m: m["stage"][3] - m["waited"] - m["copying"])
+    row("  left over", lambda m: m["ms"] - sum(m["stage"]))
+    if read["card_passes"]:
+        row("the card: computing", lambda m: m["card_busy"])
+        row("  idle, between its work", lambda m: m["card_idle"])
+    else:
+        print("the card's own time: not told by this browser")
+    row("the helper: busy", lambda m: m["busy"])
+    row("  submissions made anew", lambda m: m["replay"] - m["submitting"])
+    row("  given to the browser", lambda m: m["submitting"])
+    row("  groups of buffers made", lambda m: m["groups"])
+    row("  small writes", lambda m: m["writing"])
+    print("counts")
+    for name, key in (("commands", "commands"), ("submissions", "submits"), ("shaders run", "dispatches"), ("groups of buffers", "groups_made"), ("small writes", "writes"), ("waits for an answer", "waits"), ("times it was asked after", "asked"), ("times the helper was woken", "wakes")):
+        row("  " + name, lambda m: m[key], "{:10.1f}")
+    for name, key in (("commands", "ring_bytes"), ("small writes", "write_bytes"), ("read back", "read_bytes")):
+        row(f"  KB: {name}", lambda m: m[key] / 1024, "{:10.1f}")
+    for m, n, what in ((read, 512, "512 read"), (write, 1, "1 written")):
+        lines = [line.split(" ", 2) for line in m["shaders"].splitlines()]
+        if lines:
+            print(f"shaders, each timed by itself ({what}: ms, times run)")
+            for ms, count, name in lines[:8]:
+                print(f"  {float(ms) * n / m['shaders_tokens']:9.2f}{float(count) * n / m['shaders_tokens']:7.0f}  {name[:60]}")
+    print(f"tokens a second: {read['tokens'] / read['ms'] * 1000:.1f} read, {write['tokens'] / write['ms'] * 1000:.1f} written; without the measuring {plain['read']:.1f} and {plain['write']:.1f}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(prog="ask", usage=__doc__, add_help=False)
     parser.add_argument("words", nargs="*")
     parser.add_argument("-f", action="append", default=[])
     parser.add_argument("-m")
     parser.add_argument("-t", type=int, default=threads())
-    for flag in ("--get", "--remove", "--processor", "--card", "--speed", "--help"):
+    for flag in ("--get", "--remove", "--processor", "--card", "--speed", "--times", "--help"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("-h", action="store_true", dest="help")
     args = parser.parse_args()
@@ -234,10 +302,10 @@ def main():
                 texts.append(file.read())
     except OSError as e:
         fail(f"{e.filename}: {e.strerror}")
-    if not (args.f or args.get or args.speed or sys.stdin.isatty()):
+    if not (args.f or args.get or args.speed or args.times or sys.stdin.isatty()):
         texts.append(sys.stdin.read())
     prompt = "\n\n".join(t for t in [" ".join(args.words), *texts] if t.strip())
-    if not (prompt or args.get or args.speed):
+    if not (prompt or args.get or args.speed or args.times):
         fail("what is the question? For example: ask \"Why is the sky blue?\" (ask --help says more)", 2)
 
     if not os.path.exists(model):
@@ -252,6 +320,8 @@ def main():
     more = ["-ot", f"{own.keep}=CPU"] if own and own.keep else []
     if args.speed:
         return speed(model, args.t, more, own)
+    if args.times:
+        return times(model, args.t, own)
     if args.card and not args.processor:
         info = card_info()
         if info.startswith("none: "):

@@ -12,5 +12,5 @@ self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAss
   self.postMessage("serving");
   // (Firefox's readback: fixed in 164, bug 1870699.)
   const firefox = /Firefox\/(\d+)/.exec(navigator.userAgent);
-  void serve({ ctl, memory, gpu, poke: firefox !== null && Number(firefox[1]) < 164 });
+  void serve({ ctl, memory, gpu, poke: firefox ? (Number(firefox[1]) < 164 ? "without rest" : undefined) : /Chrome\//.test(navigator.userAgent) ? "at rest between" : undefined });
 };
