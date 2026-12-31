@@ -4,8 +4,9 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import type { Client, KernelProcess, NetLocal, NetNetwork, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
+import type { Client, KernelProcess, NetLocal, NetNetwork, TunnelTunnel, TunnelTunnelConfig, TunnelTunnels } from "@ossys/abi";
 import { NodeRelay as FakeRelay, startWsServer } from "@ossys/modules/node";
 import { ETC, helper, loopbackServers, nodeNet, startHelper } from "./net-helpers.ts";
 import { bootStack, type Stack } from "./stack.ts";
@@ -109,6 +110,7 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
   let servers: Awaited<ReturnType<typeof loopbackServers>>;
   let peer: WgPeer;
   let tunnel: TunnelTunnel;
+  let tunnels: TunnelTunnels;
   let procs: KernelProcess;
   let net: NetNetwork;
   let local: NetLocal;
@@ -154,8 +156,9 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
       { net: relay.port(), options: [["network.token", relay.token]] });
     expect((await s.kernel.load("services")).ok).toBe(true);
     let client!: Client;
-    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.3", "ossys:kernel/process@0.2", "ossys:net/network@0.5", "ossys:net/local@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
+    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.3", "ossys:tunnel/tunnels@0.4", "ossys:kernel/process@0.2", "ossys:net/network@0.5", "ossys:net/local@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
     tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.3");
+    tunnels = await client.lookupAsync<TunnelTunnels>("ossys:tunnel/tunnels@0.4");
     procs = await client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
     net = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
     local = await client.lookupAsync<NetLocal>("ossys:net/local@0.5");
@@ -418,6 +421,57 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     await tunnel.clearAsync();
     await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
   }, 120_000);
+
+  it("going from one tunnel to another, on: what was open through the old one ends, and so does what was open outside to where the new one goes; nothing moves (ADR 0191)", async (ctx) => {
+    // An address of this machine's that is not loopback: outside the first tunnel, inside the second.
+    const here = Object.values(networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address;
+    if (!here) return ctx.skip("this machine has no address but loopback");
+    const open = new Set<unknown>();
+    const outside = createServer((_q, r) => { r.end("outside\n"); }).on("connection", (c) => { open.add(c); c.on("close", () => open.delete(c)); }).listen(0, here);
+    await new Promise((r) => outside.once("listening", r));
+    const at = (outside.address() as { port: number }).port;
+    const second = new WgPeer(own.publicKey, "10.9.0.1");
+    second.exit = true;
+    await second.start();
+    onTestFinished(async () => { while ((await tunnels.keptAsync()).length) await tunnel.clearAsync(); second.close(); outside.closeAllConnections(); outside.close(); });
+    peer.exit = false;
+    const b64 = (k: Uint8Array) => Buffer.from(k).toString("base64");
+    const conf = (to: WgPeer, allowed: string, more = "") => `[Interface]\nPrivateKey = ${b64(own.privateKey)}\nAddress = 10.9.0.2/32\n${more}[Peer]\nPublicKey = ${b64(to.keys.publicKey)}\n${to === peer ? `PresharedKey = ${b64(psk)}\n` : ""}Endpoint = 127.0.0.1:${to.port}\nAllowedIPs = ${allowed}\n`;
+    const one = await tunnels.addAsync("Office", conf(peer, "10.9.0.0/24", "DNS = 10.9.0.1\n")), two = await tunnels.addAsync("Away", conf(second, "0.0.0.0/0"));
+    if (!one.ok || !two.ok) throw new Error(JSON.stringify([one, two]));
+    expect(await tunnel.setOnAsync(true)).toEqual({ ok: true, value: undefined });
+    const stream = async (ip: string, port: number) => {
+      const r = await net.createSocketAsync(false, "stream");
+      if (!r.ok) throw new Error(r.error);
+      return { s: r.value, connected: await r.value.connectAsync({ ip: v4(ip), port }, false) };
+    };
+    const through = await stream("10.9.0.1", 7), by = await stream(here, at), udp = await net.createSocketAsync(false, "datagram");
+    if (!udp.ok) throw new Error(udp.error);
+    expect([through.connected.ok, by.connected.ok, (await udp.value.sendToAsync(Buffer.from("one"), { ip: v4("10.9.0.1"), port: 7 }, false)).ok]).toEqual([true, true, true]);
+    expect(await udp.value.receiveFromAsync(100, 0)).toMatchObject({ ok: true });
+    // (Carrier follows a redirect out of the tunnel by the relay, and keeps that connection for its next request.)
+    expect(await answer(await get(`http://10.9.0.1/redirect?to=http://${here}:${at}/`))).toMatchObject({ body: "outside\n" });
+    expect(open.size).toBe(2);
+    const waiting = through.s.receiveAsync(10, 0), waitingBy = by.s.receiveAsync(10, 0), waitingUdp = udp.value.receiveFromAsync(10, 0);
+    const seen = { ...peer.seen }, asked = opens();
+    expect(await tunnels.chooseAsync(two.value.id)).toEqual({ ok: true, value: undefined });
+    expect(await Promise.all([waiting, waitingBy, waitingUdp])).toEqual(["connection-reset", "connection-reset", "network-down"].map((error) => ({ ok: false, error })));
+    expect(await udp.value.sendToAsync(Buffer.from("two"), { ip: v4("10.9.0.1"), port: 7 }, false)).toEqual({ ok: false, error: "network-down" });
+    await expect.poll(() => open.size).toBe(0);
+    // From then on all of it goes through the second, and nothing reaches the first or goes by the relay.
+    await expect.poll(async () => (await tunnel.statusAsync()).state).toBe("up");
+    expect((await stream(here, 7)).connected.ok).toBe(true);
+    expect((await stream("10.9.0.1", 7)).connected.ok).toBe(true);
+    expect(await answer(await get("http://192.0.2.10/next"))).toMatchObject({ status: 200 });
+    expect([second.seen.connections, peer.seen.connections - seen.connections, peer.seen.handshakes - seen.handshakes, opens() - asked]).toEqual([3, 0, 0, 0]);
+    expect((await tunnels.keptAsync()).map((t) => [t.name, t.chosen])).toEqual([["Office", false], ["Away", true]]);
+    // Forgotten while on: the other is in use, off, and its service gone.
+    expect((await tunnels.removeAsync(two.value.id)).ok).toBe(true);
+    expect(await tunnel.statusAsync()).toMatchObject({ state: "off", endpoint: `127.0.0.1:${peer.port}` });
+    await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
+    await tunnel.clearAsync();
+    expect(await tunnel.statusAsync()).toMatchObject({ state: "none" });
+  }, 90_000);
 
   it("a request outside a split tunnel that is redirected into it is made again by the service, and arrives through the tunnel", async () => {
     // (The browser, told to follow no redirect while a tunnel is on, answers with one it will not show: here a stand-in

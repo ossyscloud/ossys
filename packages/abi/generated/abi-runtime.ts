@@ -155,6 +155,8 @@ const T_tunnel_tunnel_prefix: TypeDesc = { k: "record", fields: [["ip", { k: "li
 const T_tunnel_tunnel_tunnel_config: TypeDesc = { k: "record", fields: [["privateKey", { k: "list", t: "u8" }], ["addresses", { k: "list", t: T_tunnel_tunnel_prefix }], ["dns", { k: "list", t: { k: "list", t: "u8" } }], ["mtu", "u16"], ["publicKey", { k: "list", t: "u8" }], ["presharedKey", { k: "list", t: "u8" }], ["endpoint", "string"], ["allowedIps", { k: "list", t: T_tunnel_tunnel_prefix }], ["keepalive", "u16"]], name: "tunnel-config" };
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
+const T_tunnel_tunnels_kept_tunnel: TypeDesc = { k: "record", fields: [["id", "u32"], ["name", "string"], ["endpoint", "string"], ["chosen", "bool"]], name: "kept-tunnel" };
+const T_tunnel_tunnels_added: TypeDesc = { k: "record", fields: [["id", "u32"], ["name", "string"], ["notes", { k: "list", t: "string" }]], name: "added" };
 const T_desktop_windows_window_info: TypeDesc = { k: "record", fields: [["id", "u32"], ["title", "string"], ["task", "string"], ["kind", "string"], ["sprite", "string"], ["workspace", "s32"], ["iconised", "bool"], ["focused", "bool"], ["group", "u32"], ["front", "bool"], ["x", "s32"], ["y", "s32"], ["width", "u32"], ["height", "u32"], ["z", "s32"]], name: "window-info" };
 const T_desktop_windows_room: TypeDesc = { k: "record", fields: [["width", "u32"], ["height", "u32"], ["phone", "bool"], ["seen", "bool"]], name: "room" };
 export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
@@ -851,8 +853,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.3.0": {
-    id: "ossys:tunnel/tunnel@0.3.0",
+  "ossys:tunnel/tunnel@0.4.0": {
+    id: "ossys:tunnel/tunnel@0.4.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
@@ -868,6 +870,22 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "keep-ticket", js: "keepTicket", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["ticket"] },
       { name: "ticket", js: "ticket", params: [], result: { k: "list", t: "u8" }, names: [] },
       { name: "set-forward", js: "setForward", params: ["u16"], result: { k: "result", ok: null, err: "string" }, names: ["port"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:tunnel/tunnels@0.4.0": {
+    id: "ossys:tunnel/tunnels@0.4.0",
+    funcs: [
+      { name: "kept", js: "kept", params: [], result: { k: "list", t: T_tunnel_tunnels_kept_tunnel }, names: [] },
+      { name: "add", js: "add", params: ["string", "string"], result: { k: "result", ok: T_tunnel_tunnels_added, err: "string" }, names: ["name", "text"] },
+      { name: "change", js: "change", params: ["u32", "string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["id", "text"] },
+      { name: "text", js: "text", params: ["u32"], result: { k: "result", ok: "string", err: "string" }, names: ["id"] },
+      { name: "rename", js: "rename", params: ["u32", "string"], result: { k: "result", ok: null, err: "string" }, names: ["id", "name"] },
+      { name: "remove", js: "remove", params: ["u32"], result: { k: "result", ok: null, err: "string" }, names: ["id"] },
+      { name: "choose", js: "choose", params: ["u32"], result: { k: "result", ok: null, err: "string" }, names: ["id"] },
+      { name: "next-key", js: "nextKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "public-key-of", js: "publicKeyOf", params: ["u32"], result: "string", names: ["id"] },
     ],
     resources: {
     },

@@ -1980,7 +1980,7 @@ export interface SystemSupervisor extends Handle {
   run(terminal: FsDescriptor): number;
 }
 
-// ---- ossys:tunnel/tunnel@0.3.0 -------------------------------------------------------
+// ---- ossys:tunnel/tunnel@0.4.0 -------------------------------------------------------
 
 /** An address and its prefix length (IPv4: 4 bytes, IPv6: 16). */
 export interface TunnelPrefix {
@@ -2021,11 +2021,11 @@ export interface TunnelSessionStatus {
   taken: number;
 }
 
-/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported or chosen. The user may keep several (0.4, the interface `tunnels` below); this interface is about the one in use, and says nothing of the others. */
 export interface TunnelTunnel extends Handle {
-  /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  /** Sets the configuration (in place of the one in use before, if any), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig): void;
-  /** Forgets the configuration: no address is routed through a tunnel any more. */
+  /** Forgets the configuration in use: no address is routed through a tunnel any more. (0.4: of several kept, the first of the others is then the one in use, off.) */
   clear(): void;
   /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
   setOn(on: boolean): void;
@@ -2049,6 +2049,43 @@ export interface TunnelTunnel extends Handle {
   ticket(): Uint8Array;
   /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
   setForward(port: number): void;
+}
+
+// ---- ossys:tunnel/tunnels@0.4.0 ------------------------------------------------------
+
+export interface TunnelKeptTunnel {
+  id: number;
+  name: string;
+  endpoint: string;
+  chosen: boolean;
+}
+
+/** What `add` made. */
+export interface TunnelAdded {
+  id: number;
+  name: string;
+  notes: string[];
+}
+
+/** (0.4) The user's own tunnels: several may be kept, each under a name of its own, one of them in use, which alone may be on (the interface `tunnel` turns it on and off, and says how it stands). Granted to /apps/!Configure and /bin/tunnel alone, apart from `tunnel`, so that an application that sets sessions sees nothing of the user's tunnels and cannot choose or change one. No method gives back a private key or a preshared key.  While any is kept, one is in use. Going from one that is on to another leaves the tunnel on, the other's taking its place in one step: what was open through the old one ends, and so does what was open outside it to an address the new one carries; nothing moves. A change of the one in use, on, is the same step. */
+export interface TunnelTunnels extends Handle {
+  /** In the order they were added. */
+  kept(): TunnelKeptTunnel[];
+  /** Keeps one more (16 at most), from the text of a standard WireGuard configuration file. The first becomes the one in use, off; any other changes nothing in force. `name`: up to 40 characters; "": after its endpoint's host. A text without a PrivateKey takes the key next-key made, or, with none, a pair made now, whose public key public-key-of gives. */
+  add(name: string, text: string): TunnelAdded;
+  /** Puts another configuration in place of one's own, from a text as `add` takes. Without a PrivateKey it keeps the key it has; without a PresharedKey, the one it has if the peer's PublicKey is the same (a note says so). On or off as it was. */
+  change(id: number, text: string): string[];
+  /** Its configuration as the text of a file, without its private key or preshared key. */
+  text(id: number): string;
+  rename(id: number, name: string): void;
+  /** Forgets one and its key. If it was the one in use, the tunnel is off, and the first of the others is in use. */
+  remove(id: number): void;
+  /** Makes one the tunnel in use, on if the one before it was (or was held shut), its handshake made now. An error once it is in use (its handshake could not be started) leaves it in use and on, refusing what it would carry. Refused during an application's session. */
+  choose(id: number): void;
+  /** Makes a key pair for the next `add` whose text has no PrivateKey, and gives its public key (base64). Kept, sealed with the rest, until it is used; made again, it replaces the last. */
+  nextKey(): string;
+  /** One's public key (base64); of 0, next-key's; "" with none. */
+  publicKeyOf(id: number): string;
 }
 
 // ---- ossys:desktop/windows@0.2.0 -----------------------------------------------------
@@ -2398,11 +2435,18 @@ export interface InterfaceMap {
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
   "ossys:system/supervisor@1": SystemSupervisor;
-  "ossys:tunnel/tunnel@0.3.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.4.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:tunnel/tunnel@0.2": TunnelTunnel;
   "ossys:tunnel/tunnel@0.3": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.4": TunnelTunnel;
+  "ossys:tunnel/tunnels@0.4.0": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.0": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.1": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.2": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.3": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.4": TunnelTunnels;
   "ossys:desktop/windows@0.2.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
@@ -2441,6 +2485,7 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:sync/ipc@0.8.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.8.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"result\",\"bool\",0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",25]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4],\"queueNotified\":[\"queue-notified\",[19,\"s32\"],24]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",26,\"s32\"],4]}}}",
   "ossys:system/env@1.1.0": "{\"types\":[[\"option\",\"string\"],[\"tuple\",[\"string\",\"string\"]],[\"list\",1]],\"funcs\":{\"get\":[\"get\",[\"string\"],0],\"set\":[\"set\",[\"string\",\"string\"],null],\"unset\":[\"unset\",[\"string\"],null],\"all\":[\"all\",[],2]},\"resources\":{}}",
   "ossys:system/supervisor@1.1.0": "{\"types\":[[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"]],\"funcs\":{\"run\":[\"run\",[0],\"s32\"]},\"resources\":{}}",
-  "ossys:tunnel/tunnel@0.3.0": "{\"types\":[[\"list\",\"u8\"],[\"record\",[[\"ip\",0],[\"bits\",\"u8\"]]],[\"list\",1],[\"list\",0],[\"record\",[[\"privateKey\",0],[\"addresses\",2],[\"dns\",3],[\"mtu\",\"u16\"],[\"publicKey\",0],[\"presharedKey\",0],[\"endpoint\",\"string\"],[\"allowedIps\",2],[\"keepalive\",\"u16\"]]],[\"result\",null,\"string\"],[\"list\",\"string\"],[\"record\",[[\"state\",\"string\"],[\"endpoint\",\"string\"],[\"handshakeAgeMs\",\"s64\"],[\"sent\",\"u64\"],[\"received\",\"u64\"],[\"allowedIps\",6],[\"dns\",6],[\"message\",\"string\"]]],[\"result\",6,\"string\"],[\"result\",\"string\",\"string\"],[\"record\",[[\"active\",\"bool\"],[\"aside\",\"string\"],[\"forward\",\"u16\"],[\"taken\",\"u32\"]]]],\"funcs\":{\"setConfig\":[\"set-config\",[4],5],\"clear\":[\"clear\",[],null],\"setOn\":[\"set-on\",[\"bool\"],5],\"status\":[\"status\",[],7],\"importConfig\":[\"import-config\",[\"string\"],8],\"newKey\":[\"new-key\",[],9],\"publicKey\":[\"public-key\",[],\"string\"],\"sessionKey\":[\"session-key\",[],9],\"setSession\":[\"set-session\",[4],5],\"endSession\":[\"end-session\",[],5],\"session\":[\"session\",[],10],\"keepTicket\":[\"keep-ticket\",[0],5],\"ticket\":[\"ticket\",[],0],\"setForward\":[\"set-forward\",[\"u16\"],5]},\"resources\":{}}",
+  "ossys:tunnel/tunnel@0.4.0": "{\"types\":[[\"list\",\"u8\"],[\"record\",[[\"ip\",0],[\"bits\",\"u8\"]]],[\"list\",1],[\"list\",0],[\"record\",[[\"privateKey\",0],[\"addresses\",2],[\"dns\",3],[\"mtu\",\"u16\"],[\"publicKey\",0],[\"presharedKey\",0],[\"endpoint\",\"string\"],[\"allowedIps\",2],[\"keepalive\",\"u16\"]]],[\"result\",null,\"string\"],[\"list\",\"string\"],[\"record\",[[\"state\",\"string\"],[\"endpoint\",\"string\"],[\"handshakeAgeMs\",\"s64\"],[\"sent\",\"u64\"],[\"received\",\"u64\"],[\"allowedIps\",6],[\"dns\",6],[\"message\",\"string\"]]],[\"result\",6,\"string\"],[\"result\",\"string\",\"string\"],[\"record\",[[\"active\",\"bool\"],[\"aside\",\"string\"],[\"forward\",\"u16\"],[\"taken\",\"u32\"]]]],\"funcs\":{\"setConfig\":[\"set-config\",[4],5],\"clear\":[\"clear\",[],null],\"setOn\":[\"set-on\",[\"bool\"],5],\"status\":[\"status\",[],7],\"importConfig\":[\"import-config\",[\"string\"],8],\"newKey\":[\"new-key\",[],9],\"publicKey\":[\"public-key\",[],\"string\"],\"sessionKey\":[\"session-key\",[],9],\"setSession\":[\"set-session\",[4],5],\"endSession\":[\"end-session\",[],5],\"session\":[\"session\",[],10],\"keepTicket\":[\"keep-ticket\",[0],5],\"ticket\":[\"ticket\",[],0],\"setForward\":[\"set-forward\",[\"u16\"],5]},\"resources\":{}}",
+  "ossys:tunnel/tunnels@0.4.0": "{\"types\":[[\"record\",[[\"id\",\"u32\"],[\"name\",\"string\"],[\"endpoint\",\"string\"],[\"chosen\",\"bool\"]]],[\"list\",0],[\"list\",\"string\"],[\"record\",[[\"id\",\"u32\"],[\"name\",\"string\"],[\"notes\",2]]],[\"result\",3,\"string\"],[\"result\",2,\"string\"],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"kept\":[\"kept\",[],1],\"add\":[\"add\",[\"string\",\"string\"],4],\"change\":[\"change\",[\"u32\",\"string\"],5],\"text\":[\"text\",[\"u32\"],6],\"rename\":[\"rename\",[\"u32\",\"string\"],7],\"remove\":[\"remove\",[\"u32\"],7],\"choose\":[\"choose\",[\"u32\"],7],\"nextKey\":[\"next-key\",[],6],\"publicKeyOf\":[\"public-key-of\",[\"u32\"],\"string\"]},\"resources\":{}}",
   "ossys:desktop/windows@0.2.0": "{\"types\":[[\"record\",[[\"id\",\"u32\"],[\"title\",\"string\"],[\"task\",\"string\"],[\"kind\",\"string\"],[\"sprite\",\"string\"],[\"workspace\",\"s32\"],[\"iconised\",\"bool\"],[\"focused\",\"bool\"],[\"group\",\"u32\"],[\"front\",\"bool\"],[\"x\",\"s32\"],[\"y\",\"s32\"],[\"width\",\"u32\"],[\"height\",\"u32\"],[\"z\",\"s32\"]]],[\"list\",0],[\"own\",\"ossys:desktop/windows@0.2.0#watch\"],[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",2,3],[\"own\",\"ossys:desktop/windows@0.2.0#presenter\"],[\"result\",5,3],[\"record\",[[\"width\",\"u32\"],[\"height\",\"u32\"],[\"phone\",\"bool\"],[\"seen\",\"bool\"]]],[\"result\",7,3]],\"funcs\":{\"list\":[\"list\",[],1],\"watch\":[\"watch\",[],4],\"presentIconised\":[\"present-iconised\",[],6],\"raise\":[\"raise\",[\"u32\"],\"bool\"],\"iconise\":[\"iconise\",[\"u32\"],\"bool\"],\"restore\":[\"restore\",[\"u32\"],\"bool\"],\"close\":[\"close\",[\"u32\"],\"bool\"],\"moveToWorkspace\":[\"move-to-workspace\",[\"u32\",\"s32\"],\"bool\"],\"place\":[\"place\",[\"u32\",\"s32\",\"s32\",\"u32\",\"u32\"],\"bool\"],\"room\":[\"room\",[],8],\"workspace\":[\"workspace\",[],\"u32\"],\"workspaceCount\":[\"workspace-count\",[],\"u32\"],\"switchWorkspace\":[\"switch-workspace\",[\"u32\"],\"bool\"]},\"resources\":{\"watch\":{},\"presenter\":{}}}",
 };

@@ -179,12 +179,15 @@ test.describe("with the ossys-netd helper", () => {
     expect(out).toContain("2 packets transmitted, 2 received, 0% packet loss");
   });
 
-  test("a WireGuard tunnel from Configure's Network section: a file imported, on, up against a peer here, kept across a reload, forgotten at Log out", async ({ page }) => {
+  test("a WireGuard tunnel from Configure's Network section: a file imported, on, up against a peer here; another typed in with a key made here, and chosen; kept across a reload, forgotten at Log out", async ({ page }) => {
     test.setTimeout(240_000);
     const own = keyPair();
     const peer = new WgPeer(own.publicKey, "10.9.0.1");
     peer.names.set("inside.test", "10.9.0.1");
     await peer.start();
+    const second = new WgPeer(own.publicKey, "10.9.0.1");
+    second.exit = true;
+    await second.start();
     try {
       // (Behind a gate, as the development page is told to be, for Log out at the end.)
       await page.addInitScript((o) => {
@@ -227,11 +230,32 @@ test.describe("with the ossys-netd helper", () => {
       expect(status).toMatch(/^State: +up\n/);
       expect(status).not.toContain(secret);
       expect([peer.seen.handshakes, peer.seen.echoes, peer.seen.questions]).toEqual([1, 1, ["inside.test"]]);
+      // Another, typed in: its key is made here, and nothing changes until it is chosen; then it is on, as the first was.
+      await pane.locator('button[data-name="tunnel-type"]').click();
+      const field = (name: string) => pane.locator(`input[data-name="tunnel-t-${name}"]`);
+      for (const [name, value] of [["Name", "Second"], ["Address", "10.9.0.2/32"], ["PublicKey", Buffer.from(second.keys.publicKey).toString("base64")], ["Endpoint", "nonsense"], ["AllowedIPs", "0.0.0.0/0"]] as const) await field(name).fill(value);
+      await pane.locator('button[data-name="tunnel-keep"]').click();
+      await expect(pane).toContainText("Not done: the endpoint must be host:port", { timeout: 20_000 });
+      await expect(field("Name")).toHaveValue("Second");
+      await field("Endpoint").fill(`127.0.0.1:${second.port}`);
+      await pane.locator('button[data-name="tunnel-keep"]').click();
+      await expect(pane).toContainText("Second is kept. To use it, choose it as the tunnel in use.", { timeout: 20_000 });
+      const made = pane.locator('input[data-name="tunnel-public"]');
+      await expect(made).not.toHaveValue(Buffer.from(own.publicKey).toString("base64"));
+      second.register(Buffer.from(await made.inputValue(), "base64"));
+      if (process.env.TUNNEL_SHOTS) await pane.screenshot({ path: `${process.env.TUNNEL_SHOTS}/several-${test.info().project.name}.png` });
+      await pane.locator('select[data-name="tunnel-use"]').selectOption("Second");
+      await expect(pane).toContainText("Second is in use, and on. What was open through the one before has ended.", { timeout: 20_000 });
+      const echoes = peer.seen.echoes;
+      expect(await run("ping -c 1 192.0.2.77; ping -c 1 10.9.0.1")).toMatch(/1 received[^]*1 received/);
+      expect([second.seen.echoes, peer.seen.echoes]).toEqual([2, echoes]);
+      expect(await run("tunnel list; tunnel show second")).toMatch(/^ {2}wg {2}127\.0\.0\.1:\d+\n\* Second {2}127\.0\.0\.1:\d+\n\[Interface\]\nAddress = 10\.9\.0\.2\/32\n\n\[Peer\]\nPublicKey = /);
+      expect(await run("tunnel use wg")).toMatch(/^State: +(connecting|up)\nTunnel: +wg\n/);
       // Kept across a reload, as it was (on), and used again at the first need.
       await page.reload();
       run = await desk();
       expect(await run("ping -c 1 10.9.0.1")).toContain("1 received");
-      expect(await run("tunnel status")).toMatch(/^State: +up\n/);
+      expect(await run("tunnel status")).toMatch(/^State: +up\nTunnel: +wg\n/);
       expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-tunnel"))).toBe(true);
       // Log out forgets it.
       // (The development server has no gate, and answers the form's POST to /logout with an error: the test answers it
@@ -245,6 +269,7 @@ test.describe("with the ossys-netd helper", () => {
       expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-tunnel"))).toBe(false);
     } finally {
       peer.close();
+      second.close();
     }
   });
 });

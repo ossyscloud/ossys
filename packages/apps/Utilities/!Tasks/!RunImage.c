@@ -579,7 +579,7 @@ static void logout_asked(const char *said) {
   }
   logout_sync = waiting && home && !strcmp(st.state, "online");
   const char *message = "Are you sure you want to log out? Every program is ended, and this browser is signed out of OSSys.";
-  const char *vpn = tunnel_kept() ? "\n\nIt also forgets the VPN tunnel set here, with its configuration and private key: import the configuration again to use it." : "";
+  const char *vpn = tunnel_kept() ? "\n\nIt also forgets every VPN tunnel kept here, with its configuration and private key: import the configuration again to use one." : "";
   if (home || (folders && *folders) || waiting)
     message = text("%s%sAre you sure you want to log out? Every program is ended, this browser is signed out of OSSys, and it forgets your storage: "
                    "its connection to %s, the copy of your files kept here and anything not yet sent. Your files in %s are not touched, and suspended sessions "

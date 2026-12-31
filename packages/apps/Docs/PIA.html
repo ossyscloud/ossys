@@ -38,9 +38,11 @@ updates. <b>This does not hide your computer's own browsing.</b> The relay sees 
 what is said. IPv6 is refused while you are connected, since PIA's servers carry IPv4 alone.</p>
 
 <h2>If you have a WireGuard tunnel of your own</h2>
-<p>There is one tunnel at a time. If you have imported one in Configure, PIA asks first: yours is put aside, not lost,
-and Disconnect puts it back, on or off as it was. Importing a file in Configure while PIA is connected ends PIA's and
-replaces the one put aside; <b>Forget the tunnel</b> there forgets both, and PIA's sign-in.</p>
+<p>One tunnel is on at a time. If you have one of your own in Configure (or several, of which one is in use), PIA asks
+first: yours is put aside, not lost, and Disconnect puts it back, on or off as it was. While PIA is connected you can add
+and change tunnels of your own in Configure, but not choose another; <code>tunnel import</code> ends PIA's and replaces
+the one put aside, and <b>Forget the tunnel</b> in Configure forgets that one, PIA's and PIA's sign-in. PIA sees nothing
+of your tunnels but the endpoint of the one put aside.</p>
 
 <h2>When something goes wrong</h2>
 <p>If a first connection does not come up it is undone, and everything is as it was before. Once connected, whatever

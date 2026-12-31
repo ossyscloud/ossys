@@ -39,7 +39,7 @@
 //
 // The language model Angus talks to (ossys:model, ADR 0170), its key and its requests, are net-model.ts, loaded at that
 // interface's first call and never before.
-import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopConsent, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
+import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetEchoReply, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopConsent, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
@@ -49,7 +49,7 @@ import { Redirects } from "./net-redirect.ts";
 import { Relay, type SiteTicket } from "./net-relay.ts";
 import type { Tunnel } from "./net-tunnel.ts";
 import { browserWebSocket, checkWebSocket, WebSocket, type WsConn } from "./net-websocket.ts";
-import { DNS_ADDRESS, ERROR_TEXT, formatIp, isAny, localName, parseIp, sameIp, type DatagramConn, type Endpoint, type StreamConn, type Transport } from "./net-types.ts";
+import { DNS_ADDRESS, either, ERROR_TEXT, formatIp, isAny, localName, parseIp, sameIp, type DatagramConn, type Endpoint, type StreamConn, type Transport } from "./net-types.ts";
 
 export const DEFAULT_RELAY = "ws://127.0.0.1:7677/ossys-net/1";
 export const MODES = ["Automatic", "Relay only", "Browser only", "Off"] as const;
@@ -169,6 +169,39 @@ export class Net {
   tunnel: Tunnel | null = null;
   /** Forgets the names looked up (the tunnel's DNS came or went). */
   forgetNames(): void { this.#names.clear(); }
+  /** The sockets that go outside this machine, and programs' WebSockets, while they are open: for `replaced`. */
+  readonly going = new Set<Socket>();
+  readonly webSockets = new Map<WebSocket, Uint8Array[] | null>();
+  /** Aborted, and made anew, when one tunnel takes another's place (`both`, below): what was begun before ends with it. */
+  #change = new AbortController();
+  /** What ends a request made outside a tunnel when another takes its place; null with none set. */
+  get changing(): AbortSignal | null { return this.tunnel ? this.#change.signal : null; }
+  /**
+   * A tunnel is no longer the one in force (net-tunnel.ts's `use`, in the same step as the other took its place). `both`:
+   * it was on and the other is (ADR 0191): what was open through it ends, never going on through the other, and so does
+   * what was open outside it to an address the other carries. The service Carrier's connections end at any replacement:
+   * it keeps them for its next request, which may be routed otherwise.
+   */
+  replaced(was: Tunnel, both: boolean): void {
+    const now = this.tunnel;
+    for (const s of [...this.going]) s.replaced(was, both, (ip) => !!now?.routes(ip));
+    if (!both) return;
+    this.#change.abort();
+    this.#change = new AbortController();
+    for (const [ws, to] of [...this.webSockets]) if (!to || to.some((ip) => now!.routes(ip))) ws.cut();
+  }
+  /**
+   * The road of a program's HTTP request (net-tunnel.ts's `road`); refused if another tunnel took the place of the one
+   * asked meanwhile. And what ends it, if it goes by the browser, when one does later.
+   */
+  async road(url: string): Promise<{ road: "browser" | "service" | "refused"; change: AbortSignal | null }> {
+    for (;;) {
+      const t = this.tunnel, change = this.#change;
+      const road = t?.on ? await t.road(url, (h) => this.resolve(h, 0)) : "browser";
+      if (this.#change !== change) return { road: "refused", change: null };
+      if (this.tunnel === t) return { road, change: this.changing };
+    }
+  }
 
   constructor(port: NetPort | undefined, options: () => [string, string][], log: (message: string) => void, local: NetLocalImpl) {
     this.#port = port;
@@ -282,6 +315,17 @@ export class Net {
     };
   }
 
+  /** A lookup's answer, or "name-unavailable" at once if another tunnel takes the place of the one set. */
+  #unlessChanged(answer: Promise<Result<Uint8Array[], NetError>>): Promise<Result<Uint8Array[], NetError>> {
+    const change = this.changing;
+    if (!change) return answer;
+    return new Promise((done, fail) => {
+      const ended = () => done(err("name-unavailable"));
+      change.addEventListener("abort", ended, { once: true });
+      void answer.then(done, fail).finally(() => change.removeEventListener("abort", ended));
+    });
+  }
+
   /** The addresses of a name, remembered for a while. `family` filters them (0: both). */
   async resolve(name: string, family: number): Promise<Result<Uint8Array[], NetError>> {
     const keep = (all: Uint8Array[]): Result<Uint8Array[], NetError> => {
@@ -296,8 +340,10 @@ export class Net {
     this.refresh();
     const key = name.toLowerCase().replace(/\.$/, "");
     const known = this.#names.get(key);
+    // (A lookup under way as another tunnel takes this one's place ends: its answer is not the new one's, and the question
+    // is not put again to whoever answers for the new one. The program may ask again.)
     if (known && known.until > Date.now()) {
-      const r = await known.answer;
+      const r = await this.#unlessChanged(known.answer);
       return r.ok ? keep(r.value) : r;
     }
     const entry = {
@@ -306,7 +352,7 @@ export class Net {
         : this.transport().then(async (t): Promise<Result<Uint8Array[], NetError>> => (t.ok ? t.value.resolve(key, 0) : err(t.error === "network-down" ? "name-unavailable" : t.error))),
     };
     this.#names.set(key, entry);
-    const r = await entry.answer;
+    const r = await this.#unlessChanged(entry.answer);
     // Answers are kept; a name that does not exist for less long; a failure not at all.
     if (r.ok) entry.until = Date.now() + NAME_TTL_MS;
     else if (r.error === "no-name") entry.until = Date.now() + NO_NAME_TTL_MS;
@@ -326,18 +372,20 @@ export class Net {
     return buildAnswer(q, r.error === "no-name" ? RCODE.NXDOMAIN : RCODE.SERVFAIL);
   }
 
-  async echo(host: string, sequence: number, size: number, timeoutMs: number) {
-    const ip = parseIp(host);
-    if (this.tunnel) {
+  async echo(host: string, sequence: number, size: number, timeoutMs: number): Promise<Result<NetEchoReply, NetError>> {
+    const ip = parseIp(host), tunnel = this.tunnel, change = this.#change;
+    if (tunnel) {
       // (A name is looked up first: if it is in AllowedIPs the echo goes through the tunnel, never outside it.)
       const found = ip ? ok([unmap(ip)]) : await this.resolve(host, 0);
-      const to = found.ok ? found.value.find((a) => a.length === 4 && this.tunnel!.routes(a)) ?? found.value.find((a) => this.tunnel!.routes(a)) : undefined;
-      if (to) return this.tunnel.echo(host, to, sequence, size, timeoutMs);
+      if (this.#change !== change) return err("network-unreachable"); // (another took its place)
+      const to = found.ok ? found.value.find((a) => a.length === 4 && tunnel.routes(a)) ?? found.value.find((a) => tunnel.routes(a)) : undefined;
+      if (to) return tunnel.echo(host, to, sequence, size, timeoutMs);
       // (A name that could not be looked up while the tunnel is on is not handed to the relay or the browser, which
       // would look it up and reach it outside the tunnel.)
-      if (!found.ok && this.tunnel.on) return err<NetError>(found.error);
+      if (!found.ok && tunnel.on) return err<NetError>(found.error);
     }
     const t = await this.transport();
+    if (this.#change !== change || (ip && this.tunnel?.routes(unmap(ip)))) return err("network-unreachable");
     if (!t.ok) return t;
     if (t.value.kind === "relay" && t.value.icmp) return t.value.echo(host, ip ? unmap(ip) : null, sequence, size, timeoutMs);
     if (this.config.mode === "Relay only") return err<NetError>("not-supported");
@@ -393,21 +441,25 @@ export class Net {
   async openWebSocket(url: string, protocols: string[], headers: NetHttpHeader[], timeoutMs: number, caller: Caller): Promise<Result<WebSocket, NetError>> {
     const u = checkWebSocket(url, protocols, headers);
     if (!u) return err("invalid");
-    if (this.tunnel?.on) {
+    const name = u.hostname.replace(/^\[|\]$/g, ""), literal = parseIp(name);
+    const tunnel = this.tunnel;
+    let to = literal ? [literal] : localName(name);
+    if (tunnel?.on) {
       // (Neither the browser nor the relay can carry one through the tunnel: one to an address it carries is refused, never sent outside it.)
-      const found = await this.resolve(u.hostname.replace(/^\[|\]$/g, ""), 0);
-      if (!found.ok || found.value.some((a) => this.tunnel!.routes(a))) { this.say(`a program's WebSocket to ${u.host} is refused: ${found.ok ? "the address is in the tunnel's AllowedIPs, and WebSockets do not go through the tunnel" : "its name could not be looked up through the tunnel"}`); return err("network-unreachable"); }
+      const found = await this.resolve(name, 0);
+      if (!found.ok || found.value.some((a) => tunnel.routes(a))) { this.say(`a program's WebSocket to ${u.host} is refused: ${found.ok ? "the address is in the tunnel's AllowedIPs, and WebSockets do not go through the tunnel" : "its name could not be looked up through the tunnel"}`); return err("network-unreachable"); }
+      to = found.value;
     }
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
     this.refresh();
     if (this.config.mode === "Automatic" && this.#port && !headers.length && this.#browserMay(u)) {
-      const first = await this.#openOn(null, u, protocols, headers, deadline, caller);
+      const first = await this.#openOn(null, u, protocols, headers, deadline, caller, { to, tunnel });
       if (first.ok || first.error === "intr" || first.error === "timed-out" || first.error === "too-many") return first;
       const t = await this.transport();
       if (!t.ok || t.value.kind !== "relay" || !(t.value as Relay).websockets) return first;
       this.log(`the browser could not open a WebSocket to ${u.href} (${first.error}): trying the relay`);
       // (A relay lost while it was tried, as when it has just gone and this worker has not yet heard: the browser's answer, as with none.)
-      const second = await this.#openOn(t.value as Relay, u, protocols, headers, deadline, caller);
+      const second = await this.#openOn(t.value as Relay, u, protocols, headers, deadline, caller, { to, tunnel });
       return !second.ok && second.error === "network-down" ? first : second;
     }
     const t = await this.transport();
@@ -425,7 +477,7 @@ export class Net {
       if (headers.length) { this.say("a WebSocket with headers of its own needs the ossys-netd helper: the browser alone cannot set them"); return err("not-supported"); }
       if (u.protocol === "ws:" && this.#port!.secure) { this.say(`ws: from an https: page is mixed content, which the browser refuses: ${url} needs wss:, or the ossys-netd helper`); return err("network-unreachable"); }
     }
-    return this.#openOn(relay, u, protocols, headers, deadline, caller);
+    return this.#openOn(relay, u, protocols, headers, deadline, caller, { to, tunnel });
   }
 
   /**
@@ -439,10 +491,14 @@ export class Net {
   }
 
   /** Opens a WebSocket on the relay given, or in the browser (null), waiting until `deadline`. */
-  async #openOn(relay: Relay | null, u: URL, protocols: string[], headers: NetHttpHeader[], deadline: number, caller: Caller): Promise<Result<WebSocket, NetError>> {
+  async #openOn(relay: Relay | null, u: URL, protocols: string[], headers: NetHttpHeader[], deadline: number, caller: Caller, seen: { to: Uint8Array[] | null; tunnel: Tunnel | null }): Promise<Result<WebSocket, NetError>> {
+    // (Another tunnel took the place of the one its address was held against.)
+    if (this.tunnel !== seen.tunnel && this.tunnel?.on) return err("network-unreachable");
     if (!WebSocket.take()) return err("too-many");
     const ws = new WebSocket(u.href, relay ? "relay" : "browser", this.log);
     ws.counted();
+    this.webSockets.set(ws, seen.to);
+    ws.onEnd = () => this.webSockets.delete(ws);
     let abandoned = false;
     const attach = (conn: WsConn) => {
       // (Given up on before the relay answered: let go at once.)
@@ -512,6 +568,12 @@ export class Socket implements NetSocketImpl {
   #opening: Promise<Result<DatagramConn, NetError>> | null = null;
   /** Its UDP through the tunnel (net-tunnel.ts), once it sends there. */
   #tunnelled: Promise<Result<{ conn: DatagramConn }, NetError>> | null = null;
+  /** The tunnel it goes through (`#conn`'s, or `#tunnelled`'s), if one. */
+  #over: Tunnel | null = null;
+  /** Which attempt to connect this is: what is still said of one before it is not listened to. */
+  #attempt = 0;
+  /** A UDP socket that went through a tunnel another took the place of: it is finished with. */
+  #gone = false;
   #ident = 0;
   /** The address its UDP port is held at in the Net's table (`#claim`), and the port bind asked for. */
   #at: Uint8Array | null = null;
@@ -521,14 +583,36 @@ export class Socket implements NetSocketImpl {
   /** The ports of the machine's own address this socket is among (`Net.udpPorts`). */
   readonly #udp: UdpPorts;
 
-  constructor(net: Net, ipv6: boolean, kind: NetSocketKind, scope: string) {
+  /** `carrier`: the service Carrier's, whose connections are kept for its next request. */
+  readonly #carrier: boolean;
+
+  constructor(net: Net, ipv6: boolean, kind: NetSocketKind, scope: string, carrier = false) {
     this.#net = net;
+    this.#carrier = carrier;
     this.#udp = net.udpPorts(scope);
     this.ipv6 = ipv6;
     this.kind = kind;
   }
 
   #wake(): void { for (const w of [...this.#waiters]) w(); }
+
+  /** A tunnel gave way to another (`Net.replaced`): what this has open through it, or outside to where the other goes, ends. */
+  replaced(was: Tunnel, both: boolean, routes: (ip: Uint8Array) => boolean): void {
+    if (this.kind === "stream") {
+      if (!(this.#carrier || (both && (this.#over === was || (this.#peer && routes(this.#peer.ip)))))) return;
+      this.#attempt++;
+      this.#conn?.close();
+      if (this.#state === "connecting") { this.#state = "failed"; this.#error = "network-unreachable"; }
+      else if (this.#ended === undefined) { this.#ended = this.#error = "connection-reset"; this.#eof = true; }
+    } else if (both && this.#over === was && this.#tunnelled) {
+      this.#gone = true;
+      this.#error = "network-down";
+      void this.#tunnelled.then((t) => { if (t.ok) t.value.conn.close(); });
+      this.#dgram?.close();
+      this.#tunnelled = this.#dgram = null;
+    }
+    this.#wake();
+  }
 
   #micros(which: NetSocketOption): number {
     const us = this.#options.get(which) ?? 0n;
@@ -603,11 +687,14 @@ export class Socket implements NetSocketImpl {
     this.#error = null;
     this.#eof = false;
     this.#ended = undefined;
+    const net = this.#net, attempt = ++this.#attempt;
+    net.going.add(this);
     const events = {
-      data: (bytes: Uint8Array) => { this.#inbox.push(bytes); this.#inSize += bytes.length; this.#wake(); },
-      eof: () => { this.#eof = true; this.#wake(); },
+      data: (bytes: Uint8Array) => { if (attempt !== this.#attempt) return; this.#inbox.push(bytes); this.#inSize += bytes.length; this.#wake(); },
+      eof: () => { if (attempt !== this.#attempt) return; this.#eof = true; this.#wake(); },
       room: () => this.#wake(),
       closed: (e: NetError | null) => {
+        if (attempt !== this.#attempt) return;
         this.#ended = e;
         if (e) this.#error = e;
         this.#eof = true;
@@ -616,13 +703,16 @@ export class Socket implements NetSocketImpl {
     };
     void (async () => {
       let r: Result<{ conn: StreamConn; local: Endpoint }, NetError>;
+      this.#over = null;
       if (sameIp(to.ip, DNS_ADDRESS)) r = err("connection-refused"); // DNS here is datagrams only
-      else if (this.#net.tunnel?.routes(to.ip)) r = await this.#net.tunnel.openStream(to, events);
+      else if (net.tunnel?.routes(to.ip)) r = await (this.#over = net.tunnel).openStream(to, events);
       else {
-        const t = await this.#net.transport();
-        r = t.ok ? await t.value.openStream(to, events) : t;
+        const t = await net.transport();
+        if (attempt !== this.#attempt) return;
+        // (A tunnel may have come to carry the address while the transport was waited for.)
+        r = net.tunnel?.routes(to.ip) ? await (this.#over = net.tunnel).openStream(to, events) : t.ok ? await t.value.openStream(to, events) : t;
       }
-      if (this.#dropped) { if (r.ok) r.value.conn.close(); return; }
+      if (this.#dropped || attempt !== this.#attempt) { if (r.ok) r.value.conn.close(); return; }
       if (r.ok) {
         this.#conn = r.value.conn;
         this.#local = r.value.local;
@@ -683,14 +773,20 @@ export class Socket implements NetSocketImpl {
       return ok(data.length);
     }
     if (data.length > 65507) return err("message-size");
-    if (this.#net.tunnel?.routes(to.ip)) {
-      if (to.ip.length === 16 && !this.#net.tunnel.carries6) return this.#net.tunnel.refuse6();
-      this.#tunnelled ??= this.#net.tunnel.openDatagram(this.ipv6, 0, {
-        datagram: (bytes, from) => this.#deliver({ data: bytes, size: bytes.length, sender: toAddress(from), ttl: 0 }),
-        closed: (e) => { if (e) this.#error = e; this.#tunnelled = null; this.#wake(); },
+    if (this.#gone) return err("network-down");
+    const tunnel = this.#net.tunnel;
+    if (tunnel?.routes(to.ip)) {
+      if (to.ip.length === 16 && !tunnel.carries6) return tunnel.refuse6();
+      if (this.#over !== tunnel) this.#tunnelled = null; // (one turned off, and another turned on since)
+      this.#over = tunnel;
+      this.#net.going.add(this);
+      const mine = this.#tunnelled ??= tunnel.openDatagram(this.ipv6, 0, {
+        datagram: (bytes, from) => { if (!this.#gone) this.#deliver({ data: bytes, size: bytes.length, sender: toAddress(from), ttl: 0 }); },
+        closed: (e) => { if (this.#tunnelled !== mine) return; if (e) this.#error = e; this.#tunnelled = null; this.#wake(); },
       });
-      const t = await this.#tunnelled;
-      if (!t.ok) { this.#tunnelled = null; return t; }
+      const t = await mine;
+      if (this.#gone) return err("network-down");
+      if (!t.ok) { if (this.#tunnelled === mine) this.#tunnelled = null; return t; }
       if (!this.#local) this.#claim(new Uint8Array(this.ipv6 ? 16 : 4), 0);
       t.value.conn.send(data, to);
       return ok(data.length);
@@ -709,6 +805,8 @@ export class Socket implements NetSocketImpl {
     // (None: to the machine's own address it is lost, as there; a connected socket hears "refused" at its next call.)
     if (!conn.ok && loop) { if (this.#peer && this.kind === "datagram") this.#error = "connection-refused"; return ok(data.length); }
     if (!conn.ok) return conn;
+    // (A tunnel may have come to carry the address while the relay was waited for.)
+    if (this.#gone || this.#net.tunnel?.routes(to.ip)) return this.sendTo(data, remote, nonblocking, caller);
     conn.value.send(data, to);
     return ok(data.length);
   }
@@ -832,6 +930,7 @@ export class Socket implements NetSocketImpl {
         if (!(flags & NetReceiveFlags.peek)) this.#queue.shift();
         return ok({ ...next, data: next.data.length > len ? next.data.slice(0, len) : next.data });
       }
+      if (this.#gone) return err("network-down");
       if (this.#readShut || this.#dropped) return ok({ data: new Uint8Array(0), size: 0, sender: { ip: new Uint8Array(this.ipv6 ? 16 : 4), port: 0 }, ttl: 0 });
       if (flags & NetReceiveFlags.dontWait) return err("again");
       const how = await waitOn(this.#waiters, caller, this.#micros("receive-timeout"));
@@ -853,7 +952,7 @@ export class Socket implements NetSocketImpl {
 
   #readiness(): number {
     const R = NetReadiness;
-    let r = this.#error ? R.failed : 0;
+    let r = this.#error || this.#gone ? R.failed : 0;
     if (this.kind !== "stream") return r | (this.#queue.length || this.#readShut ? R.readable : 0) | R.writable;
     if (this.#state === "connecting") return r;
     if (this.#state === "fresh") return r | R.writable | R.hangUp;
@@ -908,6 +1007,7 @@ export class Socket implements NetSocketImpl {
 
   drop(): void {
     this.#dropped = true;
+    this.#net.going.delete(this);
     this.#release();
     this.#conn?.close();
     this.#dgram?.close();
@@ -1008,8 +1108,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.15.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
+    title: "Net", version: "0.16.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], grantOnly: ["ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1063,7 +1163,7 @@ export default {
         }
         return ok({ status, statusText, url, headers, body: new Body(reader as unknown as ReadableStreamDefaultReader<Uint8Array>) as unknown as NetHttpBody });
       };
-      const road = net.tunnel?.on ? await net.tunnel.road(request.url, (h) => net.resolve(h, 0)) : "browser";
+      const { road, change } = await net.road(request.url);
       if (road !== "browser") return road === "service" ? carried() : err("network-unreachable");
       const abort = new AbortController();
       const timer = request.timeoutMs > 0 ? setTimeout(() => abort.abort(), request.timeoutMs) : undefined;
@@ -1073,7 +1173,7 @@ export default {
         const method = request.method.toUpperCase() || "GET";
         const r = await ctx.host.net.fetch(request.url, {
           method, headers: request.headers.filter((h) => !FORBIDDEN_REQUEST.has(h.name.toLowerCase())).map((h): [string, string] => [h.name, h.value]),
-          body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(body), redirect: net.tunnel?.on ? "manual" : "follow", credentials: "omit", signal: abort.signal,
+          body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(body), redirect: net.tunnel?.on ? "manual" : "follow", credentials: "omit", signal: either(abort.signal, change),
         });
         // (While a tunnel is on the browser follows no redirect: it does not say where one leads, and would follow it to
         // an address the tunnel carries from outside the tunnel. A GET or HEAD is made again by the service, which
@@ -1103,6 +1203,8 @@ export default {
     let tunnels: ReturnType<typeof import("./net-tunnel.ts")["control"]> | undefined;
     const control = async () => (tunnels ??= (await tunnelCode()).control(net, local, undefined, (...a) => told(...a)));
     for (const program of ["/apps/!Configure", "/bin/tunnel", "/apps/Internet/!PIA"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.3");
+    // (The user's own tunnels, an interface apart: not !PIA's, whose sessions see nothing of them.)
+    for (const program of ["/apps/!Configure", "/bin/tunnel"]) ctx.grant?.(program, "ossys:tunnel/tunnels@0.4");
     // Angus's model: its key set by Configure alone, asked by Angus alone (two interfaces: a grant goes by the name).
     let models: Promise<ReturnType<typeof import("./net-model.ts")["control"]>> | undefined;
     /** The page's own question before Angus's record is cleared (ADR 0175): asked by this module, so that no program can clear it alone. */
@@ -1144,7 +1246,12 @@ export default {
     return {
       exports: {
         "ossys:net/local@0.5.0": local,
-        "ossys:tunnel/tunnel@0.3.0": {
+        "ossys:tunnel/tunnels@0.4.0": {
+          kept: async () => (await control()).kept(), add: async (name, text, caller) => (await control()).add(name, text, caller), change: async (id, text, caller) => (await control()).change(id, text, caller),
+          text: async (id) => (await control()).text(id), rename: async (id, name) => (await control()).rename(id, name), remove: async (id, caller) => (await control()).remove(id, caller),
+          choose: async (id, caller) => (await control()).choose(id, caller), nextKey: async () => (await control()).nextKey(), publicKeyOf: async (id) => (await control()).publicKeyOf(id),
+        },
+        "ossys:tunnel/tunnel@0.4.0": {
           setConfig: async (config, caller) => set(await (await control()).setConfig(config), caller),
           clear: async (caller) => {
             const had = net.tunnel?.config.endpoint;
@@ -1183,7 +1290,7 @@ export default {
                 return err("not-supported");
               }
             }
-            return ok(new Socket(net, ipv6, kind, caller.confined?.name ?? ""));
+            return ok(new Socket(net, ipv6, kind, caller.confined?.name ?? "", /(?:^|\/)carrierd$/.test(caller.name)));
           },
           resolve: (name, family, caller) => unlessInterrupted(net.resolve(name, family), caller),
           echo: (host, sequence, size, timeoutMs, caller) => unlessInterrupted(net.echo(host, sequence, size, timeoutMs), caller),

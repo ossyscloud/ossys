@@ -917,6 +917,18 @@ typedef struct { bool active; const char *aside; uint16_t forward; uint32_t take
 static inline void ossys_put_tunnel_session_status(const ossys_tunnel_session_status_t *v) { ossys_w_bool(v->active); ossys_w_string(v->aside); ossys_w_u16(v->forward); ossys_w_u32(v->taken); }
 static inline void ossys_get_tunnel_session_status(ossys_tunnel_session_status_t *v) { v->active = ossys_r_bool(); v->aside = ossys_r_string(); v->forward = ossys_r_u16(); v->taken = ossys_r_u32(); }
 
+typedef struct { uint32_t id; const char *name; const char *endpoint; bool chosen; } ossys_tunnel_kept_tunnel_t;
+static inline void ossys_put_tunnel_kept_tunnel(const ossys_tunnel_kept_tunnel_t *v) { ossys_w_u32(v->id); ossys_w_string(v->name); ossys_w_string(v->endpoint); ossys_w_bool(v->chosen); }
+static inline void ossys_get_tunnel_kept_tunnel(ossys_tunnel_kept_tunnel_t *v) { v->id = ossys_r_u32(); v->name = ossys_r_string(); v->endpoint = ossys_r_string(); v->chosen = ossys_r_bool(); }
+
+typedef struct { ossys_tunnel_kept_tunnel_t *items; uint32_t len; } ossys_tunnel_kept_tunnel_list_t;
+static inline void ossys_put_tunnel_kept_tunnel_list(const ossys_tunnel_kept_tunnel_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_tunnel_kept_tunnel(&v->items[i]); } }
+static inline void ossys_get_tunnel_kept_tunnel_list(ossys_tunnel_kept_tunnel_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_tunnel_kept_tunnel(&v->items[i]); } }
+
+typedef struct { uint32_t id; const char *name; ossys_string_list_t notes; } ossys_tunnel_added_t;
+static inline void ossys_put_tunnel_added(const ossys_tunnel_added_t *v) { ossys_w_u32(v->id); ossys_w_string(v->name); ossys_put_string_list(&v->notes); }
+static inline void ossys_get_tunnel_added(ossys_tunnel_added_t *v) { v->id = ossys_r_u32(); v->name = ossys_r_string(); ossys_get_string_list(&v->notes); }
+
 typedef struct { uint32_t id; const char *title; const char *task; const char *kind; const char *sprite; int32_t workspace; bool iconised; bool focused; uint32_t group; bool front; int32_t x; int32_t y; uint32_t width; uint32_t height; int32_t z; } ossys_desktop_window_info_t;
 static inline void ossys_put_desktop_window_info(const ossys_desktop_window_info_t *v) { ossys_w_u32(v->id); ossys_w_string(v->title); ossys_w_string(v->task); ossys_w_string(v->kind); ossys_w_string(v->sprite); ossys_w_s32(v->workspace); ossys_w_bool(v->iconised); ossys_w_bool(v->focused); ossys_w_u32(v->group); ossys_w_bool(v->front); ossys_w_s32(v->x); ossys_w_s32(v->y); ossys_w_u32(v->width); ossys_w_u32(v->height); ossys_w_s32(v->z); }
 static inline void ossys_get_desktop_window_info(ossys_desktop_window_info_t *v) { v->id = ossys_r_u32(); v->title = ossys_r_string(); v->task = ossys_r_string(); v->kind = ossys_r_string(); v->sprite = ossys_r_string(); v->workspace = ossys_r_s32(); v->iconised = ossys_r_bool(); v->focused = ossys_r_bool(); v->group = ossys_r_u32(); v->front = ossys_r_bool(); v->x = ossys_r_s32(); v->y = ossys_r_s32(); v->width = ossys_r_u32(); v->height = ossys_r_u32(); v->z = ossys_r_s32(); }
@@ -5500,25 +5512,25 @@ static inline int ossys_system_supervisor_run(ossys_handle self, ossys_handle te
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:tunnel/tunnel@0.3.0 ------------------------------------------------------- */
+/* ---- ossys:tunnel/tunnel@0.4.0 ------------------------------------------------------- */
 
-/* A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
-#define OSSYS_TUNNEL_TUNNEL "ossys:tunnel/tunnel@0.3"
+/* A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported or chosen. The user may keep several (0.4, the interface `tunnels` below); this interface is about the one in use, and says nothing of the others. */
+#define OSSYS_TUNNEL_TUNNEL "ossys:tunnel/tunnel@0.4"
 
-/* Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+/* Sets the configuration (in place of the one in use before, if any), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
 static inline int ossys_tunnel_tunnel_set_config(ossys_handle self, ossys_tunnel_tunnel_config_t config, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "set-config"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "set-config"))) return -1;
   ossys_w_reset(); ossys_put_tunnel_tunnel_config(&config);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* Forgets the configuration: no address is routed through a tunnel any more. */
+/* Forgets the configuration in use: no address is routed through a tunnel any more. (0.4: of several kept, the first of the others is then the one in use, off.) */
 static inline int ossys_tunnel_tunnel_clear(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "clear"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "clear"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -5527,7 +5539,7 @@ static inline int ossys_tunnel_tunnel_clear(ossys_handle self) {
 /* Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
 static inline int ossys_tunnel_tunnel_set_on(ossys_handle self, bool on, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "set-on"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "set-on"))) return -1;
   ossys_w_reset(); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5536,7 +5548,7 @@ static inline int ossys_tunnel_tunnel_set_on(ossys_handle self, bool on, const c
 
 static inline int ossys_tunnel_tunnel_status(ossys_handle self, ossys_tunnel_tunnel_status_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_tunnel_tunnel_status_t got; ossys_get_tunnel_tunnel_status(&got); if (out) *out = got; }
@@ -5546,7 +5558,7 @@ static inline int ossys_tunnel_tunnel_status(ossys_handle self, ossys_tunnel_tun
 /* (0.2) Reads a standard WireGuard configuration file and sets it, on if the tunnel it replaces was on (or held shut), else off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, search domains) and what it means for names (an IPv6 DNS server never asked; a full tunnel whose names are looked up outside it), each in a sentence; an error says what is wrong. */
 static inline int ossys_tunnel_tunnel_import_config(ossys_handle self, const char *text, ossys_string_list_t *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "import-config"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "import-config"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5557,7 +5569,7 @@ static inline int ossys_tunnel_tunnel_import_config(ossys_handle self, const cha
 /* (0.2) Makes a new key pair here, in place of the tunnel's private key (or for the next file imported, if none is set), and gives its public key (base64) for the server's [Peer]. The private key never leaves the Net module. */
 static inline int ossys_tunnel_tunnel_new_key(ossys_handle self, const char **out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "new-key"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "new-key"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5568,7 +5580,7 @@ static inline int ossys_tunnel_tunnel_new_key(ossys_handle self, const char **ou
 /* (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
 static inline int ossys_tunnel_tunnel_public_key(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "public-key"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "public-key"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -5578,7 +5590,7 @@ static inline int ossys_tunnel_tunnel_public_key(ossys_handle self, const char *
 /* (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the server. Nothing in force changes; the private key never leaves the Net module. */
 static inline int ossys_tunnel_tunnel_session_key(ossys_handle self, const char **out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "session-key"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "session-key"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5589,7 +5601,7 @@ static inline int ossys_tunnel_tunnel_session_key(ossys_handle self, const char 
 /* (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in force, refusing what it would carry, until end-session or another set-session. */
 static inline int ossys_tunnel_tunnel_set_session(ossys_handle self, ossys_tunnel_tunnel_config_t config, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "set-session"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "set-session"))) return -1;
   ossys_w_reset(); ossys_put_tunnel_tunnel_config(&config);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5599,7 +5611,7 @@ static inline int ossys_tunnel_tunnel_set_session(ossys_handle self, ossys_tunne
 /* (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no session, nothing. */
 static inline int ossys_tunnel_tunnel_end_session(ossys_handle self, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "end-session"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "end-session"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5608,7 +5620,7 @@ static inline int ossys_tunnel_tunnel_end_session(ossys_handle self, const char 
 
 static inline int ossys_tunnel_tunnel_session(ossys_handle self, ossys_tunnel_session_status_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "session"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "session"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_tunnel_session_status_t got; ossys_get_tunnel_session_status(&got); if (out) *out = got; }
@@ -5618,7 +5630,7 @@ static inline int ossys_tunnel_tunnel_session(ossys_handle self, ossys_tunnel_se
 /* (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it. */
 static inline int ossys_tunnel_tunnel_keep_ticket(ossys_handle self, ossys_bytes ticket, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "keep-ticket"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "keep-ticket"))) return -1;
   ossys_w_reset(); ossys_w_bytes(ticket.data, ticket.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -5628,7 +5640,7 @@ static inline int ossys_tunnel_tunnel_keep_ticket(ossys_handle self, ossys_bytes
 /* (0.3) What keep-ticket kept; empty with nothing. */
 static inline int ossys_tunnel_tunnel_ticket(ossys_handle self, ossys_bytes *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "ticket"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "ticket"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_bytes got; got = ossys_r_bytes(); if (out) *out = got; }
@@ -5638,10 +5650,108 @@ static inline int ossys_tunnel_tunnel_ticket(ossys_handle self, ossys_bytes *out
 /* (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
 static inline int ossys_tunnel_tunnel_set_forward(ossys_handle self, uint16_t port, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.3.0", "set-forward"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.4.0", "set-forward"))) return -1;
   ossys_w_reset(); ossys_w_u16(port);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:tunnel/tunnels@0.4.0 ------------------------------------------------------ */
+
+/* (0.4) The user's own tunnels: several may be kept, each under a name of its own, one of them in use, which alone may be on (the interface `tunnel` turns it on and off, and says how it stands). Granted to /apps/!Configure and /bin/tunnel alone, apart from `tunnel`, so that an application that sets sessions sees nothing of the user's tunnels and cannot choose or change one. No method gives back a private key or a preshared key.  While any is kept, one is in use. Going from one that is on to another leaves the tunnel on, the other's taking its place in one step: what was open through the old one ends, and so does what was open outside it to an address the new one carries; nothing moves. A change of the one in use, on, is the same step. */
+#define OSSYS_TUNNEL_TUNNELS "ossys:tunnel/tunnels@0.4"
+
+/* In the order they were added. */
+static inline int ossys_tunnel_tunnels_kept(ossys_handle self, ossys_tunnel_kept_tunnel_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "kept"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_tunnel_kept_tunnel_list_t got; ossys_get_tunnel_kept_tunnel_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Keeps one more (16 at most), from the text of a standard WireGuard configuration file. The first becomes the one in use, off; any other changes nothing in force. `name`: up to 40 characters; "": after its endpoint's host. A text without a PrivateKey takes the key next-key made, or, with none, a pair made now, whose public key public-key-of gives. */
+static inline int ossys_tunnel_tunnels_add(ossys_handle self, const char *name, const char *text, ossys_tunnel_added_t *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "add"))) return -1;
+  ossys_w_reset(); ossys_w_string(name); ossys_w_string(text);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_tunnel_added_t got; ossys_get_tunnel_added(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Puts another configuration in place of one's own, from a text as `add` takes. Without a PrivateKey it keeps the key it has; without a PresharedKey, the one it has if the peer's PublicKey is the same (a note says so). On or off as it was. */
+static inline int ossys_tunnel_tunnels_change(ossys_handle self, uint32_t id, const char *text, ossys_string_list_t *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "change"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id); ossys_w_string(text);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_string_list_t got; ossys_get_string_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Its configuration as the text of a file, without its private key or preshared key. */
+static inline int ossys_tunnel_tunnels_text(ossys_handle self, uint32_t id, const char **out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "text"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_tunnel_tunnels_rename(ossys_handle self, uint32_t id, const char *name, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "rename"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id); ossys_w_string(name);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Forgets one and its key. If it was the one in use, the tunnel is off, and the first of the others is in use. */
+static inline int ossys_tunnel_tunnels_remove(ossys_handle self, uint32_t id, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "remove"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Makes one the tunnel in use, on if the one before it was (or was held shut), its handshake made now. An error once it is in use (its handshake could not be started) leaves it in use and on, refusing what it would carry. Refused during an application's session. */
+static inline int ossys_tunnel_tunnels_choose(ossys_handle self, uint32_t id, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "choose"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Makes a key pair for the next `add` whose text has no PrivateKey, and gives its public key (base64). Kept, sealed with the rest, until it is used; made again, it replaces the last. */
+static inline int ossys_tunnel_tunnels_next_key(ossys_handle self, const char **out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "next-key"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* One's public key (base64); of 0, next-key's; "" with none. */
+static inline int ossys_tunnel_tunnels_public_key_of(ossys_handle self, uint32_t id, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnels@0.4.0", "public-key-of"))) return -1;
+  ossys_w_reset(); ossys_w_u32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

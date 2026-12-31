@@ -19,7 +19,7 @@
 import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRequestImpl, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
-import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
+import { either, parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
 export const KEPT_DB = "ossys-model";
@@ -311,6 +311,8 @@ export interface ModelNet {
   refresh(): void;
   transport(): Promise<Result<Transport, NetError>>;
   resolve(name: string, family: number): Promise<Result<Uint8Array[], NetError>>;
+  readonly changing: AbortSignal | null;
+  road(url: string): Promise<{ road: "browser" | "service" | "refused"; change: AbortSignal | null }>;
 }
 
 /** `sure`: has the page ask the user whether the record is to be cleared (an error, in words, where it cannot). */
@@ -369,7 +371,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
 
   /** https:, by the browser, or by the service Carrier where the tunnel carries the address. */
   const far = async (url: URL, method: string, headers: [string, string][], body: Uint8Array, abort: AbortController, caller: Caller): Promise<Response0 | ModelFailure> => {
-    const road = net.tunnel?.on ? await net.tunnel.road(url.href, (h) => net.resolve(h, 0)) : "browser";
+    const { road, change } = net.tunnel ? await net.road(url.href) : { road: "browser", change: null };
     if (road === "refused") return "unreachable";
     if (road === "service") {
       const c = await net.tunnel!.carry({ method, url: url.href, headers: headers.map(([name, value]): NetHttpHeader => ({ name, value })), body: new Uint8Array(0), timeoutMs: HEAD_MS }, body, caller, false);
@@ -378,7 +380,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
       return { status, header: (n) => h.find((x) => x.name === n)?.value ?? null, pieces: reader as unknown as Pieces };
     }
     const r = await port!.fetch(url.href, {
-      method, headers, body: method === "GET" ? undefined : new Uint8Array(body), signal: abort.signal,
+      method, headers, body: method === "GET" ? undefined : new Uint8Array(body), signal: either(abort.signal, change),
       redirect: "manual", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
     });
     const reader = r.body?.getReader();
@@ -393,10 +395,10 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     if (!by) {
       const t = await net.transport();
       if (!t.ok || t.value.kind !== "relay" || net.relay?.site) return "needs-helper";
-      by = t.value;
+      by = net.tunnel?.routes(ip) ? net.tunnel : t.value; // (a tunnel may have come to carry it meanwhile)
     }
     const head = `${method} ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\nAccept: */*\r\n${headers.map(([n, v]) => `${n}: ${v}\r\n`).join("")}${method === "GET" ? "" : `Content-Length: ${body.length}\r\n`}\r\n`;
-    return plainHttp((to, events) => by.openStream(to, events), { ip, port: Number(url.port) || 80 }, head, method === "GET" ? new Uint8Array(0) : body, signal);
+    return plainHttp((to, events) => by.openStream(to, events), { ip, port: Number(url.port) || 80 }, head, method === "GET" ? new Uint8Array(0) : body, either(signal, net.changing));
   };
 
   const status = async (): Promise<ModelSettings> => {

@@ -3548,7 +3548,7 @@ export interface SystemSupervisorImpl {
   run(terminal: FsDescriptor, caller: Caller): MaybePromise<number>;
 }
 
-// ---- ossys:tunnel/tunnel@0.3.0 -------------------------------------------------------
+// ---- ossys:tunnel/tunnel@0.4.0 -------------------------------------------------------
 
 /** An address and its prefix length (IPv4: 4 bytes, IPv6: 16). */
 export interface TunnelPrefix {
@@ -3593,12 +3593,12 @@ export interface TunnelSessionStatus {
 }
 const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
 
-/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported or chosen. The user may keep several (0.4, the interface `tunnels` below); this interface is about the one in use, and says nothing of the others. */
 export interface TunnelTunnel extends Handle {
-  /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  /** Sets the configuration (in place of the one in use before, if any), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig): Result<void, string>;
   setConfigAsync(config: TunnelTunnelConfig): Promise<Result<void, string>>;
-  /** Forgets the configuration: no address is routed through a tunnel any more. */
+  /** Forgets the configuration in use: no address is routed through a tunnel any more. (0.4: of several kept, the first of the others is then the one in use, off.) */
   clear(): void;
   clearAsync(): Promise<void>;
   /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
@@ -3637,9 +3637,9 @@ export interface TunnelTunnel extends Handle {
   setForwardAsync(port: number): Promise<Result<void, string>>;
 }
 export interface TunnelTunnelImpl {
-  /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  /** Sets the configuration (in place of the one in use before, if any), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig, caller: Caller): MaybePromise<Result<void, string>>;
-  /** Forgets the configuration: no address is routed through a tunnel any more. */
+  /** Forgets the configuration in use: no address is routed through a tunnel any more. (0.4: of several kept, the first of the others is then the one in use, off.) */
   clear(caller: Caller): MaybePromise<void>;
   /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
   setOn(on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
@@ -3663,6 +3663,73 @@ export interface TunnelTunnelImpl {
   ticket(caller: Caller): MaybePromise<Uint8Array>;
   /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
   setForward(port: number, caller: Caller): MaybePromise<Result<void, string>>;
+}
+
+// ---- ossys:tunnel/tunnels@0.4.0 ------------------------------------------------------
+
+export interface TunnelKeptTunnel {
+  id: number;
+  name: string;
+  endpoint: string;
+  chosen: boolean;
+}
+const T_tunnel_tunnels_kept_tunnel: TypeDesc = { k: "record", fields: [["id", "u32"], ["name", "string"], ["endpoint", "string"], ["chosen", "bool"]], name: "kept-tunnel" };
+
+/** What `add` made. */
+export interface TunnelAdded {
+  id: number;
+  name: string;
+  notes: string[];
+}
+const T_tunnel_tunnels_added: TypeDesc = { k: "record", fields: [["id", "u32"], ["name", "string"], ["notes", { k: "list", t: "string" }]], name: "added" };
+
+/** (0.4) The user's own tunnels: several may be kept, each under a name of its own, one of them in use, which alone may be on (the interface `tunnel` turns it on and off, and says how it stands). Granted to /apps/!Configure and /bin/tunnel alone, apart from `tunnel`, so that an application that sets sessions sees nothing of the user's tunnels and cannot choose or change one. No method gives back a private key or a preshared key.  While any is kept, one is in use. Going from one that is on to another leaves the tunnel on, the other's taking its place in one step: what was open through the old one ends, and so does what was open outside it to an address the new one carries; nothing moves. A change of the one in use, on, is the same step. */
+export interface TunnelTunnels extends Handle {
+  /** In the order they were added. */
+  kept(): TunnelKeptTunnel[];
+  keptAsync(): Promise<TunnelKeptTunnel[]>;
+  /** Keeps one more (16 at most), from the text of a standard WireGuard configuration file. The first becomes the one in use, off; any other changes nothing in force. `name`: up to 40 characters; "": after its endpoint's host. A text without a PrivateKey takes the key next-key made, or, with none, a pair made now, whose public key public-key-of gives. */
+  add(name: string, text: string): Result<TunnelAdded, string>;
+  addAsync(name: string, text: string): Promise<Result<TunnelAdded, string>>;
+  /** Puts another configuration in place of one's own, from a text as `add` takes. Without a PrivateKey it keeps the key it has; without a PresharedKey, the one it has if the peer's PublicKey is the same (a note says so). On or off as it was. */
+  change(id: number, text: string): Result<string[], string>;
+  changeAsync(id: number, text: string): Promise<Result<string[], string>>;
+  /** Its configuration as the text of a file, without its private key or preshared key. */
+  text(id: number): Result<string, string>;
+  textAsync(id: number): Promise<Result<string, string>>;
+  rename(id: number, name: string): Result<void, string>;
+  renameAsync(id: number, name: string): Promise<Result<void, string>>;
+  /** Forgets one and its key. If it was the one in use, the tunnel is off, and the first of the others is in use. */
+  remove(id: number): Result<void, string>;
+  removeAsync(id: number): Promise<Result<void, string>>;
+  /** Makes one the tunnel in use, on if the one before it was (or was held shut), its handshake made now. An error once it is in use (its handshake could not be started) leaves it in use and on, refusing what it would carry. Refused during an application's session. */
+  choose(id: number): Result<void, string>;
+  chooseAsync(id: number): Promise<Result<void, string>>;
+  /** Makes a key pair for the next `add` whose text has no PrivateKey, and gives its public key (base64). Kept, sealed with the rest, until it is used; made again, it replaces the last. */
+  nextKey(): Result<string, string>;
+  nextKeyAsync(): Promise<Result<string, string>>;
+  /** One's public key (base64); of 0, next-key's; "" with none. */
+  publicKeyOf(id: number): string;
+  publicKeyOfAsync(id: number): Promise<string>;
+}
+export interface TunnelTunnelsImpl {
+  /** In the order they were added. */
+  kept(caller: Caller): MaybePromise<TunnelKeptTunnel[]>;
+  /** Keeps one more (16 at most), from the text of a standard WireGuard configuration file. The first becomes the one in use, off; any other changes nothing in force. `name`: up to 40 characters; "": after its endpoint's host. A text without a PrivateKey takes the key next-key made, or, with none, a pair made now, whose public key public-key-of gives. */
+  add(name: string, text: string, caller: Caller): MaybePromise<Result<TunnelAdded, string>>;
+  /** Puts another configuration in place of one's own, from a text as `add` takes. Without a PrivateKey it keeps the key it has; without a PresharedKey, the one it has if the peer's PublicKey is the same (a note says so). On or off as it was. */
+  change(id: number, text: string, caller: Caller): MaybePromise<Result<string[], string>>;
+  /** Its configuration as the text of a file, without its private key or preshared key. */
+  text(id: number, caller: Caller): MaybePromise<Result<string, string>>;
+  rename(id: number, name: string, caller: Caller): MaybePromise<Result<void, string>>;
+  /** Forgets one and its key. If it was the one in use, the tunnel is off, and the first of the others is in use. */
+  remove(id: number, caller: Caller): MaybePromise<Result<void, string>>;
+  /** Makes one the tunnel in use, on if the one before it was (or was held shut), its handshake made now. An error once it is in use (its handshake could not be started) leaves it in use and on, refusing what it would carry. Refused during an application's session. */
+  choose(id: number, caller: Caller): MaybePromise<Result<void, string>>;
+  /** Makes a key pair for the next `add` whose text has no PrivateKey, and gives its public key (base64). Kept, sealed with the rest, until it is used; made again, it replaces the last. */
+  nextKey(caller: Caller): MaybePromise<Result<string, string>>;
+  /** One's public key (base64); of 0, next-key's; "" with none. */
+  publicKeyOf(id: number, caller: Caller): MaybePromise<string>;
 }
 
 // ---- ossys:desktop/windows@0.2.0 -----------------------------------------------------
@@ -4483,8 +4550,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.3.0": {
-    id: "ossys:tunnel/tunnel@0.3.0",
+  "ossys:tunnel/tunnel@0.4.0": {
+    id: "ossys:tunnel/tunnel@0.4.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
@@ -4500,6 +4567,22 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "keep-ticket", js: "keepTicket", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["ticket"] },
       { name: "ticket", js: "ticket", params: [], result: { k: "list", t: "u8" }, names: [] },
       { name: "set-forward", js: "setForward", params: ["u16"], result: { k: "result", ok: null, err: "string" }, names: ["port"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:tunnel/tunnels@0.4.0": {
+    id: "ossys:tunnel/tunnels@0.4.0",
+    funcs: [
+      { name: "kept", js: "kept", params: [], result: { k: "list", t: T_tunnel_tunnels_kept_tunnel }, names: [] },
+      { name: "add", js: "add", params: ["string", "string"], result: { k: "result", ok: T_tunnel_tunnels_added, err: "string" }, names: ["name", "text"] },
+      { name: "change", js: "change", params: ["u32", "string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["id", "text"] },
+      { name: "text", js: "text", params: ["u32"], result: { k: "result", ok: "string", err: "string" }, names: ["id"] },
+      { name: "rename", js: "rename", params: ["u32", "string"], result: { k: "result", ok: null, err: "string" }, names: ["id", "name"] },
+      { name: "remove", js: "remove", params: ["u32"], result: { k: "result", ok: null, err: "string" }, names: ["id"] },
+      { name: "choose", js: "choose", params: ["u32"], result: { k: "result", ok: null, err: "string" }, names: ["id"] },
+      { name: "next-key", js: "nextKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "public-key-of", js: "publicKeyOf", params: ["u32"], result: "string", names: ["id"] },
     ],
     resources: {
     },
@@ -4806,11 +4889,18 @@ export interface InterfaceMap {
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
   "ossys:system/supervisor@1": SystemSupervisor;
-  "ossys:tunnel/tunnel@0.3.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.4.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:tunnel/tunnel@0.2": TunnelTunnel;
   "ossys:tunnel/tunnel@0.3": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.4": TunnelTunnel;
+  "ossys:tunnel/tunnels@0.4.0": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.0": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.1": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.2": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.3": TunnelTunnels;
+  "ossys:tunnel/tunnels@0.4": TunnelTunnels;
   "ossys:desktop/windows@0.2.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
@@ -4849,6 +4939,7 @@ export interface ImplMap {
   "ossys:sync/ipc@0.8.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
-  "ossys:tunnel/tunnel@0.3.0": TunnelTunnelImpl;
+  "ossys:tunnel/tunnel@0.4.0": TunnelTunnelImpl;
+  "ossys:tunnel/tunnels@0.4.0": TunnelTunnelsImpl;
   "ossys:desktop/windows@0.2.0": DesktopWindowsImpl;
 }

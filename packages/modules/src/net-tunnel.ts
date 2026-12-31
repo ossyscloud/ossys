@@ -12,11 +12,14 @@
 // A session (0.3): a tunnel an application sets for a while (!PIA's), the user's own put aside and kept with it, and
 // the one port on which it may have connections taken in through its tunnel (`setForward`, `#arrived`).
 //
+// The user may keep several tunnels (0.4, ADR 0191), one of them in use: `Tunnel` is always that one (or a session's), and
+// the rest are configurations held by `control` and kept sealed, which nothing here routes to or starts.
+//
 // And programs' HTTP requests (ADR 0143): what Net's http-request would give the browser's fetch, which cannot go through
 // a tunnel, is handed, when its address is one the tunnel carries, to the service Carrier (/bin/carrierd,
 // toolchains/ports/carrierd/carrierd.c: libcurl), whose sockets are a program's own and so are routed here like any
 // other (`Tunnel.road`, `Tunnel.carry`). Its frames are listed at the top of carrierd.c; its socket is a module's alone too.
-import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetHttpHeader, type NetHttpRequest, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelSessionStatus, type TunnelTunnelConfig, type TunnelTunnelStatus } from "@ossys/abi";
+import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetHttpHeader, type NetHttpRequest, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelSessionStatus, type TunnelTunnelConfig, type TunnelTunnelStatus, type TunnelAdded, type TunnelKeptTunnel } from "@ossys/abi";
 import { buildQuery, TYPE } from "./net-dns.ts";
 import { ERROR_TEXT, formatIp, parseIp, sameIp, WINDOW, type DatagramConn, type DatagramEvents, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
@@ -199,6 +202,8 @@ export class Tunnel implements Transport {
   #dgram: DatagramConn | null = null;
   #state: "idle" | "connecting" | "up" | "failed" = "idle";
   #problem = "";
+  /** Another has taken its place, or it was forgotten: its keys are wiped, and it is never started again. */
+  #closed = false;
   readonly #statusWaiters: ((s: Map<string, string>) => void)[] = [];
 
   /** A tunnel for the configuration, or what is wrong with it. */
@@ -330,7 +335,7 @@ export class Tunnel implements Transport {
     found ??= await resolve(host);
     if (found.ok) return found.value.some((a) => this.routes(a)) ? "service" : "browser";
     const line = `a program's HTTP request to ${host} is refused: its name could not be looked up${this.resolves ? " through the tunnel" : ""}, so it may be an address the tunnel carries`;
-    if (!this.#told.has(line)) this.#host.log(line);
+    if (this.#on && !this.#told.has(line)) this.#host.log(line);
     this.#told.add(line);
     return "refused";
   }
@@ -459,11 +464,13 @@ export class Tunnel implements Transport {
         conf.fill(0);
         f = await wire.read();
         if (f?.type !== "K") wire.close();
+        // (One that has not yet seen the replaced tunnel go still has that one's configuration: asked again too.)
+        if (f?.type === "E" && said(f.bytes).message.includes("already configured")) f = null;
       }
       if (f?.type !== "K" || !wire || !this.#on) { // (off, or replaced, meanwhile: nothing of it is left)
         wire?.close();
         d.value.conn.close();
-        this.#fail(f?.type === "E" ? `the configuration was refused: ${said(f.bytes).message}` : GONE);
+        if (this.#on) this.#fail(f?.type === "E" ? `the configuration was refused: ${said(f.bytes).message}` : GONE);
         return err(f?.type === "E" ? "invalid" : "network-down");
       }
       this.#wire = wire;
@@ -550,7 +557,10 @@ export class Tunnel implements Transport {
     const ctl = await this.#start();
     if (!ctl.ok) return ctl;
     const c = await this.#service();
-    if (!c.ok) { this.#fail(GONE); return err("network-down"); }
+    if (!c.ok) { if (this.#on) this.#fail(GONE); return err("network-down"); }
+    // (Another tunnel took this one's place meanwhile: the service that answered may be the new one's, and what was asked
+    // of this tunnel ends with it, never goes through another.)
+    if (this.#wire !== ctl.value) { void c.value.end.dropAsync().catch(() => {}); return err("network-unreachable"); }
     const wire = new Wire(c.value.end);
     wire.write(type, utf8.encode(what));
     return ok(wire);
@@ -634,6 +644,7 @@ export class Tunnel implements Transport {
 
   /** Logs a refusal; the same one again only after the tunnel has worked in between (a program trying again and again logs once). */
   #refused(what: string): void {
+    if (!this.#on) return; // (turned off, or replaced, meanwhile: it is not that the tunnel does not work)
     const line = `tunnel: ${what} ${DOWN}${this.#problem ? ` (${this.#problem})` : ""}`;
     if (line !== this.#lastRefusal) this.#host.log(line);
     this.#lastRefusal = line;
@@ -665,7 +676,7 @@ export class Tunnel implements Transport {
     });
     if (!d.ok) return err(d.error === "network-unreachable" || d.error === "network-down" ? "name-unavailable" : d.error);
     const ask = async (server: Uint8Array, type: number): Promise<Result<Uint8Array[], NetError> | null> => {
-      for (let tries = 0; tries < 2; tries++) {
+      for (let tries = 0; tries < 2 && this.#on; tries++) {
         id = crypto.getRandomValues(new Uint16Array(1))[0]!;
         const query = buildQuery(id, name, type);
         const r = await new Promise<Result<Uint8Array[], NetError> | null>((resolve) => {
@@ -687,7 +698,7 @@ export class Tunnel implements Transport {
         const all = [...(a.ok ? a.value : []), ...(aaaa?.ok ? aaaa.value : [])];
         return all.length ? ok(all) : err("no-name");
       }
-      this.#host.log(`tunnel: no DNS server through the tunnel answered for ${name}${this.#problem ? ` (${this.#problem})` : ""}`);
+      if (this.#on) this.#host.log(`tunnel: no DNS server through the tunnel answered for ${name}${this.#problem ? ` (${this.#problem})` : ""}`);
       return err("name-unavailable");
     } finally {
       d.value.conn.close();
@@ -714,6 +725,7 @@ export class Tunnel implements Transport {
    * AllowedIPs go as without a tunnel, and the service ends.
    */
   async setOn(on: boolean, now = true): Promise<Result<void, string>> {
+    if (this.#closed) return err("another tunnel has taken its place, or it was forgotten");
     this.#on = on;
     if (!on) { this.#forward = 0; this.#stop(); this.#state = "idle"; this.#problem = ""; return ok(undefined); }
     if (!now) return ok(undefined);
@@ -741,6 +753,7 @@ export class Tunnel implements Transport {
 
   /** Forgotten: the key is wiped, the service ends. */
   close(): void {
+    this.#closed = true;
     this.#on = false;
     this.#stop();
     this.#config.privateKey.fill(0);
@@ -962,9 +975,9 @@ function prefixOf(text: string): TunnelPrefix | null {
 /**
  * A standard WireGuard configuration file ([Interface] and one [Peer]) as a configuration, with what was not used of it
  * (keys OSSys knows and does not use, unknown keys, search domains), or what is wrong.
- * `key` is the private key made by New key, for a file without a PrivateKey.
+ * `key` is the private key for a file without a PrivateKey, the one made by New key or another, of which `whose` is said.
  */
-export function parseConf(textIn: string, key: Uint8Array | null): { config: TunnelTunnelConfig; notes: string[] } | string {
+export function parseConf(textIn: string, key: Uint8Array | null, whose = "the key made by New key is used"): { config: TunnelTunnelConfig; notes: string[] } | string {
   if (textIn.length > 65536) return "the file is larger than 64 KiB: not a WireGuard configuration";
   const notes: string[] = [];
   const config: TunnelTunnelConfig = { privateKey: new Uint8Array(0), addresses: [], dns: [], mtu: 0, publicKey: new Uint8Array(0), presharedKey: new Uint8Array(0), endpoint: "", allowedIps: [], keepalive: 0 };
@@ -1020,7 +1033,7 @@ export function parseConf(textIn: string, key: Uint8Array | null): { config: Tun
   if (!config.privateKey.length) {
     if (!key) return "the file has no PrivateKey: press New key first (its public key goes to the server), or add one";
     config.privateKey = key.slice();
-    notes.push("no PrivateKey in the file: the key made by New key is used");
+    notes.push(`no PrivateKey in the file: ${whose}`);
   }
   if (!config.publicKey.length) return "the [Peer] has no PublicKey";
   if (!config.endpoint) return "the [Peer] has no Endpoint: OSSys always starts the handshake, so it needs one";
@@ -1031,6 +1044,14 @@ export function parseConf(textIn: string, key: Uint8Array | null): { config: Tun
     notes.push(`AllowedIPs sends everything through the tunnel, but ${config.dns.length ? "no DNS server it can reach is" : "no DNS server is"} named: names are still looked up outside it, by the relay (the computer running ossys-netd, or the site's relay; while there is none, the browser's DNS over HTTPS), which sees each name looked up; the connections to the addresses found go through the tunnel. Add a DNS line with a name server reached through the tunnel to look names up there`);
   }
   return { config, notes };
+}
+
+/** A configuration as the text of a file, without its private key or its preshared key: what may be shown of one. */
+export function textOf(c: TunnelTunnelConfig): string {
+  const list = (l: TunnelPrefix[]) => l.map((a) => `${formatIp(a.ip)}/${a.bits}`).join(", ");
+  return ["[Interface]", ...(c.addresses.length ? [`Address = ${list(c.addresses)}`] : []), ...(c.dns.length ? [`DNS = ${c.dns.map(formatIp).join(", ")}`] : []),
+    ...(c.mtu ? [`MTU = ${c.mtu}`] : []), "", "[Peer]", `PublicKey = ${b64(c.publicKey)}`, `Endpoint = ${c.endpoint}`, `AllowedIPs = ${list(c.allowedIps)}`,
+    ...(c.keepalive ? [`PersistentKeepalive = ${c.keepalive}`] : [])].join("\n") + "\n";
 }
 
 // ---- Keys ------------------------------------------------------------------------------------------
@@ -1088,20 +1109,25 @@ export interface Kept {
   aside?: Aside | null;
   /** What the application that sets sessions keeps (keep-ticket). */
   ticket?: Uint8Array | null;
+  /** The user's several tunnels (0.4), kept in a record of its own; absent for one alone under the name it is given by itself. */
+  list?: List | null;
 }
+/** One of the user's tunnels: `config` null for the one in use, whose configuration is the tunnel's own (or what is put aside). */
+export interface Slot { id: number; name: string; config: TunnelTunnelConfig | null }
+export interface List { chosen: number; next: number; slots: Slot[] }
 export interface Aside { config: TunnelTunnelConfig; on: boolean }
 export const KEPT_DB = "ossys-tunnel";
 
-function kept<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/** One transaction on the store: what `act` asks is done whole or not at all, and has been written when this answers. */
+function kept<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest[]): Promise<T[]> {
   return new Promise((done, fail) => {
     const open = indexedDB.open(KEPT_DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore("kept");
     open.onerror = () => fail(open.error);
     open.onsuccess = () => {
-      const db = open.result;
-      const r = act(db.transaction("kept", mode).objectStore("kept"));
-      r.onsuccess = () => { done(r.result); db.close(); };
-      r.onerror = () => { fail(r.error); db.close(); };
+      const db = open.result, tx = db.transaction("kept", mode), asked = act(tx.objectStore("kept"));
+      tx.oncomplete = () => { done(asked.map((r) => r.result as T)); db.close(); };
+      tx.onabort = () => { fail(tx.error); db.close(); };
     };
   });
 }
@@ -1118,11 +1144,17 @@ export const canKeep = () => typeof indexedDB !== "undefined";
  * prefix length). Then, since tunnel 0.3, each only if its flag is set: the user's own tunnel put aside (16: a byte, 1 if
  * it was on, and a configuration as above) and the ticket (32: its length in two bytes, and it); 8 says that the
  * configuration is a session's.
+ *
+ * It holds the tunnel in use alone, and its form is not to change: an older OSSys in this browser reads it (one that finds
+ * bytes it does not know holds the tunnel shut). The user's others are in the second record (`listRecordOf`), which an older one
+ * neither reads nor writes.
  */
 const MAGIC = [0x4f, 0x53, 0x54, 0x4b, 1];
+/** The second record: "OSTL" and 1; the number of the one in use and the next to be given (four bytes each, high first); a count (one byte) of tunnels, each its number, its name (a length in one byte, then UTF-8), and 1 and a configuration as in the first record, or 0 for the one in use, whose configuration is there. */
+const LIST_MAGIC = [0x4f, 0x53, 0x54, 0x4c, 1];
 
-export function recordOf(k: Kept): Uint8Array<ArrayBuffer> {
-  const out: number[] = [...MAGIC, (k.on ? 1 : 0) | (k.config ? 2 : 0) | (k.key ? 4 : 0) | (k.session ? 8 : 0) | (k.aside ? 16 : 0) | (k.ticket?.length ? 32 : 0)];
+function writer(magic: number[]) {
+  const out: number[] = [...magic];
   const put = (b: Uint8Array) => { for (const x of b) out.push(x); };
   const u16 = (n: number) => out.push((n >> 8) & 0xff, n & 0xff);
   const list = (l: Uint8Array[] | TunnelPrefix[]) => {
@@ -1136,13 +1168,54 @@ export function recordOf(k: Kept): Uint8Array<ArrayBuffer> {
     u16(e.length); put(e);
     list(c.addresses); list(c.allowedIps); list(c.dns);
   };
-  if (k.key) put(k.key);
-  if (k.config) conf(k.config);
-  if (k.aside) { out.push(k.aside.on ? 1 : 0); conf(k.aside.config); }
-  if (k.ticket?.length) { u16(k.ticket.length); put(k.ticket); }
-  const bytes = Uint8Array.from(out);
-  out.fill(0);
-  return bytes;
+  /** The bytes, what they were gathered in wiped. */
+  const done = () => { const bytes = Uint8Array.from(out); out.fill(0); return bytes; };
+  return { u8: (n: number) => void out.push(n), u16, u32: (n: number) => { u16(n >>> 16); u16(n & 0xffff); }, put, conf, done };
+}
+
+export function recordOf(k: Kept): Uint8Array<ArrayBuffer> {
+  const w = writer(MAGIC);
+  w.u8((k.on ? 1 : 0) | (k.config ? 2 : 0) | (k.key ? 4 : 0) | (k.session ? 8 : 0) | (k.aside ? 16 : 0) | (k.ticket?.length ? 32 : 0));
+  if (k.key) w.put(k.key);
+  if (k.config) w.conf(k.config);
+  if (k.aside) { w.u8(k.aside.on ? 1 : 0); w.conf(k.aside.config); }
+  if (k.ticket?.length) { w.u16(k.ticket.length); w.put(k.ticket); }
+  return w.done();
+}
+
+export function listRecordOf(l: List): Uint8Array<ArrayBuffer> {
+  const w = writer(LIST_MAGIC);
+  w.u32(l.chosen); w.u32(l.next); w.u8(l.slots.length);
+  for (const s of l.slots) {
+    const name = utf8.encode(s.name);
+    w.u32(s.id); w.u8(name.length); w.put(name); w.u8(s.config ? 1 : 0);
+    if (s.config) w.conf(s.config);
+  }
+  return w.done();
+}
+
+function reader(b: Uint8Array, magic: number[]) {
+  if (!magic.every((m, i) => b[i] === m)) throw new Error("not a kept tunnel");
+  let at = magic.length;
+  const take = (n: number) => { if (at + n > b.length) throw new Error("a kept tunnel cut short"); const r = b.slice(at, at + n); at += n; return r; };
+  const u8 = () => take(1)[0]!;
+  const u16 = () => { const r = take(2); return (r[0]! << 8) | r[1]!; };
+  const ip = () => { const n = u8(); if (n !== 4 && n !== 16) throw new Error("a kept address is not one"); return take(n); };
+  const prefixes = () => Array.from({ length: u8() }, () => ({ ip: ip(), bits: u8() }));
+  const conf = (): TunnelTunnelConfig => {
+    const privateKey = take(32), publicKey = take(32), presharedKey = take(u8()), mtu = u16(), keepalive = u16(), endpoint = text.decode(take(u16()));
+    return { privateKey, publicKey, presharedKey, mtu, keepalive, endpoint, addresses: prefixes(), allowedIps: prefixes(), dns: Array.from({ length: u8() }, ip) };
+  };
+  return { take, u8, u16, u32: () => u16() * 65536 + u16(), conf, end: () => { if (at !== b.length) throw new Error("a kept tunnel has bytes after its end"); } };
+}
+
+/** The second record read back; throws if it is not one. */
+export function listOf(b: Uint8Array): List {
+  const r = reader(b, LIST_MAGIC);
+  const chosen = r.u32(), next = r.u32();
+  const slots = Array.from({ length: r.u8() }, (): Slot => ({ id: r.u32(), name: text.decode(r.take(r.u8())), config: r.u8() ? r.conf() : null }));
+  r.end();
+  return { chosen, next, slots };
 }
 
 /**
@@ -1151,23 +1224,13 @@ export function recordOf(k: Kept): Uint8Array<ArrayBuffer> {
  */
 export function keptOf(b: Uint8Array): Kept & { old: boolean } {
   if (b[0] === 0x7b) return { ...fromJson(text.decode(b)), old: true };
-  if (!MAGIC.every((m, i) => b[i] === m)) throw new Error("not a kept tunnel");
-  let at = MAGIC.length;
-  const take = (n: number) => { if (at + n > b.length) throw new Error("a kept tunnel cut short"); const r = b.slice(at, at + n); at += n; return r; };
-  const u8 = () => take(1)[0]!;
-  const u16 = () => { const r = take(2); return (r[0]! << 8) | r[1]!; };
-  const ip = () => { const n = u8(); if (n !== 4 && n !== 16) throw new Error("a kept address is not one"); return take(n); };
-  const prefixes = () => Array.from({ length: u8() }, () => ({ ip: ip(), bits: u8() }));
+  const { take, u8, u16, conf, end } = reader(b, MAGIC);
   const flags = u8();
   const key = flags & 4 ? take(32) : null;
-  const conf = (): TunnelTunnelConfig => {
-    const privateKey = take(32), publicKey = take(32), presharedKey = take(u8()), mtu = u16(), keepalive = u16(), endpoint = text.decode(take(u16()));
-    return { privateKey, publicKey, presharedKey, mtu, keepalive, endpoint, addresses: prefixes(), allowedIps: prefixes(), dns: Array.from({ length: u8() }, ip) };
-  };
   const config = flags & 2 ? conf() : null;
   const aside = flags & 16 ? { on: u8() === 1, config: conf() } : null;
   const ticket = flags & 32 ? take(u16()) : null;
-  if (at !== b.length) throw new Error("a kept tunnel has bytes after its end");
+  end();
   return { on: (flags & 1) !== 0, key, config, old: false, ...(flags & 8 ? { session: true } : {}), ...(aside ? { aside } : {}), ...(ticket ? { ticket } : {}) };
 }
 
@@ -1184,35 +1247,23 @@ function fromJson(t: string): Kept {
   };
 }
 
-/** Keeps the tunnel's state (null: forgets it). */
-export async function keep(k: Kept | null): Promise<void> {
-  if (!canKeep()) return;
-  if (!k || (!k.config && !k.key && !k.ticket?.length)) {
-    // (The whole database, its sealing key with it: so nothing says a tunnel is kept, and the next start opens nothing.)
-    await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = () => done(); r.onerror = () => fail(r.error); r.onblocked = () => done(); });
-    return;
-  }
-  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plain = recordOf(k);
-  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain).finally(() => plain.fill(0));
-  await kept("readwrite", (s) => s.put({ key, iv, sealed }, "tunnel"));
-}
-
-/** What was kept (`old`: in 1.4.0's format), null if nothing is, or "unreadable" if something is and it will not open. */
-export async function loadKept(): Promise<(Kept & { old: boolean }) | null | "unreadable"> {
-  if (!canKeep()) return null;
-  let r: { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer } | undefined;
+interface Sealed { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer }
+/** Bytes sealed under a key of their own, and wiped. */
+async function seal(plain: Uint8Array<ArrayBuffer>): Promise<Sealed> {
   try {
-    r = await kept("readonly", (s) => s.get("tunnel")) as typeof r;
-  } catch {
-    return "unreadable";
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    return { key, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain) };
+  } finally {
+    plain.fill(0);
   }
-  if (!r) return null;
+}
+/** What `read` makes of sealed bytes, which are wiped after; "unreadable" if they will not open or it will not read them. */
+async function unseal<T>(r: Sealed, read: (plain: Uint8Array) => T): Promise<T | "unreadable"> {
   let plain: Uint8Array | null = null;
   try {
     plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.iv }, r.key, r.sealed));
-    return keptOf(plain);
+    return read(plain);
   } catch {
     return "unreadable";
   } finally {
@@ -1220,27 +1271,138 @@ export async function loadKept(): Promise<(Kept & { old: boolean }) | null | "un
   }
 }
 
+/** Keeps the tunnel's state (null: forgets it), both records in one transaction, so that one never speaks of a change the other does not have. */
+export async function keep(k: Kept | null): Promise<void> {
+  if (!canKeep()) return;
+  if (!k || (!k.config && !k.key && !k.ticket?.length && !k.list)) {
+    // (The whole database, its sealing key with it: so nothing says a tunnel is kept, and the next start opens nothing.)
+    await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = () => done(); r.onerror = () => fail(r.error); r.onblocked = () => done(); });
+    return;
+  }
+  // (Both made into bytes now, before anything is waited for: a tunnel replaced meanwhile has its keys wiped.)
+  const one = recordOf(k), rest = k.list ? listRecordOf(k.list) : null;
+  const [sealed, list] = await Promise.all([seal(one), rest && seal(rest)]);
+  await kept("readwrite", (s) => [s.put(sealed, "tunnel"), list ? s.put(list, "list") : s.delete("list")]);
+}
+
+/** What was kept. `old`: in 1.4.0's format. `shut`: the tunnel in use will not open, though the list of the user's others did. `lost`: the list will not. */
+export type Loaded = Kept & { old: boolean; shut?: boolean; lost?: boolean };
+/** What was kept; null if nothing is, or "unreadable" if the tunnel in use is and will not open, nor is there a list. */
+export async function loadKept(): Promise<Loaded | null | "unreadable"> {
+  if (!canKeep()) return null;
+  let one: Sealed | undefined, rest: Sealed | undefined;
+  try {
+    [one, rest] = await kept<Sealed | undefined>("readonly", (s) => [s.get("tunnel"), s.get("list")]);
+  } catch {
+    return "unreadable";
+  }
+  const list = rest ? await unseal(rest, listOf) : null, lost = list === "unreadable";
+  const k = one ? await unseal(one, keptOf) : null;
+  if (k === "unreadable") return !list || lost ? k : { config: null, on: true, key: null, old: false, list, shut: true };
+  return k || list ? { ...(k ?? { config: null, on: false, key: null, old: false }), ...(lost ? { lost } : { list }) } : null;
+}
+
 // ---- The interface's work ---------------------------------------------------------------------------
 
 /** What the interface needs of the Net module. */
-export interface TunnelNet extends TunnelHost { tunnel: Tunnel | null; forgetNames(): void }
+export interface TunnelNet extends TunnelHost {
+  tunnel: Tunnel | null;
+  forgetNames(): void;
+  /** `was` is no longer the tunnel in force. `both`: it was on and so is the one in its place, so what was open ends rather than moves. */
+  replaced?(was: Tunnel, both: boolean): void;
+}
+
+/** The most tunnels the user may keep, and the most characters in the name of one. */
+const MOST_TUNNELS = 16, NAME_MOST = 40;
+/** A tunnel's name as it is kept (its spaces single), or what is wrong with it. */
+function nameOf(name: string): { name: string } | string {
+  if (/\p{C}/u.test(name)) return "a tunnel's name is letters, digits and signs on one line";
+  name = name.trim().replace(/\s+/gu, " ");
+  return [...name].length > NAME_MOST ? `a tunnel's name is ${NAME_MOST} characters at most` : { name };
+}
+const copyOf = (c: TunnelTunnelConfig): TunnelTunnelConfig => ({ ...c, privateKey: c.privateKey.slice(), presharedKey: c.presharedKey.slice() });
+const wipe = (c: TunnelTunnelConfig | null | undefined) => { c?.privateKey.fill(0); c?.presharedKey.fill(0); };
 
 /** The work of ossys:tunnel's methods, on the Net module's tunnel, each change kept (`store.keep`: tests give their own store). */
-export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loadKept, keep }, told: (summary: string, body: string, caller: Caller) => void = () => {}) {
-  /** A key New key made while no tunnel was set, for the next file imported. */
+export function control(net: TunnelNet, local: NetLocalImpl, store: { load(): Promise<Loaded | null | "unreadable">; keep(k: Kept | null): Promise<void> } = { load: loadKept, keep }, told: (summary: string, body: string, caller: Caller) => void = () => {}) {
+  /** A key New key made while no tunnel was set, or next-key made, for the next file without one. */
   let key: Uint8Array | null = null;
   // A session (0.3): whether the tunnel in force is one's, the user's own put aside, the key for the next set-session
   // (in memory alone), and what the application keeps.
   let session = false, aside: Aside | null = null, next: Uint8Array | null = null, ticket: Uint8Array | null = null;
-  const forgetAside = () => { aside?.config.privateKey.fill(0); aside?.config.presharedKey.fill(0); aside = null; };
+  const forgetAside = () => { wipe(aside?.config); aside = null; };
   /** The tunnel in force is the user's own from now on: no session, and what was put aside replaced. */
   const own = () => { session = false; forgetAside(); };
-  // (A tunnel held shut is never kept: what this browser keeps stays as it was, to be cleared or imported over.)
-  const save = async () => net.tunnel?.blocked ? undefined : store.keep({ config: net.tunnel?.config ?? null, on: net.tunnel?.on ?? false, key, session, aside, ticket })
-    .catch((e: unknown) => net.log(`tunnel: could not keep the configuration in this browser (${e instanceof Error ? e.message : String(e)})`));
+  // The user's tunnels (0.4), and which of them is in use (0: none). That one's configuration is the tunnel's in force, or
+  // what is put aside during a session; the rest are here, and are nothing but kept.
+  let slots: Slot[] = [], chosen = 0, nextId = 1;
+  const inUse = () => slots.find((x) => x.id === chosen);
+  /** The configuration of the one in use; null with none, or while it could not be read. */
+  const mine = () => (session ? aside?.config : net.tunnel?.blocked ? null : net.tunnel?.config) ?? null;
+  const configOf = (x: Slot) => (x.id === chosen ? mine() : x.config);
+  const hostOf = (c: TunnelTunnelConfig) => { const h = hostPort(c.endpoint)?.host ?? "", n = nameOf(h.slice(0, NAME_MOST)); return (typeof n === "string" ? "" : n.name) || "Tunnel"; };
+  const taken = (name: string, but = 0) => slots.some((x) => x.id !== but && x.name.toLowerCase() === name.toLowerCase());
+  /** `name`, or it with a number after it if another tunnel has it. */
+  const free = (name: string) => {
+    let out = name;
+    for (let n = 2; taken(out); n++) out = `${[...name].slice(0, NAME_MOST - 3).join("")} ${n}`;
+    return out;
+  };
+  const put = (name: string, config: TunnelTunnelConfig | null) => { const x = { id: nextId++, name, config }; slots.push(x); return x; };
+  /** The one in use has a place in the list: after a configuration was set where there was none (import-config, set-config, an older OSSys). */
+  const settle = () => {
+    const c = mine();
+    if (c && !inUse()) chosen = put(free(hostOf(c)), null).id;
+    // (The one in use has its configuration in force, never a second copy here.)
+    const x = inUse();
+    if (c && x) { wipe(x.config); x.config = null; }
+  };
+  // Each change is kept in the order it was made, as things stand when its turn comes. (A tunnel held shut is never kept:
+  // what this browser keeps stays as it was, to be cleared, or another imported or chosen over it.)
+  let turn: Promise<void> = Promise.resolve();
+  const save = () => {
+    settle();
+    return (turn = turn.then(async () => {
+      if (net.tunnel?.blocked) return;
+      const c = mine(), alone = slots.length === 1 && c && slots[0]!.name === hostOf(c);
+      await store.keep({ config: net.tunnel?.config ?? null, on: net.tunnel?.on ?? false, key, session, aside, ticket, list: slots.length && !alone ? { chosen, next: nextId, slots } : null });
+    }).catch((e: unknown) => net.log(`tunnel: could not keep the configuration in this browser (${e instanceof Error ? e.message : String(e)})`)));
+  };
   const shutWhy = (what: string) => `this browser keeps a WireGuard tunnel, but ${what}, so every address it might carry is refused, names too, rather than sent outside it. Forget the tunnel (Configure > Network, or tunnel forget) to go without it, or import its configuration file again`;
   const notShut = (): Result<never, string> | null => net.tunnel?.blocked ? err(`${net.tunnel.blocked}: nothing else can be done with it`) : null;
-  const use = (t: Tunnel | null) => { net.tunnel?.close(); net.tunnel = t; net.forgetNames(); };
+  /**
+   * One tunnel takes the other's place, in one step: nothing is awaited here, so there is no moment without either.
+   * `same`: it is the same one with a new key, not another.
+   */
+  const use = (t: Tunnel | null, same = false) => {
+    const was = net.tunnel, both = !same && !!was?.on && !!t?.on;
+    was?.close();
+    net.tunnel = t;
+    net.forgetNames();
+    if (was) net.replaced?.(was, both);
+  };
+  /** The one in use is forgotten, and the first of the others is in use instead, off: nothing is routed through a tunnel. */
+  const dropMine = () => {
+    slots = slots.filter((x) => x.id !== chosen);
+    chosen = 0;
+    let t: Tunnel | null = null;
+    const first = slots[0];
+    if (first?.config) {
+      const made = Tunnel.make(first.config, net, local);
+      if (typeof made !== "string") { t = made; void t.setOn(false); chosen = first.id; wipe(first.config); first.config = null; }
+    }
+    use(t);
+    own();
+  };
+  const missing = "there is no such tunnel (it may have been forgotten meanwhile)";
+  /** What is said when the user's tunnel was changed, as for import-config. */
+  const goes = (c: TunnelTunnelConfig) => `Traffic to the tunnel's addresses now goes to ${c.endpoint}; if you did not ask for this, clear it in Configure > Network.`;
+  /** A private key for a text that names none: next-key's or New key's, else a new one. */
+  const keyFor = async (textIn: string): Promise<{ key: Uint8Array | null; whose?: string } | string> => {
+    if (key || /^\s*PrivateKey\s*=/im.test(textIn)) return { key };
+    const pair = await newKeyPair();
+    return typeof pair === "string" ? pair : { key: pair.privateKey, whose: "a new key pair was made: give its public key to the server" };
+  };
   return {
     /**
      * Sets again what this browser keeps, as it was (on or off), before anything is routed; 1.4.0's record is written
@@ -1252,17 +1414,38 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       const shut = (why: string) => { use(Tunnel.shut(why, net, local)); net.log(`tunnel: ${why}`); return why; };
       if (k === "unreadable") return shut(shutWhy("its configuration could not be read"));
       if (!k) return "";
+      if (k.lost) net.log("tunnel: the user's other tunnels, kept in this browser, could not be read: only the one in use is there");
+      if (k.list) {
+        // (One in the list that the first record has not is not in use; one there that is not in the list was put there by an older OSSys.)
+        ({ chosen, next: nextId } = k.list);
+        slots = k.list.slots.filter((x) => x.id === chosen || (x.config && typeof Tunnel.make(x.config, net, local) !== "string"));
+        if (!inUse()) chosen = 0;
+      }
+      if (k.shut) return shut(shutWhy("its configuration could not be read"));
       key = k.key;
       ticket = k.ticket ?? null;
+      const theirs = k.session ? k.aside?.config : k.config;
+      if (!theirs && slots.length) {
+        // (No configuration of the user's in the first record: the first of the others is in use, off, unless a session is.)
+        slots = slots.filter((x) => x.config);
+        chosen = 0;
+        const first = slots[0];
+        if (first) { chosen = first.id; const c = first.config!; first.config = null; if (k.session) k.aside = { on: false, config: c }; else { k.config = c; k.on = false; } }
+      }
       if (!k.config) { if (k.old) await save(); return ""; }
       const t = Tunnel.make(k.config, net, local);
       k.config.privateKey.fill(0);
       k.config.presharedKey.fill(0);
-      if (typeof t === "string") return shut(shutWhy(`its configuration could not be set again (${t})`));
+      if (typeof t === "string") {
+        const x = inUse();
+        if (x && k.session && k.aside) x.config = k.aside.config; // (a session's was at fault: the user's own is still there to be chosen again)
+        return shut(shutWhy(`its configuration could not be set again (${t})`));
+      }
       await t.setOn(k.on, false);
       use(t);
       session = !!k.session;
       aside = k.aside ?? null;
+      settle();
       if (k.old) await save();
       return "";
     },
@@ -1277,13 +1460,13 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       return ok(undefined);
     },
     async clear(): Promise<void> {
-      use(null);
-      own();
+      dropMine();
       key?.fill(0);
       next?.fill(0);
       ticket?.fill(0);
       key = next = ticket = null;
-      await store.keep(null).catch(() => {});
+      if (slots.length) await save();
+      else await (turn = turn.then(() => store.keep(null)).catch(() => {}));
     },
     async setOn(on: boolean): Promise<Result<void, string>> {
       if (!net.tunnel) return err("no tunnel is set: import a configuration file first");
@@ -1302,7 +1485,7 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       if (typeof t === "string") return err(t);
       // (On if the tunnel it replaces was: swapped in one step, nothing awaited between, so no address either carries is
       // ever routed outside meanwhile. Its handshake is made at the first use, as at a start from the kept configuration.)
-      await t.setOn(net.tunnel?.on ?? false, false);
+      void t.setOn(net.tunnel?.on ?? false, false);
       use(t);
       own();
       key?.fill(0);
@@ -1320,8 +1503,8 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
         const was = net.tunnel;
         const t = Tunnel.make({ ...was.config, privateKey: pair.privateKey }, net, local);
         if (typeof t === "string") return err(t);
-        await t.setOn(was.on, false);
-        use(t);
+        void t.setOn(was.on, false);
+        use(t, true);
         pair.privateKey.fill(0);
       } else {
         key?.fill(0);
@@ -1353,7 +1536,7 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       if (!session && was) aside = { on: was.on, config: { ...was.config, privateKey: was.config.privateKey.slice(), presharedKey: was.config.presharedKey.slice() } };
       const fresh = !session;
       session = true;
-      use(t);
+      use(t, !fresh);
       await save();
       if (fresh || from !== t.config.endpoint) told("The tunnel's configuration was set", `Traffic to the tunnel's addresses now goes to ${t.config.endpoint}, for an application${aside ? "; your own tunnel is put aside until it ends" : ""}.`, caller);
       return t.setOn(true);
@@ -1369,6 +1552,125 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       await save();
       told("The application's tunnel ended", t ? `Your own tunnel, to ${t.config.endpoint}, is back, ${t.on ? "on" : "off"}, as it was.` : "Programs' connections go as without a tunnel.", caller);
       return ok(undefined);
+    },
+    // ---- The user's own tunnels (ossys:tunnel/tunnels, Configure's and the tunnel command's alone) ----
+    kept: (): Promise<TunnelKeptTunnel[]> => Promise.resolve(slots.map((x) => ({ id: x.id, name: x.name, endpoint: configOf(x)?.endpoint ?? "", chosen: x.id === chosen }))),
+    async add(nameIn: string, textIn: string, caller: Caller): Promise<Result<TunnelAdded, string>> {
+      const n = nameOf(nameIn);
+      if (typeof n === "string") return err(n);
+      const k = await keyFor(textIn);
+      if (typeof k === "string") return err(k);
+      const p = parseConf(textIn, k.key, k.whose);
+      if (k.key !== key) k.key?.fill(0);
+      if (typeof p === "string") return err(p);
+      const t = Tunnel.make(p.config, net, local);
+      const no = typeof t === "string" ? t : slots.length >= MOST_TUNNELS ? `at most ${MOST_TUNNELS} tunnels are kept: forget one first` : "";
+      const shut = notShut();
+      if (typeof t === "string" || no || shut) { wipe(p.config); if (typeof t !== "string") t.close(); return shut ?? err(no); }
+      if (key && p.config.privateKey.every((b, i) => b === key![i])) { key.fill(0); key = null; }
+      const x = put(free(n.name || hostOf(p.config)), p.config);
+      if (slots.length > 1) t.close(); // (made to see that it can be)
+      else {
+        chosen = x.id;
+        x.config = null;
+        // (Off, and during a session put aside with nothing in force changed.)
+        if (session) { t.close(); aside = { on: false, config: p.config }; } else { void t.setOn(false); use(t); wipe(p.config); told("The tunnel's configuration was set", goes(t.config), caller); }
+      }
+      await save();
+      return ok({ id: x.id, name: x.name, notes: p.notes });
+    },
+    async change(id: number, textIn: string, caller: Caller): Promise<Result<string[], string>> {
+      const shut = notShut();
+      if (shut) return shut;
+      const x = slots.find((o) => o.id === id), was = x && configOf(x);
+      if (!x || !was) return err(missing);
+      const p = parseConf(textIn, was.privateKey, "the tunnel keeps the key it has");
+      if (typeof p === "string") return err(p);
+      if (!p.config.presharedKey.length && was.presharedKey.length && was.publicKey.every((b, i) => b === p.config.publicKey[i])) {
+        p.config.presharedKey = was.presharedKey.slice();
+        p.notes.push("no PresharedKey in the file: the tunnel keeps the one it has");
+      }
+      const t = Tunnel.make(p.config, net, local);
+      if (typeof t === "string") { wipe(p.config); return err(t); }
+      if (id === chosen && !session) {
+        void t.setOn(net.tunnel!.on, false);
+        use(t);
+        wipe(p.config);
+        told("The tunnel's configuration was set", goes(t.config), caller);
+      } else {
+        t.close();
+        wipe(was);
+        if (id === chosen) aside = { on: aside!.on, config: p.config }; else x.config = p.config;
+      }
+      await save();
+      return ok(p.notes);
+    },
+    text: (id: number): Promise<Result<string, string>> => {
+      const x = slots.find((o) => o.id === id), c = x && configOf(x);
+      return Promise.resolve(c ? ok(textOf(c)) : err(missing));
+    },
+    async rename(id: number, nameIn: string): Promise<Result<void, string>> {
+      const x = slots.find((o) => o.id === id), n = nameOf(nameIn), shut = notShut();
+      if (shut) return shut;
+      if (!x) return err(missing);
+      if (typeof n === "string") return err(n);
+      if (!n.name) return err("a tunnel needs a name");
+      if (taken(n.name, id)) return err(`another tunnel is called ${n.name}`);
+      x.name = n.name;
+      await save();
+      return ok(undefined);
+    },
+    async remove(id: number, caller: Caller): Promise<Result<void, string>> {
+      const x = slots.find((o) => o.id === id);
+      if (!x) return err(missing);
+      if (id !== chosen) {
+        const shut = notShut();
+        if (shut) return shut;
+        wipe(x.config);
+        slots = slots.filter((o) => o !== x);
+      } else {
+        if (session) return err("it is put aside for an application's tunnel, which gives it back when it ends: disconnect there first");
+        const had = net.tunnel?.config.endpoint;
+        dropMine();
+        if (had) told("The tunnel's configuration was cleared", `No traffic goes to ${had} any more.`, caller);
+      }
+      await save();
+      return ok(undefined);
+    },
+    async choose(id: number, caller: Caller): Promise<Result<void, string>> {
+      const x = slots.find((o) => o.id === id);
+      if (!x) return err(missing);
+      if (session) return err("the tunnel in force is an application's: disconnect there first");
+      if (id === chosen) return notShut() ?? ok(undefined);
+      const t = x.config ? Tunnel.make(x.config, net, local) : missing;
+      if (typeof t === "string") return err(t);
+      // (All in one step: on as the one before was, or was held shut, its place in the list given its configuration back.)
+      const was = net.tunnel, on = !!was?.on, left = inUse();
+      void t.setOn(on, false);
+      if (left && was && !was.blocked) left.config = copyOf(was.config);
+      else if (!left?.config) slots = slots.filter((o) => o !== left); // (it could not be read: nothing of it is left to keep)
+      wipe(x.config);
+      x.config = null;
+      chosen = id;
+      use(t);
+      const saved = save();
+      told("Another tunnel is in use", on ? `Traffic to its addresses now goes to ${t.config.endpoint} (${x.name}); if you did not ask for this, choose again in Configure > Network.` : `${x.name}, to ${t.config.endpoint}: it is off.`, caller);
+      await saved;
+      return on ? t.setOn(true) : ok(undefined);
+    },
+    async nextKey(): Promise<Result<string, string>> {
+      const pair = await newKeyPair();
+      if (typeof pair === "string") return err(pair);
+      const shut = notShut();
+      if (shut) { pair.privateKey.fill(0); return shut; }
+      key?.fill(0);
+      key = pair.privateKey;
+      await save();
+      return ok(b64(pair.publicKey));
+    },
+    async publicKeyOf(id: number): Promise<string> {
+      const x = slots.find((o) => o.id === id), k = id ? x && configOf(x)?.privateKey : key;
+      return k ? publicKeyOf(k) : "";
     },
     session: (): Promise<TunnelSessionStatus> => Promise.resolve({ active: session, aside: aside?.config.endpoint ?? "", forward: net.tunnel?.forward ?? 0, taken: net.tunnel?.taken ?? 0 }),
     async keepTicket(bytes: Uint8Array): Promise<Result<void, string>> {

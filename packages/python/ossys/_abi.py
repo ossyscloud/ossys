@@ -677,7 +677,7 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:tunnel/tunnel@0.3.0": {
+    "ossys:tunnel/tunnel@0.4.0": {
         "funcs": {
             "set_config": ("set-config", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
             "clear": ("clear", [], None),
@@ -693,6 +693,21 @@ INTERFACES = {
             "keep_ticket": ("keep-ticket", [("list", "u8")], ("result", None, "string")),
             "ticket": ("ticket", [], ("list", "u8")),
             "set_forward": ("set-forward", ["u16"], ("result", None, "string")),
+        },
+        "resources": {
+        },
+    },
+    "ossys:tunnel/tunnels@0.4.0": {
+        "funcs": {
+            "kept": ("kept", [], ("list", ("record", [("id", "u32"), ("name", "string"), ("endpoint", "string"), ("chosen", "bool")]))),
+            "add": ("add", ["string", "string"], ("result", ("record", [("id", "u32"), ("name", "string"), ("notes", ("list", "string"))]), "string")),
+            "change": ("change", ["u32", "string"], ("result", ("list", "string"), "string")),
+            "text": ("text", ["u32"], ("result", "string", "string")),
+            "rename": ("rename", ["u32", "string"], ("result", None, "string")),
+            "remove": ("remove", ["u32"], ("result", None, "string")),
+            "choose": ("choose", ["u32"], ("result", None, "string")),
+            "next_key": ("next-key", [], ("result", "string", "string")),
+            "public_key_of": ("public-key-of", ["u32"], "string"),
         },
         "resources": {
         },

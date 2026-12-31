@@ -228,6 +228,9 @@ static void start(struct conn *c) {
   curl_easy_setopt(e, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
   curl_easy_setopt(e, CURLOPT_PROXY, ""); /* (none, whatever the environment says) */
   curl_easy_setopt(e, CURLOPT_NOSIGNAL, 1L);
+  /* (Names are remembered by the Net module, which forgets them when another tunnel takes this one's place; here they
+     would outlast it.) */
+  curl_easy_setopt(e, CURLOPT_DNS_CACHE_TIMEOUT, 0L);
   curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 60L);
   curl_easy_setopt(e, CURLOPT_HEADERFUNCTION, on_header);
   curl_easy_setopt(e, CURLOPT_HEADERDATA, c);
