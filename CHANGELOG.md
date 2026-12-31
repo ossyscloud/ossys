@@ -39,6 +39,7 @@ Not yet released. This section is not shown on the public page.
 - If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
 - WebDog keeps up better on pages that change all the time, such as YouTube's lists and news sites: a change works out again only the styles it can touch. Amazon's front page and BBC News no longer close it.
 - Video on YouTube's full page plays much more smoothly in WebDog on a display that Windows or macOS scales up, as most laptops' are.
+- WebDog uses far less of the processor on pages with SVG pictures in them, as most sites with icons have: YouTube's full page, for one.
 
 ## 1.6 (30 to 31 December 2026)
 
