@@ -10,6 +10,8 @@ Not yet released. This section is not shown on the public page.
 
 - OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
 - Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
+- Models inside OSSys read a text about three to four times as fast on AMD graphics cards. `ask --compare` measures several ways of reading on yours, as a table to copy.
+- Models inside OSSys write faster on every graphics card. `ask --times` shows where the time goes, as a table to copy.
 - On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
 - Programs read large files about one and a half times as fast, so large models load sooner.
 - A folder's window can change to each folder's own size as you go from one to another in it: "Resize the window to each directory's own size", in Configure's Filer section.

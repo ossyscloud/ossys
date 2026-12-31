@@ -30,6 +30,8 @@ and ask says so; with any of -m, --processor and --card, one inside OSSys does.
                 and by the graphics card
   --times       where the time goes by the graphics card: a table to copy, with no
                 name of yours in it. It is sent nowhere. About a minute
+  --compare     times several ways of reading by the graphics card: a table to copy,
+                as --times. One to four minutes
 """
 import argparse
 import json
@@ -339,13 +341,47 @@ def times(model, threads, own):
     return 0
 
 
+def compare(model, threads):
+    """Prints how fast this card is in each of the ways llama.cpp here can multiply (ADR 0202): by itself, and with the model if it is here."""
+    info = card_info()
+    if why := no_card(info):
+        fail(why)
+    print("(one to four minutes; close busy programs first)", file=sys.stderr, flush=True)
+    browser = re.search(r"^browser: (.*)$", info, re.M)
+    print(f"card: {card_name(info) or 'not named'}; {browser[1] if browser else ''}", flush=True)
+    done = subprocess.run(["/usr/bin/llama-talk", "--compare"], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=environment(True, option("system.power")))
+    if done.returncode:
+        fail(f"the graphics card failed: {failure(done.stderr) or 'it stopped'}")
+    if not os.path.exists(model):
+        print("(ask --get, and then this again, would try them with a model too.)")
+        return 0
+    text = (__doc__ + open(__file__, encoding="utf-8").read())[:6000]
+    talk, first, way = Talk(model, True, option("system.power"), threads), None, 0
+    try:
+        talk.line()
+        print(f"\n{os.path.basename(model).removesuffix('.gguf'):<22}{'read a second':>14}   words as with way 0")
+        while True:
+            talk.write({"way": way})
+            if not (name := talk.line()["way"]):
+                return 0
+            talk.write({"measure": {"text": text, "question": QUESTION, "tokens": 512, "seconds": 10, "follow": first or []}})
+            got = talk.line()["measured"]
+            first = first or got["wrote"]
+            print(f"{way:<3}{name:<19}{got['read']:>14.1f}   {sum(g == 0 for g in got['gaps'])} of {len(got['gaps'])}, at worst {max(got['gaps'], default=0):.2f} apart", flush=True)
+            way += 1
+    except Broken as e:
+        fail(f"the graphics card failed: {e}")
+    finally:
+        talk.close()
+
+
 def main():
     parser = argparse.ArgumentParser(prog="ask", usage=__doc__, add_help=False)
     parser.add_argument("words", nargs="*")
     parser.add_argument("-f", action="append", default=[])
     parser.add_argument("-m")
     parser.add_argument("-t", type=int, default=threads())
-    for flag in ("--get", "--remove", "--processor", "--card", "--speed", "--times", "--help"):
+    for flag in ("--get", "--remove", "--processor", "--card", "--speed", "--times", "--compare", "--help"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("-h", action="store_true", dest="help")
     args = parser.parse_args()
@@ -372,6 +408,8 @@ def main():
                 texts.append(file.read())
     except OSError as e:
         fail(f"{e.filename}: {e.strerror}")
+    if args.compare:
+        return compare(model, args.t)
     if not (args.f or args.get or args.speed or args.times or sys.stdin.isatty()):
         texts.append(sys.stdin.read())
     prompt = "\n\n".join(t for t in [" ".join(args.words), *texts] if t.strip())

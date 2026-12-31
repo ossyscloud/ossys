@@ -11,6 +11,9 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
   carried to a newer llama.cpp whole: it is the part from "=== The 16-bit range" on. Other products keep their shaders;
 - a file may be larger than a program's own 4 GB where a card holds its tables (ADR 0197): places and sizes in it are 64-bit, and a table
   over 64 MiB is read and sent in pieces, not whole. The part from "=== Models larger" on, by itself too.
+- the WebGPU back end reads and writes faster (ADR 0202): other shaders for a quantized table times many columns, chosen by the
+  card's maker or by ggml_backend_webgpu_way; bind groups kept (after llama.cpp's pull request 33955, MIT), parameters written only where
+  they changed, a graph used again not encoded again, and one wait for a result, not two. The part from "=== A graph used again" on.
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -81,7 +81,11 @@
@@ -703,3 +706,795 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
  
      std::string desc_str;
  
+=== A graph used again, and reading on other cards ===
+--- a/ggml/include/ggml-webgpu.h
++++ b/ggml/include/ggml-webgpu.h
+@@ -14,6 +14,10 @@ GGML_BACKEND_API ggml_backend_t ggml_backend_webgpu_init(void);
+ 
+ GGML_BACKEND_API ggml_backend_reg_t ggml_backend_webgpu_reg(void);
+ 
++// OSSys: the way of multiplying a quantized matrix by many columns from now on, or with -1 the one for
++// the card's maker again; its name, or NULL if there is none of that number
++GGML_BACKEND_API const char * ggml_backend_webgpu_way(int way);
++
+ #ifdef  __cplusplus
+ }
+ #endif
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -60,6 +60,38 @@
+ // default size for reg-tile matrix multiplication
+ #define WEBGPU_MUL_MAT_WG_SIZE 256
+ 
++// OSSys: ways to multiply a quantized matrix by many columns (mul_mat_runs.wgsl), to choose from by the card. The first is
++// upstream's mul_mat_reg_tile.wgsl. ggml_backend_webgpu_way chooses one for a comparison.
++struct ggml_webgpu_way {
++    const char * name;
++    bool         f32;
++    bool         ints;
++    uint32_t     tile_n;
++    uint32_t     tile_k;
++};
++static const ggml_webgpu_way ggml_webgpu_ways[] = {
++    { "llama.cpp's own",      false, false, 4, 32 },
++    { "runs",                 false, false, 4, 32 },
++    { "runs, 32-bit",         true,  false, 4, 32 },
++    { "runs, 8 columns",      false, false, 8, 32 },
++    { "runs, 64 long",        false, false, 4, 64 },
++    { "integers",             false, true,  4, 32 },
++    { "integers, 8 columns",  false, true,  8, 32 },
++    { "integers, 64 long",    false, true,  4, 64 },
++    { "runs, 8, 32-bit",      true,  false, 8, 32 },
++    { "runs, 8, 64 long",     false, false, 8, 64 },
++    { "integers, 8, 64 long", false, true,  8, 64 },
++};
++#define GGML_WEBGPU_WAYS ((int) (sizeof(ggml_webgpu_ways) / sizeof(ggml_webgpu_ways[0])))
++inline int & ggml_webgpu_way_chosen() {
++    static int way = -1; // by the card's maker
++    return way;
++}
++// (Only where it was measured: ADR 0202. `ask --compare` measures.)
++inline int ggml_webgpu_way_for(const std::string & vendor) {
++    return ggml_webgpu_way_chosen() >= 0 ? ggml_webgpu_way_chosen() : vendor == "amd" ? 6 : 0;
++}
++
+ // Same hash combine function as in boost
+ template <typename T> inline void ggml_webgpu_hash_combine(size_t & seed, const T & value) {
+     seed ^= std::hash<T>{}(value) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+@@ -1091,11 +1123,12 @@ struct ggml_webgpu_mul_mat_pipeline_key {
+     int       use_subgroup_matrix;
+     bool      src_overlap;
+     bool      src1_f32;
++    int       way;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+-               src1_f32 == other.src1_f32;
++               src1_f32 == other.src1_f32 && way == other.way;
+     }
+ };
+ 
+@@ -1108,6 +1141,7 @@ struct ggml_webgpu_mul_mat_pipeline_key_hash {
+         ggml_webgpu_hash_combine(seed, key.use_subgroup_matrix);
+         ggml_webgpu_hash_combine(seed, key.src_overlap);
+         ggml_webgpu_hash_combine(seed, key.src1_f32);
++        ggml_webgpu_hash_combine(seed, key.way);
+         return seed;
+     }
+ };
+@@ -2556,10 +2590,49 @@ class ggml_webgpu_shader_lib {
+         key.use_subgroup_matrix = context.supports_subgroup_matrix && !key.src1_f32;
+         key.src_overlap         = src_overlap;
+ 
++        const ggml_type t = context.src0->type;
++        const int       w = ggml_webgpu_way_for(context.vendor);
++        if (!key.use_subgroup_matrix && !src_overlap && context.src1->type == GGML_TYPE_F32 &&
++            (t == GGML_TYPE_Q4_0 || t == GGML_TYPE_Q4_K || t == GGML_TYPE_Q5_K || t == GGML_TYPE_Q6_K) && w > 0 &&
++            w < GGML_WEBGPU_WAYS && context.supports_dot_product) {
++            key.way = w;
++        }
++
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+             return it->second;
+         }
++        if (key.way) {
++            const ggml_webgpu_way &  way  = ggml_webgpu_ways[key.way];
++            std::string              type = ggml_type_name(t);
++            std::transform(type.begin(), type.end(), type.begin(), ::toupper);
++            std::vector<std::string> defines = {
++                "RUNS_" + type, "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
++                "TILE_N=" + std::to_string(way.tile_n) + "u", "TILE_K=" + std::to_string(way.tile_k) + "u",
++                std::string("ROW_ELEM=") + (way.f32 ? "f32" : "f16"),
++                std::string("COL_ELEM=") + (way.f32 || key.src1_f32 ? "f32" : "f16"),
++            };
++            if (way.tile_n == 8) {
++                defines.push_back("COLUMNS_8");
++            }
++            if (way.ints) {
++                defines.push_back("INTS");
++                defines.push_back(t == GGML_TYPE_Q6_K ? "SPAN=1u" : "SPAN=2u");
++            }
++            auto decisions       = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
++            decisions->tile_k    = way.tile_k;
++            decisions->tile_m    = 4;
++            decisions->tile_n    = way.tile_n;
++            decisions->wg_size_m = 8;
++            decisions->wg_size_n = 8;
++            decisions->wg_size   = 64;
++            webgpu_pipeline pipeline = ggml_webgpu_create_pipeline(
++                device, preprocessor.preprocess(wgsl_mul_mat_runs, defines),
++                "mul_mat_runs_" + std::to_string(key.way) + (key.src1_f32 ? "_src1_f32_" : "_") + ggml_type_name(t));
++            pipeline.context            = decisions;
++            mul_mat_fast_pipelines[key] = pipeline;
++            return pipeline;
++        }
+ 
+         const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
+         std::vector<std::string> defines;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -29,6 +29,7 @@
+ #include <mutex>
+ #include <optional>
+ #include <string>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -88,6 +89,8 @@ static inline uint32_t ggml_webgpu_u32_from_f32(float value) {
+ 
+ #define WEBGPU_DEFAULT_COMMAND_SUBMIT_BATCH_SIZE 64u
+ #define WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN      10u
++#define WEBGPU_PARAM_REGIONS                     32u   // batches of a graph whose parameters are kept apart
++#define WEBGPU_MAX_KEPT_BIND_GROUPS              8192u
+ #define WEBGPU_RUNTIME_WAIT_TIMEOUT_MS           30000u
+ #define WEBGPU_RUNTIME_WAIT_TIMEOUT_NS           (WEBGPU_RUNTIME_WAIT_TIMEOUT_MS * 1e6)
+ #define WEBGPU_PARAMS_BUF_SIZE_BYTES             256  // enough for 64 parameters
+@@ -114,15 +117,27 @@ static void ggml_webgpu_create_buffer(wgpu::Device &    device,
+                                       wgpu::BufferUsage usage,
+                                       const char *      label);
+ 
++// OSSys: counts the buffers made and freed. A bind group kept from before is not used again.
++static std::atomic<uint64_t> ggml_webgpu_buffer_generation{ 0 };
++
+ // Slot-based parameter arena for compute graph encoding. Each encoded kernel
+ // gets a unique uniform-buffer slice within the current batch, and the slot
+ // cursor is reset immediately after that batch is submitted.
++// OSSys: each batch of a graph has a region of its own, so that the next graph like it finds its parameters there: what is
++// the same is not written again, and the rest goes in one write before the batch is submitted.
+ struct webgpu_param_arena {
+     wgpu::Buffer buffer;
+     size_t       slot_stride = 0;
+     size_t       slot_size   = 0;
+     uint32_t     slot_count  = 0;
+     uint32_t     next_slot   = 0;
++    uint32_t     region      = 0;
++    uint64_t     changes     = 0; // counts what was written
++    size_t       dirty_from  = SIZE_MAX;
++    size_t       dirty_to    = 0;
++
++    std::vector<uint8_t> content; // of the buffer, once what is dirty has been written
++    std::vector<bool>    known;   // whether a slot has been written at all
+ 
+     void init(wgpu::Device device, size_t slot_size, uint32_t slot_count, size_t alignment) {
+         this->slot_stride = ROUNDUP_POW2(slot_size, alignment);
+@@ -130,7 +145,9 @@ struct webgpu_param_arena {
+         this->slot_count  = slot_count;
+         this->next_slot   = 0;
+ 
+-        ggml_webgpu_create_buffer(device, buffer, this->slot_stride * slot_count,
++        content.resize(this->slot_stride * slot_count * WEBGPU_PARAM_REGIONS);
++        known.resize(slot_count * WEBGPU_PARAM_REGIONS);
++        ggml_webgpu_create_buffer(device, buffer, content.size(),
+                                   wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform, "ggml_webgpu_param_arena");
+     }
+ 
+@@ -140,10 +157,38 @@ struct webgpu_param_arena {
+             GGML_ABORT("ggml_webgpu: parameter arena exhausted while encoding a batch");
+         }
+ 
+-        return slot_stride * next_slot++;
++        return slot_stride * (region * slot_count + next_slot++);
++    }
++
++    void put(size_t offset, const void * data, size_t size) {
++        const size_t slot = offset / slot_stride;
++        if (known[slot] && std::memcmp(content.data() + offset, data, size) == 0) {
++            return;
++        }
++        known[slot] = true;
++        std::memcpy(content.data() + offset, data, size);
++        dirty_from = std::min(dirty_from, offset);
++        dirty_to   = std::max(dirty_to, offset + size);
++        changes++;
++    }
++
++    void flush(wgpu::Queue & queue) {
++        if (dirty_to > dirty_from) {
++            queue.WriteBuffer(buffer, dirty_from, content.data() + dirty_from, dirty_to - dirty_from);
++        }
++        dirty_from = SIZE_MAX;
++        dirty_to   = 0;
+     }
+ 
+-    void reset() { next_slot = 0; }
++    void next_batch() {
++        next_slot = 0;
++        region    = (region + 1) % WEBGPU_PARAM_REGIONS;
++    }
++
++    void reset() {
++        next_slot = 0;
++        region    = 0;
++    }
+ 
+     void cleanup() {
+         if (buffer) {
+@@ -254,6 +299,20 @@ struct webgpu_global_context_struct {
+ 
+ typedef std::shared_ptr<webgpu_global_context_struct> webgpu_global_context;
+ 
++// OSSys: the commands of the last graph. A graph used again (its uid is the same, as for the CUDA back end) is not encoded again.
++struct webgpu_kept_command {
++    wgpu::ComputePipeline pipeline;
++    wgpu::BindGroup       group;
++    uint32_t              x, y;
++};
++
++struct webgpu_kept_graph {
++    uint64_t                                      uid        = 0;
++    uint64_t                                      generation = 0;
++    uint64_t                                      changes    = 0;
++    std::vector<std::vector<webgpu_kept_command>> batches;
++};
++
+ // All the base objects needed to run operations on a WebGPU device
+ struct webgpu_context_struct {
+     // Points to global instances owned by ggml_backend_webgpu_reg_context
+@@ -268,6 +327,10 @@ struct webgpu_context_struct {
+     wgpu::ComputePassEncoder active_compute_pass;
+     bool                     batch_compute_passes = true;
+ 
++    std::unordered_map<std::string, wgpu::BindGroup> kept_groups;
++    uint64_t                                         kept_generation = 0;
++    webgpu_kept_graph                                kept_graph;
++
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     // Profiling: per-shader GPU time in ms
+     std::unordered_map<std::string, double> shader_gpu_time_ms;
+@@ -369,6 +432,7 @@ static void ggml_webgpu_create_buffer(wgpu::Device &    device,
+                                       size_t            size,
+                                       wgpu::BufferUsage usage,
+                                       const char *      label) {
++    ggml_webgpu_buffer_generation++;
+     wgpu::BufferDescriptor buffer_desc;
+     buffer_desc.size             = size;
+     buffer_desc.usage            = usage;
+@@ -571,6 +635,7 @@ static void ggml_backend_webgpu_submit_commands(webgpu_context &          ctx,
+         num_inflight_batches = 0;
+     }
+ 
++    ctx->param_arena.flush(ctx->global_ctx->queue);
+     ctx->global_ctx->queue.Submit(1, &commands);
+     num_inflight_batches++;
+ }
+@@ -591,6 +656,36 @@ static void ggml_backend_webgpu_debug(webgpu_global_context & ctx) {
+ }
+ #endif
+ 
++// OSSys: a graph like the last one asks for the same bind groups. (After llama.cpp's pull request 33955, by its author; MIT.)
++static wgpu::BindGroup ggml_webgpu_bind_group(webgpu_context &                          ctx,
++                                              const webgpu_pipeline &                   pipeline,
++                                              const std::vector<wgpu::BindGroupEntry> & entries) {
++    const uint64_t generation = ggml_webgpu_buffer_generation;
++    if (ctx->kept_generation != generation || ctx->kept_groups.size() >= WEBGPU_MAX_KEPT_BIND_GROUPS) {
++        ctx->kept_groups.clear();
++        ctx->kept_generation = generation;
++    }
++    std::string key;
++    const auto  add = [&key](const auto & value) { key.append((const char *) &value, sizeof(value)); };
++    add(pipeline.pipeline.Get());
++    for (const wgpu::BindGroupEntry & entry : entries) {
++        add(entry.binding);
++        add(entry.buffer.Get());
++        add(entry.offset);
++        add(entry.size);
++    }
++    wgpu::BindGroup & group = ctx->kept_groups[key];
++    if (!group) {
++        wgpu::BindGroupDescriptor desc;
++        desc.layout     = pipeline.pipeline.GetBindGroupLayout(0);
++        desc.entryCount = entries.size();
++        desc.entries    = entries.data();
++        desc.label      = pipeline.name.c_str();
++        group           = ctx->global_ctx->device.CreateBindGroup(&desc);
++    }
++    return group;
++}
++
+ static webgpu_encoded_op ggml_backend_webgpu_build_multi(webgpu_context &                          ctx,
+                                                          const std::vector<webgpu_dispatch_desc> & dispatches) {
+     webgpu_encoded_op            result = {};
+@@ -608,18 +703,13 @@ static webgpu_encoded_op ggml_backend_webgpu_build_multi(webgpu_context &
+         entries.push_back(ggml_webgpu_make_bind_group_entry(params_binding_num, ctx->param_arena.buffer, param_offset,
+                                                             ctx->param_arena.slot_size));
+ 
+-        wgpu::BindGroupDescriptor bind_group_desc;
+-        bind_group_desc.layout     = dispatch.pipeline.pipeline.GetBindGroupLayout(0);
+-        bind_group_desc.entryCount = entries.size();
+-        bind_group_desc.entries    = entries.data();
+-        bind_group_desc.label      = dispatch.pipeline.name.c_str();
+-        bind_groups.push_back(ctx->global_ctx->device.CreateBindGroup(&bind_group_desc));
++        bind_groups.push_back(ggml_webgpu_bind_group(ctx, dispatch.pipeline, entries));
+         param_offsets.push_back(param_offset);
+     }
+ 
+     for (size_t i = 0; i < param_offsets.size(); i++) {
+-        ctx->global_ctx->queue.WriteBuffer(ctx->param_arena.buffer, param_offsets[i], dispatches[i].params.data(),
+-                                           dispatches[i].params.size() * sizeof(uint32_t));
++        ctx->param_arena.put(param_offsets[i], dispatches[i].params.data(),
++                             dispatches[i].params.size() * sizeof(uint32_t));
+     }
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+@@ -650,6 +740,8 @@ static webgpu_encoded_op ggml_backend_webgpu_build_multi(webgpu_context &
+             ctx->active_compute_pass.SetBindGroup(0, bind_groups[i]);
+             ctx->active_compute_pass.DispatchWorkgroups(dispatches[i].workgroups.first, dispatches[i].workgroups.second,
+                                                         1);
++            ctx->kept_graph.batches.back().push_back({ dispatches[i].pipeline.pipeline, bind_groups[i],
++                                                       dispatches[i].workgroups.first, dispatches[i].workgroups.second });
+         } else {
+             wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass();
+             pass.SetPipeline(dispatches[i].pipeline.pipeline);
+@@ -4100,6 +4192,29 @@ static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, str
+     std::vector<std::string> profile_pipeline_names;
+ #endif
+ 
++    webgpu_kept_graph & kept = ctx->kept_graph;
++    if (cgraph->uid != 0 && kept.uid == cgraph->uid && kept.generation == ggml_webgpu_buffer_generation &&
++        kept.changes == ctx->param_arena.changes) {
++        for (const auto & batch : kept.batches) {
++            wgpu::CommandEncoder     encoder = ctx->global_ctx->device.CreateCommandEncoder();
++            wgpu::ComputePassEncoder pass    = encoder.BeginComputePass();
++            WGPUComputePipeline      last    = nullptr;
++            for (const webgpu_kept_command & c : batch) {
++                if (c.pipeline.Get() != last) {
++                    pass.SetPipeline(c.pipeline);
++                    last = c.pipeline.Get();
++                }
++                pass.SetBindGroup(0, c.group);
++                pass.DispatchWorkgroups(c.x, c.y, 1);
++            }
++            pass.End();
++            ggml_backend_webgpu_submit_commands(ctx, encoder.Finish(), num_inflight_batches);
++        }
++        return GGML_STATUS_SUCCESS;
++    }
++    kept.uid = 0;
++    kept.batches.assign(1, {});
++
+     ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+     if (ctx->batch_compute_passes) {
+         ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+@@ -4131,7 +4246,8 @@ static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, str
+             if (ctx->batch_compute_passes) {
+                 ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+             }
+-            ctx->param_arena.reset();
++            ctx->param_arena.next_batch();
++            kept.batches.emplace_back();
+             commands.clear();
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+             // flush before the next batch can overflow the QuerySet
+@@ -4157,10 +4273,17 @@ static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, str
+     if (num_batched_kernels > 0) {
+         wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+         ggml_backend_webgpu_submit_commands(ctx, batch_commands, num_inflight_batches);
+-        ctx->param_arena.reset();
+         commands.clear();
++    } else {
++        kept.batches.pop_back();
+     }
++    ctx->param_arena.reset();
+     ctx->active_command_encoder = nullptr;
++    if (ctx->batch_compute_passes && kept.batches.size() <= WEBGPU_PARAM_REGIONS) {
++        kept.uid        = cgraph->uid;
++        kept.generation = ggml_webgpu_buffer_generation;
++        kept.changes    = ctx->param_arena.changes;
++    }
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+@@ -4259,11 +4382,21 @@ static void ggml_backend_webgpu_synchronize(ggml_backend_t backend) {
+     ggml_backend_webgpu_wait_queue(backend_ctx->webgpu_ctx->global_ctx);
+ }
+ 
++// OSSys: without this the queue is waited for, and then the copy that is read. The queue keeps its order, so the copy's wait is enough.
++static void ggml_backend_webgpu_get_tensor_async(ggml_backend_t      backend,
++                                                 const ggml_tensor * tensor,
++                                                 void *              data,
++                                                 size_t              offset,
++                                                 size_t              size) {
++    GGML_UNUSED(backend);
++    ggml_backend_tensor_get(tensor, data, offset, size);
++}
++
+ static ggml_backend_i ggml_backend_webgpu_i = {
+     /* .get_name                = */ ggml_backend_webgpu_name,
+     /* .free                    = */ ggml_backend_webgpu_free,
+     /* .set_tensor_async        = */ ggml_backend_webgpu_set_tensor_async,
+-    /* .get_tensor_async        = */ NULL,
++    /* .get_tensor_async        = */ ggml_backend_webgpu_get_tensor_async,
+     /* .set_tensor_2d_async     = */ NULL,
+     /* .get_tensor_2d_async     = */ NULL,
+     /* .cpy_tensor_async        = */ NULL,
+@@ -4283,6 +4416,7 @@ static ggml_backend_i ggml_backend_webgpu_i = {
+ /* GGML Backend Buffer Interface */
+ 
+ static void ggml_backend_webgpu_buffer_free_buffer(ggml_backend_buffer_t buffer) {
++    ggml_webgpu_buffer_generation++;
+     ggml_backend_webgpu_buffer_context * ctx = static_cast<ggml_backend_webgpu_buffer_context *>(buffer->context);
+     if (ctx != nullptr && ctx->buffer != nullptr) {
+         ctx->buffer.Destroy();
+@@ -5764,4 +5898,13 @@ ggml_backend_t ggml_backend_webgpu_init(void) {
+     return ggml_backend_webgpu_backend_init(dev, nullptr);
+ }
+ 
++const char * ggml_backend_webgpu_way(int way) {
++    if (way < -1 || way >= GGML_WEBGPU_WAYS) {
++        return nullptr;
++    }
++    ggml_webgpu_way_chosen() = way;
++    ggml_webgpu_buffer_generation++; // (so that no graph kept with the other way is used)
++    return way < 0 ? "by the card" : ggml_webgpu_ways[way].name;
++}
++
+ GGML_BACKEND_DL_IMPL(ggml_backend_webgpu_reg)
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_runs.wgsl
+@@ -0,0 +1,343 @@
++// OSSys: the product of a quantized matrix (Q4_0, Q4_K, Q5_K, Q6_K) and many columns, as mul_mat_reg_tile.wgsl, but
++// - a run of 16 values is unpacked at a time, so that its block's scales are read once for 16 values and not for 4;
++// - shared memory is read by four values, and a tile's sums are named, not in an array that is indexed;
++// - with INTS both sides are multiplied as 8-bit integers (the columns rounded to 8 bits a run, as the products of a single
++//   column and the processor's have them).
++// ROW_ELEM and COL_ELEM (without INTS) are the types in shared memory. The parameters and bindings are mul_mat_reg_tile's.
++enable f16;
++requires packed_4x8_integer_dot_product;
++
++struct MulMatParams {
++    offset_src0: u32,
++    offset_src1: u32,
++    offset_dst: u32,
++    m: u32,
++    n: u32,
++    k: u32,
++    stride_01: u32,
++    stride_11: u32,
++    stride_02: u32,
++    stride_12: u32,
++    stride_03: u32,
++    stride_13: u32,
++    bs02: u32,
++    bs03: u32,
++    broadcast2: u32,
++    broadcast3: u32
++};
++
++@group(0) @binding(0) var<storage, read_write> src0: array<u32>;
++@group(0) @binding(1) var<storage, read_write> src1: array<f32>;
++@group(0) @binding(2) var<storage, read_write> dst: array<f32>;
++@group(0) @binding(3) var<uniform> params: MulMatParams;
++
++const THREADS = WORKGROUP_SIZE_M * WORKGROUP_SIZE_N;
++const ROWS = WORKGROUP_SIZE_M * 4u;
++const COLS = WORKGROUP_SIZE_N * TILE_N;
++const RUNS = TILE_K / 16u;            // in a row of the tile
++const ROW_JOBS = ROWS * RUNS;
++
++// 16 values: value = scale * whole number + base. The whole numbers are bytes, 0 to 63.
++struct Run {
++    q: vec4<u32>,
++    scale: f32,
++    base: f32,
++};
++
++// 16 bytes from a place that is even
++fn load16(at: u32) -> vec4<u32> {
++    let w = at / 4u;
++    let v = vec4<u32>(src0[w], src0[w + 1u], src0[w + 2u], src0[w + 3u]);
++    if ((at & 2u) == 0u) {
++        return v;
++    }
++    return (v >> vec4<u32>(16u)) | (vec4<u32>(v.yzw, src0[w + 4u]) << vec4<u32>(16u));
++}
++
++fn load_half(at: u32) -> f32 {
++    return unpack2x16float(src0[at / 4u] >> ((at & 2u) * 8u)).x;
++}
++
++#ifdef RUNS_Q4_0
++const BLOCK = 32u;
++fn unpack(block: u32, r: u32) -> Run {
++    let at = block * 18u;
++    let d  = load_half(at);
++    return Run((load16(at + 2u) >> vec4<u32>(4u * r)) & vec4<u32>(0x0f0f0f0fu), d, -8.0 * d);
++}
++#endif
++
++#if defined(RUNS_Q4_K) || defined(RUNS_Q5_K)
++const BLOCK = 256u;
++// the scale and the minimum of 32 values, 6 bits each
++fn scales(at: u32, s: u32) -> vec2<f32> {
++    let dm = unpack2x16float(src0[at / 4u]);
++    let i  = 8u * (s & 3u);
++    let lo = src0[at / 4u + 1u] >> i;
++    let mi = src0[at / 4u + 2u] >> i;
++    var v  = vec2<u32>(lo & 63u, mi & 63u);
++    if (s >= 4u) {
++        let hi = src0[at / 4u + 3u] >> i;
++        v = vec2<u32>((hi & 15u) | ((lo >> 2u) & 48u), ((hi >> 4u) & 15u) | ((mi >> 2u) & 48u));
++    }
++    return vec2<f32>(dm.x * f32(v.x), -dm.y * f32(v.y));
++}
++fn unpack(block: u32, r: u32) -> Run {
++    let s = r / 2u;
++#ifdef RUNS_Q4_K
++    let at = block * 144u;
++    let q  = (load16(at + 16u + 32u * (r / 4u) + 16u * (r & 1u)) >> vec4<u32>(4u * (s & 1u))) & vec4<u32>(0x0f0f0f0fu);
++#else
++    let at = block * 176u;
++    let lo = (load16(at + 48u + 32u * (r / 4u) + 16u * (r & 1u)) >> vec4<u32>(4u * (s & 1u))) & vec4<u32>(0x0f0f0f0fu);
++    let q  = lo | (((load16(at + 16u + 16u * (r & 1u)) >> vec4<u32>(s)) & vec4<u32>(0x01010101u)) << vec4<u32>(4u));
++#endif
++    let v = scales(at, s);
++    return Run(q, v.x, v.y);
++}
++#endif
++
++#ifdef RUNS_Q6_K
++const BLOCK = 256u;
++fn unpack(block: u32, r: u32) -> Run {
++    let at = block * 210u;
++    let lo = (load16(at + 64u * (r / 8u) + 16u * (r & 3u)) >> vec4<u32>(4u * ((r / 4u) & 1u))) & vec4<u32>(0x0f0f0f0fu);
++    let hi = (load16(at + 128u + 32u * (r / 8u) + 16u * (r & 1u)) >> vec4<u32>(2u * ((r / 2u) & 3u))) & vec4<u32>(0x03030303u);
++    let sc = at + 192u + r;
++    let d  = load_half(at + 208u) * f32(bitcast<i32>((src0[sc / 4u] >> (8u * (sc & 3u))) << 24u) >> 24u);
++    return Run(lo | (hi << vec4<u32>(4u)), d, -32.0 * d);
++}
++#endif
++
++#ifdef INTS
++// SPAN: how many runs of a row have one scale; the columns are rounded by as many
++const COL_RUNS = RUNS / SPAN;
++const COL_JOBS = COLS * COL_RUNS;
++var<workgroup> row_q: array<vec4<u32>, ROWS * RUNS>;
++var<workgroup> row_s: array<vec2<f32>, ROWS * COL_RUNS>;
++var<workgroup> col_q: array<vec4<u32>, COLS * RUNS>;
++var<workgroup> col_s: array<vec2<f32>, COLS * COL_RUNS>; // the scale, and the sum of the rounded values
++#else
++const COL_JOBS = COLS * TILE_K / 4u;
++var<workgroup> row_v: array<vec4<ROW_ELEM>, ROWS * TILE_K / 4u>;
++var<workgroup> col_v: array<vec4<COL_ELEM>, COLS * TILE_K / 4u>;
++#endif
++
++fn do_row_job(job: u32, first: u32, offset_m: u32, k_outer: u32) {
++    let row = job / RUNS;
++    let r   = job % RUNS;
++    let k   = k_outer + 16u * r;
++    if (offset_m + row >= params.m || k >= params.k) {
++        return;
++    }
++    let v = unpack(first + (offset_m + row) * params.stride_01 + k / BLOCK, (k % BLOCK) / 16u);
++#ifdef INTS
++    row_q[job] = v.q;
++    if (r % SPAN == 0u) {
++        row_s[row * COL_RUNS + r / SPAN] = vec2<f32>(v.scale, v.base);
++    }
++#else
++    for (var i = 0u; i < 4u; i++) {
++        row_v[job * 4u + i] = vec4<ROW_ELEM>(vec4<f32>(unpack4xU8(v.q[i])) * v.scale + v.base);
++    }
++#endif
++}
++
++fn do_col_job(job: u32, first: u32, offset_n: u32, k_outer: u32) {
++#ifdef INTS
++    let col = job / COL_RUNS;
++    let r   = job % COL_RUNS;
++    let k   = k_outer + 16u * SPAN * r;
++#else
++    let col = job / (TILE_K / 4u);
++    let k   = k_outer + 4u * (job % (TILE_K / 4u));
++#endif
++    if (offset_n + col >= params.n || k >= params.k) {
++        return;
++    }
++    let at = first + (offset_n + col) * params.stride_11 + k;
++#ifdef INTS
++    var x: array<vec4<f32>, 4u * SPAN>;
++    var most = vec4<f32>(0.0);
++    for (var i = 0u; i < 4u * SPAN; i++) {
++        let a = at + 4u * i;
++        x[i]  = vec4<f32>(src1[a], src1[a + 1u], src1[a + 2u], src1[a + 3u]);
++        most  = max(most, abs(x[i]));
++    }
++    let top   = max(max(most.x, most.y), max(most.z, most.w));
++    let scale = top / 127.0;
++    let by    = select(0.0, 127.0 / top, top > 1e-30);
++    var sum   = 0i;
++    for (var h = 0u; h < SPAN; h++) {
++        var q: vec4<u32>;
++        for (var i = 0u; i < 4u; i++) {
++            q[i] = pack4xI8(vec4<i32>(round(x[4u * h + i] * by)));
++            sum += dot4I8Packed(q[i], 0x01010101u);
++        }
++        col_q[(col * COL_RUNS + r) * SPAN + h] = q;
++    }
++    col_s[job] = vec2<f32>(scale, scale * f32(sum));
++#else
++    col_v[job] = vec4<COL_ELEM>(vec4<f32>(src1[at], src1[at + 1u], src1[at + 2u], src1[at + 3u]));
++#endif
++}
++
++fn store(v: vec4<f32>, m: u32, n: u32, to: u32) {
++    if (n < params.n) {
++        for (var i = 0u; i < 4u; i++) {
++            if (m + i < params.m) {
++                dst[to + n * params.m + m + i] = v[i];
++            }
++        }
++    }
++}
++
++#ifdef INTS
++fn run_dot(a: vec4<u32>, b: vec4<u32>) -> i32 {
++    return dot4I8Packed(a.x, b.x) + dot4I8Packed(a.y, b.y) + dot4I8Packed(a.z, b.z) + dot4I8Packed(a.w, b.w);
++}
++fn four_rows(a0: vec4<u32>, a1: vec4<u32>, a2: vec4<u32>, a3: vec4<u32>, b: vec4<u32>) -> vec4<i32> {
++    return vec4<i32>(run_dot(a0, b), run_dot(a1, b), run_dot(a2, b), run_dot(a3, b));
++}
++fn add_runs(d: vec4<i32>, scale: vec4<f32>, base: vec4<f32>, c: vec2<f32>) -> vec4<f32> {
++    return scale * (vec4<f32>(d) * c.x) + base * c.y;
++}
++#else
++fn four_rows(a0: vec4<f32>, a1: vec4<f32>, a2: vec4<f32>, a3: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
++    return vec4<f32>(dot(a0, b), dot(a1, b), dot(a2, b), dot(a3, b));
++}
++#endif
++
++@compute @workgroup_size(THREADS)
++fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
++        @builtin(local_invocation_id) local_id: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let thread  = local_id.x;
++    let local_m = thread % WORKGROUP_SIZE_M;
++    let local_n = thread / WORKGROUP_SIZE_M;
++
++    let wg_n_count = (params.n + COLS - 1u) / COLS;
++    let wg_m_count = (params.m + ROWS - 1u) / ROWS;
++    let wg_linear  = wg_id.y * num_wg.x + wg_id.x;
++    let batch      = wg_linear / (wg_m_count * wg_n_count);
++    if (batch >= params.bs02 * params.broadcast2 * params.bs03 * params.broadcast3) {
++        return;
++    }
++    let in_batch = wg_linear % (wg_m_count * wg_n_count);
++    let offset_m = (in_batch % wg_m_count) * ROWS;
++    let offset_n = (in_batch / wg_m_count) * COLS;
++
++    let dst3_idx = batch / (params.bs02 * params.broadcast2);
++    let dst2_idx = batch % (params.bs02 * params.broadcast2);
++    let first0   = params.offset_src0 + dst3_idx / params.broadcast3 * params.stride_03 + dst2_idx / params.broadcast2 * params.stride_02;
++    let first1   = params.offset_src1 + dst3_idx * params.stride_13 + dst2_idx * params.stride_12;
++
++    var s0 = vec4<f32>(0.0);
++    var s1 = vec4<f32>(0.0);
++    var s2 = vec4<f32>(0.0);
++    var s3 = vec4<f32>(0.0);
++#ifdef COLUMNS_8
++    var s4 = vec4<f32>(0.0);
++    var s5 = vec4<f32>(0.0);
++    var s6 = vec4<f32>(0.0);
++    var s7 = vec4<f32>(0.0);
++#endif
++
++    for (var k_outer = 0u; k_outer < params.k; k_outer += TILE_K) {
++        for (var job = thread; job < ROW_JOBS + COL_JOBS; job += THREADS) {
++            if (job < ROW_JOBS) {
++                do_row_job(job, first0, offset_m, k_outer);
++            } else {
++                do_col_job(job - ROW_JOBS, first1, offset_n, k_outer);
++            }
++        }
++        workgroupBarrier();
++
++        let k_end = min(TILE_K, params.k - k_outer);
++#ifdef INTS
++        let row = local_m * 4u * RUNS;
++        let col = local_n * TILE_N * RUNS;
++        let rs  = local_m * 4u * COL_RUNS;
++        let cs  = local_n * TILE_N * COL_RUNS;
++        for (var r = 0u; r < k_end / (16u * SPAN); r++) {
++            let sa    = row_s[rs + r];
++            let sb    = row_s[rs + r + COL_RUNS];
++            let sc    = row_s[rs + r + COL_RUNS * 2u];
++            let sd    = row_s[rs + r + COL_RUNS * 3u];
++            let scale = vec4<f32>(sa.x, sb.x, sc.x, sd.x);
++            let base  = vec4<f32>(sa.y, sb.y, sc.y, sd.y);
++            var d0 = vec4<i32>(0);
++            var d1 = vec4<i32>(0);
++            var d2 = vec4<i32>(0);
++            var d3 = vec4<i32>(0);
++#ifdef COLUMNS_8
++            var d4 = vec4<i32>(0);
++            var d5 = vec4<i32>(0);
++            var d6 = vec4<i32>(0);
++            var d7 = vec4<i32>(0);
++#endif
++            for (var h = 0u; h < SPAN; h++) {
++                let at = r * SPAN + h;
++                let a0 = row_q[row + at + RUNS * 0u];
++                let a1 = row_q[row + at + RUNS * 1u];
++                let a2 = row_q[row + at + RUNS * 2u];
++                let a3 = row_q[row + at + RUNS * 3u];
++                d0 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 0u]);
++                d1 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 1u]);
++                d2 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 2u]);
++                d3 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 3u]);
++#ifdef COLUMNS_8
++                d4 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 4u]);
++                d5 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 5u]);
++                d6 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 6u]);
++                d7 += four_rows(a0, a1, a2, a3, col_q[col + at + RUNS * 7u]);
++#endif
++            }
++            s0 += add_runs(d0, scale, base, col_s[cs + r + COL_RUNS * 0u]);
++            s1 += add_runs(d1, scale, base, col_s[cs + r + COL_RUNS * 1u]);
++            s2 += add_runs(d2, scale, base, col_s[cs + r + COL_RUNS * 2u]);
++            s3 += add_runs(d3, scale, base, col_s[cs + r + COL_RUNS * 3u]);
++#ifdef COLUMNS_8
++            s4 += add_runs(d4, scale, base, col_s[cs + r + COL_RUNS * 4u]);
++            s5 += add_runs(d5, scale, base, col_s[cs + r + COL_RUNS * 5u]);
++            s6 += add_runs(d6, scale, base, col_s[cs + r + COL_RUNS * 6u]);
++            s7 += add_runs(d7, scale, base, col_s[cs + r + COL_RUNS * 7u]);
++#endif
++        }
++#else
++        let row = local_m * TILE_K;
++        let col = local_n * TILE_N * TILE_K / 4u;
++        for (var i = 0u; i < k_end / 4u; i++) {
++            let a0 = vec4<f32>(row_v[row + i + TILE_K / 4u * 0u]);
++            let a1 = vec4<f32>(row_v[row + i + TILE_K / 4u * 1u]);
++            let a2 = vec4<f32>(row_v[row + i + TILE_K / 4u * 2u]);
++            let a3 = vec4<f32>(row_v[row + i + TILE_K / 4u * 3u]);
++            s0 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 0u]));
++            s1 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 1u]));
++            s2 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 2u]));
++            s3 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 3u]));
++#ifdef COLUMNS_8
++            s4 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 4u]));
++            s5 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 5u]));
++            s6 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 6u]));
++            s7 += four_rows(a0, a1, a2, a3, vec4<f32>(col_v[col + i + TILE_K / 4u * 7u]));
++#endif
++        }
++#endif
++        workgroupBarrier();
++    }
++
++    let m0 = offset_m + local_m * 4u;
++    let n0 = offset_n + local_n * TILE_N;
++    let to = params.offset_dst + dst3_idx * params.m * params.n * params.bs02 * params.broadcast2 + dst2_idx * params.m * params.n;
++    store(s0, m0, n0 + 0u, to);
++    store(s1, m0, n0 + 1u, to);
++    store(s2, m0, n0 + 2u, to);
++    store(s3, m0, n0 + 3u, to);
++#ifdef COLUMNS_8
++    store(s4, m0, n0 + 4u, to);
++    store(s5, m0, n0 + 5u, to);
++    store(s6, m0, n0 + 6u, to);
++    store(s7, m0, n0 + 7u, to);
++#endif
++}
