@@ -118,6 +118,9 @@ export function localName(name: string): Uint8Array[] | null {
   return null;
 }
 
+/** A signal that is aborted when either is (`a` alone with no other, or in a browser that cannot join two). */
+export const either = (a: AbortSignal, b: AbortSignal | null): AbortSignal => (b && AbortSignal.any ? AbortSignal.any([a, b]) : a);
+
 /** An error, as the words a person would want. */
 export const ERROR_TEXT: Record<NetError, string> = {
   access: "permission denied", again: "try again", "address-in-use": "address in use", "address-not-available": "address not available",

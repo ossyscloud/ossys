@@ -18,11 +18,14 @@ const SCROLL_BAR = 14;
 /** The system console is never smaller than this: in a smaller browser window the page scrolls instead. */
 const LEAST = { cols: 80, rows: 24 };
 
+/** Where a piece of input came from (screen.ts of the modules has the same, and says what each is). */
+type InputOrigin = "typed" | "pasted" | "other";
+
 export interface TerminalOptions {
   cols: number;
   rows: number;
-  /** What was typed, as UTF-8. */
-  onInput(bytes: Uint8Array): void;
+  /** What was typed, as UTF-8. `origin`: whether the user typed it or pasted it, as far as that is known (ADR 0183). */
+  onInput(bytes: Uint8Array, origin: InputOrigin): void;
   /** The size in characters changed (after `fit`). */
   onSize?(rows: number, cols: number): void;
   /**
@@ -76,7 +79,11 @@ export class TerminalView {
     // style. Its own style sheet, xterm.css, is the page's: terminal.css.)
     routeStyleAttributes();
     withSheetsForStyles(() => this.#term.open(el));
-    this.#term.onData((data) => options.onInput(utf8.encode(data)));
+    this.#term.onData((data) => options.onInput(utf8.encode(data), this.#origin(data)));
+    // (What an input method or an on-screen keyboard writes, the emulator reads from its field a moment after the event.)
+    const soon = () => { this.#writing++; setTimeout(() => setTimeout(() => { this.#writing--; })); };
+    el.addEventListener("compositionend", soon, true);
+    el.addEventListener("keydown", (event) => { if (event.keyCode === 229) soon(); }, true);
     this.#term.onResize(({ rows, cols }) => options.onSize?.(rows, cols));
     // Refresh the text copy once the emulator has finished taking in what was written.
     this.#term.onScroll(() => options.onScroll?.());
@@ -195,7 +202,22 @@ export class TerminalView {
   focus(): void { this.#term.focus(); }
   blur(): void { this.#term.blur(); }
   /** Takes text as if it had been typed. */
-  type(text: string): void { this.#term.input(text, true); }
+  type(text: string, origin: InputOrigin = "typed"): void { this.#as(origin, () => this.#term.input(text, true)); }
+
+  /** Where the input being passed on came from, where this view gave it to the emulator itself. */
+  #given: InputOrigin | null = null;
+  #writing = 0;
+  #as(origin: InputOrigin, give: () => void): void { this.#given = origin; try { give(); } finally { this.#given = null; } }
+  /**
+   * Where a piece of input came from. The emulator passes on a key within its event, which is asked for here; what else comes of
+   * itself (its answers to codes a program wrote, reports of the pointer) is nobody's typing. An on-screen keyboard's offer of what
+   * is on the clipboard comes as typed text, all at once: with a "/" within it, it counts as pasted, as in a field (pasted.ts).
+   */
+  #origin(data: string): InputOrigin {
+    const event = globalThis.event, key = event?.isTrusted === true && /^(key|input|composition)/.test(event.type);
+    const origin = this.#given ?? (key || (this.#writing > 0 && !/\p{Cc}/u.test(data)) ? "typed" : "other");
+    return origin === "typed" && data.length > 1 && data.includes("/") ? "pasted" : origin;
+  }
   /** Clears the screen and everything scrolled off it. */
   reset(): void { this.#term.reset(); this.#updateMirror(); }
   /**
@@ -227,7 +249,7 @@ export class TerminalView {
   /** Selects all the text there is, scrollback included, or none of it. */
   selectAll(all: boolean): void { if (all) this.#term.selectAll(); else this.#term.clearSelection(); }
   /** Takes text as pasted: marked as a paste if the program has asked for that. */
-  paste(text: string): void { this.#term.paste(text); }
+  paste(text: string): void { this.#as("pasted", () => this.#term.paste(text)); }
   /** Forgets the scrollback, and clears the screen down to the cursor's line. */
   clear(): void { this.#term.clear(); this.#updateMirror(); }
   /** Where the view is over everything kept: its first line, how many it shows, and how many there are. */

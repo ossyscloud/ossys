@@ -282,3 +282,57 @@ test("a phone that leaves OSSys: the session is kept if the user has chosen it, 
     server.close();
   }
 });
+
+test.describe("a tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 } });
+  test("windows stay on the screen at a turn and over the keyboard, a finger scrolls a viewer, and larger title bars are a setting", async ({ page }) => {
+    test.setTimeout(120_000);
+    await boot(page);
+    await page.locator('#iconbar .icon[data-icon-name="Apps"]').tap();
+    const viewer = page.locator('.window[data-kind="icons"]').first(), term = page.locator('.window[data-kind="terminal"]').first(), edit = page.locator('.window[data-kind="text"]');
+    await expect(viewer.locator(".item").first()).toBeVisible({ timeout: 20_000 });
+    await page.locator('#iconbar .icon[data-icon-name="Terminal"]').tap();
+    await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
+    // Large as the device has it; Off, the theme's own, though a finger still has more of a small button than is seen.
+    const bar = () => viewer.locator(".titlebar").evaluate((el) => (el as HTMLElement).offsetHeight);
+    const set = (value: string) => sh(page, term, `python3 -c "from ossys import wimp; wimp.set_option('desktop.large-furniture', '${value}')"`);
+    expect(await bar()).toBeGreaterThanOrEqual(36);
+    await set("off");
+    await expect.poll(bar).toBeLessThan(30);
+    await set("");
+    await expect.poll(bar).toBeGreaterThanOrEqual(36);
+    await sh(page, term, "/apps/!Edit/!Run /etc/passwd >/dev/null 2>&1 &");
+    await expect(edit).toBeVisible({ timeout: 20_000 });
+    // A finger set down on an icon scrolls; it moves the file only once it has held.
+    await viewer.locator(".titlebar .title").tap();
+    const at = await viewer.locator(".item").nth(5).boundingBox();
+    const from: Place = [at!.x + 30, at!.y + 20];
+    await viewer.locator(".content").evaluate((el) => { el.style.height = "150px"; });
+    await drag(page, along(from, [from[0], from[1] - 60]));
+    await expect.poll(() => viewer.locator(".content").evaluate((el) => el.scrollTop)).toBeGreaterThan(20);
+    // (Every window all in the room.)
+    const outside = () => page.evaluate(() => {
+      const room = document.querySelector("#windows")!.getBoundingClientRect();
+      return [...document.querySelectorAll("#windows > .window")].filter((w) => { const r = w.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.top < 0 || r.right > room.right + 1 || r.bottom > room.bottom + 1); }).map((w) => w.getAttribute("aria-label"));
+    });
+    const place = () => term.evaluate((w) => { const el = w as HTMLElement; return [el.offsetLeft, el.offsetTop, el.offsetHeight]; });
+    await term.locator(".titlebar .title").dispatchEvent("pointerdown");
+    const title = (await term.locator(".titlebar .title").boundingBox())!;
+    await drag(page, along([title.x + 40, title.y + 15], [title.x + 640, title.y + 415]));
+    expect(await outside()).toEqual(["Terminal"]);
+    const own = await place();
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await expect.poll(outside).toEqual([]);
+    // Turned back, it is again where the user had it; and there the keyboard would lie over it.
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await expect.poll(place).toEqual(own);
+    await expect(page.locator("#keyrow")).toBeInViewport({ ratio: 1 });
+    await term.locator(".content").tap({ position: { x: 40, y: 20 } });
+    await expect.poll(() => keyboardFor(page)).toBe(true);
+    await covered(page, 400);
+    await expect.poll(outside).not.toContain("Terminal");
+    await expect.poll(async () => (await place())[2]).toBeLessThan(own[2]!);
+    await covered(page, 0);
+    await expect.poll(place).toEqual(own);
+  });
+});

@@ -2,7 +2,8 @@
 //
 // Who asks names no window and is told of none: the user presses one, or chooses it from the list (for a phone, where one
 // window hides the rest, and for the keyboard). Its text is taken here, once; the page's own question (consent.ts) shows all
-// of it, and only a yes sends that same text on. What asks for a password, or draws itself, is refused in words.
+// of it, and only a yes sends that same text on. What asks for a password is refused in words. Of a window that its program draws
+// itself there is no text: a picture of it is taken instead (window-picture.ts, ADR 0190), shown and agreed to in the same way.
 //
 // Held against programs as the question is: an element in the browser's top layer, its contents in a closed shadow root,
 // real presses only, and none in its first half second.
@@ -11,11 +12,12 @@ import type { Consent } from "./consent.ts";
 import { shown } from "./consent.ts";
 import { element } from "./dom.ts";
 import type { Owner } from "./owner-mark.ts";
+import { jpegOf, take as takePicture } from "./window-picture.ts";
 
 /** A window that could be pointed at. */
 export interface Shown { id: number; el: HTMLElement; content: HTMLElement; terminal: TerminalView | null; reader: HTMLIFrameElement | null; site: boolean; owner: Owner | null }
-export interface WindowText { title: string; program: string; text: string; cut: boolean }
-interface Asked { id: number; task: string; to: string; most: number; own: number[] }
+export interface WindowText { title: string; program: string; text: string; cut: boolean; picture?: Uint8Array }
+interface Asked { id: number; task: string; to: string; most: number; own: number[]; /** Whether a picture can be given; undefined: none is asked for. */ sight?: string }
 
 const SETTLE_MS = 500;
 /** As many characters as the question shows (consent.ts, `MOST`). */
@@ -40,12 +42,27 @@ export function formText(root: Element): string {
   return lines.join("\n");
 }
 
+/** Why a window of either kind is never given, or null. */
+export function barred(w: Shown): { no: string } | null {
+  const secret = (root: ParentNode | null) => !!root?.querySelector('input[type="password"]');
+  if (w.owner?.secret || secret(w.el) || secret(w.reader?.contentDocument ?? null)) return { no: "That window asks for a password or a key, so it is never read." };
+  if (w.site) return { no: "That window shows a page of another site, which OSSys itself cannot see into." };
+  return null;
+}
+
+/** Why there is no picture of a window its program draws itself (consent.wit, `sight`). */
+const SIGHTLESS: Record<string, string> = {
+  "takes-none": "That program draws its window itself, so Angus could only be shown a picture of it, and the model that answers takes none. Copy the words in it and paste them instead, or choose another model in Configure.",
+  "unknown": "That program draws its window itself, so Angus could only be shown a picture of it, and whether the model that answers takes pictures could not be found out. Copy the words in it and paste them instead.",
+  "no-room": "That program draws its window itself, so Angus could only be shown a picture of it, and there is no room left for one.",
+  "over-limit": "That program draws its window itself, so Angus could only be shown a picture of it, and that could go over today's limit, which is in Configure, Angus.",
+};
+
 /** The text a window shows, or (`no`) why it is not given. */
 export function textOf(w: Shown, most: number): { text: string; cut: boolean } | { no: string } {
   const kind = w.el.dataset.kind, inside = w.reader?.contentDocument ?? null;
-  const secret = (root: ParentNode | null) => !!root?.querySelector('input[type="password"]');
-  if (w.owner?.secret || secret(w.el) || secret(inside)) return { no: "That window asks for a password or a key, so it is never read." };
-  if (w.site) return { no: "That window shows a page of another site, which OSSys itself cannot see into." };
+  const never = barred(w);
+  if (never) return never;
   const kept = () => w.el.querySelector(":scope > .window-text")?.textContent ?? "";
   let all: string;
   if (w.terminal) all = w.terminal.text();
@@ -119,7 +136,7 @@ export class Pointing {
     const windows = () => this.#windows().filter((w) => !q.own.includes(w.id)), titled = (w: Shown) => w.el.querySelector(".title")?.textContent || "(no title)";
     const mark = element("div", "mark", { hidden: "" }), over = element("div", "over"), why = element("p", "why", { role: "alert" }), none = element("button", "none", { type: "button" }, "None of them");
     const list = element("div", "list"), panel = element("div", "panel", {}, element("header", "", {}, `OSSys asks${q.task ? `, for ${plain(q.task)}` : ""}`),
-      element("h2", "", {}, "Point at the window Angus is to read"), element("p", "", {}, "Press it, or choose it here. You are shown its text before anything is given."), why, list, none);
+      element("h2", "", {}, "Point at the window Angus is to read"), element("p", "", {}, "Press it, or choose it here. You are shown what Angus would be given before it is."), why, list, none);
     panel.style.zoom = String(scale);
     let live = Infinity;
     const ready = (e: Event) => e.isTrusted && performance.now() >= live;
@@ -134,16 +151,33 @@ export class Pointing {
     };
     const choose = (w: Shown | null) => {
       if (!w) { why.textContent = "There is no window there that can be read. (Angus's own cannot be.)"; return; }
+      if (w.el.dataset.kind === "canvas" && q.sight !== undefined) return void picture(w);
       const got = textOf(w, Math.min(q.most, MOST));
       if ("no" in got) { why.textContent = got.no; return; }
-      const window: WindowText = { title: titled(w).slice(0, 300).toWellFormed(), program: w.owner?.task || "a program", ...got };
+      question({ ...called(w), ...got }, "show-window", [["text", got.text]]);
+    };
+    const called = (w: Shown) => ({ title: titled(w).slice(0, 300).toWellFormed(), program: w.owner?.task || "a program" });
+    /** A window that draws itself: refused before anything is taken, or taken at once, as it is at the press, and then made ready to be sent. */
+    const picture = async (w: Shown) => {
+      const got = barred(w) ?? (q.sight === "takes" ? takePicture(w.content) : { no: SIGHTLESS[q.sight!] ?? SIGHTLESS.unknown! });
+      if ("no" in got) { why.textContent = got.no; return; }
+      const name = called(w);
+      live = Infinity;
+      const made = await jpegOf(got).catch(() => null);
+      // (Taken back meanwhile, or None of them pressed.)
+      if (this.#host !== host) return;
+      live = 0;
+      if (!made) { why.textContent = "No picture could be made of that window."; return; }
+      question({ ...name, text: "", cut: false, picture: made.bytes }, "show-window-picture", [["size", `${made.width.toLocaleString("en-GB")} by ${made.height.toLocaleString("en-GB")} pixels, ${Math.ceil(made.bytes.length / 1000)} KB`]], [made.bytes]);
+    };
+    const question = (window: WindowText, kind: string, more: [string, string][], pictures?: Uint8Array[]) => {
       this.#host?.remove();
       this.#host = null;
       const back = this.#done;
       this.#done = null;
       // (The keyboard goes back once the question is answered or taken back; or now, if it could not be asked.)
       let asked = false;
-      this.#consent.ask({ id: q.id, task: q.task, kind: "show-window", details: [["title", window.title], ["program", window.program], ["text", window.text], ["to", q.to]], also: false, keyboard: false }, scale, () => { asked = true; return () => back?.(); },
+      this.#consent.ask({ id: q.id, task: q.task, kind, details: [["title", window.title], ["program", window.program], ...more, ["to", q.to]], ...(pictures && { pictures }), also: false, keyboard: false }, scale, () => { asked = true; return () => back?.(); },
         (id, yes) => this.#answer(id, yes ? window : null));
       if (!asked) back?.();
     };

@@ -23,6 +23,7 @@
 // is told to the watches on what changed and on the directory holding its name, as Linux's inotify
 // tells them. A volume nobody watches pays one
 // test of a number for it per change.
+import { GUEST_LINK_MODE, madeWith, plainTarget } from "./guestlinks.ts";
 import { err, FsChangeKinds as K, FsOpenFlags, ok, type Caller, type FsDescriptorImpl, type FsFileType, type FsFsStat, type FsDirEntry, type FsErrno, type FsExtent, type FsLinkFound, type FsStat, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { ChangeQueue, NotAFile } from "./watches.ts";
@@ -114,7 +115,7 @@ export class MemFs {
   dir(mode: number): DirNode { const t = now(); return { kind: "directory", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, entries: new Map() }; }
   file(mode: number): FileNode { const t = now(); return { kind: "regular", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, data: new Uint8Array(0), chunks: undefined, size: 0, links: 1, opens: 0 }; }
   socket(mode: number, kind: "socket" | "fifo" = "socket"): SocketNode { const t = now(); return { kind, ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, links: 1 }; }
-  symlink(target: string): LinkNode { const t = now(); return { kind: "symlink", ino: this.#ino++, mode: 0o777, mtime: t, atime: t, btime: t, ctime: t, target, links: 1 }; }
+  symlink(target: string): LinkNode { const t = now(); return { kind: "symlink", ino: this.#ino++, mode: madeWith(target) ? GUEST_LINK_MODE : 0o777, mtime: t, atime: t, btime: t, ctime: t, target, links: 1 }; }
 
   /** What a file counts against the volume: its size, or the chunks it holds. */
   held(n: FileNode): number { return n.chunks === undefined ? n.size : n.chunks.size * this.chunk; }
@@ -219,7 +220,7 @@ class MemWatch extends NotAFile implements FsDescriptorImpl {
 }
 
 const utf8 = new TextEncoder();
-const sizeOf = (n: Node): bigint => (n.kind === "regular" ? BigInt(n.size) : n.kind === "symlink" ? BigInt(utf8.encode(n.target).length) : 0n);
+const sizeOf = (n: Node): bigint => (n.kind === "regular" ? BigInt(n.size) : n.kind === "symlink" ? BigInt(utf8.encode(plainTarget(n.target)).length) : 0n);
 // (An access or change time the same as the last change is told as none, and so are the blocks of a file in one array, worked out from its size: that costs nothing to carry.)
 const stat = (n: Node, fs: MemFs): FsStat => ({
   kind: n.kind, size: sizeOf(n), mtimeNs: n.mtime, mode: n.mode, ino: n.ino, dev: fs.dev, nlink: n.kind === "directory" ? 1 : n.links,
@@ -760,7 +761,7 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.11.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    title: "MemFS", version: "0.11.1", kind: "js", entry: "modules/memfs", isolation: "kernel",
     exports: ["ossys:fs/filesystem@0.11.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {

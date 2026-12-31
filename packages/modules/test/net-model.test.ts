@@ -44,6 +44,14 @@ it("keeps the key sealed, shows nobody, and sends it to the address it was set w
   expect(url).toBe("https://api.openai.com/v1/chat/completions");
   expect(init).toMatchObject({ method: "POST", redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", headers: [["Content-Type", "application/json"], ["Authorization", `Bearer ${KEY}`]] });
   expect(text.decode(init.body as Uint8Array)).toBe('{"a":1}');
+  // One longer than a call, in parts: sent once, whole; and not at all past what a request may be.
+  const long = m.it.begin(), part = new Uint8Array(900_000).fill(65), more = m.it.begin();
+  for (const p of [part, part, enc("end")]) expect((await long.add(p, caller)).ok).toBe(true);
+  expect(await body(await long.ask(caller) as Result<ModelReply, unknown>)).toBe("{}");
+  const whole = m.asked.pop()!.init.body as Uint8Array;
+  expect([whole.length, text.decode(whole.subarray(-4)), (await long.ask(caller)).ok]).toEqual([1_800_003, "Aend", false]);
+  for (let i = 0; i < 6; i++) await more.add(part, caller);
+  expect([await more.add(part, caller), await more.ask(caller), m.asked.length]).toEqual([{ ok: false, error: "too-large" }, { ok: false, error: "too-large" }, 1]);
   // The record's address changed by hand: the key does not open for it, and nothing is sent.
   m.kept.now = { ...m.kept.now!, address: "https://thief.example" };
   expect(await m.again().ask(enc("{}"), caller)).toEqual({ ok: false, error: "unreadable" });
@@ -142,14 +150,24 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect(m.kept.choices).toBeUndefined();
   for (const bad of ["broken", "text", [], { "window-titles": "on" }, { "window-titles": null }]) { m.kept.choices = bad; expect(await titles()).toBe(false); }
   expect((await m.it.setChoice("constructor", true)).ok).toBe(false);
-  // Each action's question: on where what is kept cannot be read, whatever was shipped.
-  const asks = async () => (await m.again().choices()).filter((c) => c.name.startsWith("ask-") && !c.on).map((c) => c.name);
+  // When each kind of action asks: always where what is kept cannot be read, whatever was shipped.
+  const asks = async (when: string) => (await m.again().rules()).filter((r) => r.asking === when).map((r) => r.name);
+  const never = ["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"], always = ["ask-close", "ask-write", "ask-open-addresses"];
   m.kept.choices = undefined;
-  expect(await asks()).toEqual(["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  expect([await asks("never"), await asks("always"), (await asks("once")).length]).toEqual([never, always, 6]);
   m.kept.choices = { "ask-look": 0, "ask-read": "off" };
-  expect(await asks()).toEqual(["ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  expect([await asks("never"), await asks("always")]).toEqual([never.slice(1), ["ask-look", "ask-close", "ask-read", ...always.slice(1)]]);
   m.kept.choices = "broken";
-  expect(await asks()).toEqual([]);
+  expect([await asks("never"), await asks("once")]).toEqual([[], []]);
+  // Ticks from before ADR 0179: one taken away is Don't ask, one that was set is as shipped now; and the old call still sets them.
+  m.kept.choices = { "ask-read": false, "ask-write": false, "ask-close": true, "ask-look": true };
+  expect([await asks("never"), await asks("always")]).toEqual([["ask-look", "ask-arrange", "ask-read", "ask-write", "ask-open-reviewed", "ask-open-documents"], ["ask-close", "ask-open-addresses"]]);
+  expect((await m.it.setRule("ask-read", "always")).ok && (await m.it.setRule("ask-close", "once")).ok && (await m.it.setRule("ask-write", "always")).ok).toBe(true);
+  expect(m.kept.choices).toEqual({ "ask-close": "once", "ask-read": "always" });
+  await m.it.setChoice("ask-read", false);
+  await m.it.setChoice("ask-look", true);
+  expect(m.kept.choices).toEqual({ "ask-close": "once", "ask-read": "never", "ask-look": "once" });
+  expect([(await m.it.setRule("window-titles", "never")).ok, (await m.it.setRule("constructor", "never")).ok]).toEqual([false, false]);
 });
 
 it("keeps the record of what Angus did: added to and never altered, the oldest let go, cleared only by the page's yes and saying so (ADR 0175)", async () => {

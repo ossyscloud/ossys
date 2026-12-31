@@ -69,8 +69,8 @@ export interface Held {
   release(carryOn: boolean): void;
 }
 
-/** What a thaw did, tree by tree: each root's pid, and why it was not made again ("" if it was). */
-export interface Thawed { trees: { root: number; why: string }[]; report: string[] }
+/** What a thaw did, tree by tree: each root's pid, and why it was not made again ("" if it was; else with its programs' names). */
+export interface Thawed { trees: { root: number; why: string; names?: string[] }[]; report: string[] }
 
 export interface CheckpointApi {
   /** Why one of these processes could not be frozen ("pid N: why"), or "" if each could, by a dry run: what they hold is looked at, nothing is frozen. */

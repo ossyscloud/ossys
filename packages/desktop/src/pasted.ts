@@ -16,8 +16,8 @@ export function putIn(event: { isTrusted: boolean; inputType: string; data: stri
   return !event.isTrusted || !TYPED.test(event.inputType) || ((event.data?.length ?? 0) > 1 && event.data!.includes("/"));
 }
 
-/** Watches a field: `tell` is told when what is in it comes to hold pasted text, and when it no longer does (it was emptied). */
-export function notePasted(input: HTMLInputElement, win: HTMLElement | undefined, tell: (pasted: boolean) => void): void {
+/** Watches a field: `tell` is told when what is in it comes to hold pasted text, and when it no longer does (it was emptied). What it gives is called once the program has put other text there. */
+export function notePasted(input: HTMLInputElement | HTMLTextAreaElement, win: HTMLElement | undefined, tell: (pasted: boolean) => void): () => void {
   const name = input.dataset.name ?? "";
   let kept = win && said.get(win);
   if (win && !kept) said.set(win, (kept = new Map<string, string>()));
@@ -31,4 +31,5 @@ export function notePasted(input: HTMLInputElement, win: HTMLElement | undefined
     if (now) kept?.set(name, input.value); else kept?.delete(name);
     if (now !== pasted) { pasted = now; tell(now); }
   });
+  return () => { kept?.delete(name); if (pasted) { pasted = false; tell(false); } };
 }

@@ -136,9 +136,9 @@ void doc_saved_to(struct doc *d, const char *path);
 /* Saves handed straight between programs through a pipe (desktop 0.30.0). The most a sender writes into
    one, so that it never waits for the receiver; a larger document goes by the file in /tmp, as before. */
 #define TRANSFER_MOST 65536
-/* The document into transfer `number` (item-sent's index): false, saving nothing, if it is larger than that or the
-   transfer has gone (the caller then saves to the path, as before). */
-bool doc_sent(struct doc *d, uint32_t number);
+/* The document into transfer `number` (item-sent's index, menu-choice's y), or, larger than that, as a copy at `path`: what is
+   unsaved stays so. False, saving nothing, if the transfer has gone (the caller then saves to the path, as before). */
+bool doc_sent(struct doc *d, uint32_t number, const char *path);
 /* Another program's save, transfer `number` (file-offered's index), as a new document not yet saved anywhere. */
 void doc_received(uint32_t number);
 void doc_ask_to_close(struct doc *d);
@@ -152,6 +152,8 @@ void doc_set_wrap(struct doc *d, bool wrap);
 /* Shows line numbers and colouring in the document's window as the options and its language say. */
 void doc_show_view(struct doc *d);
 /* The text, and where the selection starts and ends in it (UTF-16 units, within the text). */
+/* An answer of Angus's the user had put in the document it was asked about (a handed event's index). */
+void doc_answered(uint32_t number);
 const char *doc_selection(struct doc *d, uint32_t *start, uint32_t *end);
 void doc_copy(struct doc *d);
 void doc_cut(struct doc *d);

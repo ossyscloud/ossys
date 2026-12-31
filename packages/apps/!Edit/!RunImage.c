@@ -125,7 +125,8 @@ static void toolbox_event(const ossys_toolbox_event_t *e) {
       if (e->window_id) d->close_after_save = false;
       else doc_saving = 0;
       /* (Dropped on a program that takes a save through a pipe: the transfer's number comes with the path.) */
-      if (!e->window_id && e->wimp.kind == EVENT(ITEM_SENT) && e->wimp.index > 0 && doc_sent(d, (uint32_t)e->wimp.index)) return;
+      int32_t number = e->wimp.kind == EVENT(ITEM_SENT) ? e->wimp.index : e->wimp.kind == EVENT(MENU_CHOICE) ? e->wimp.y : 0;
+      if (number > 0 && doc_sent(d, (uint32_t)number, e->value)) return;
       doc_saved_to(d, e->value);
     }
   } else if (!strcmp(e->object, "find") || !strcmp(e->object, "found")) {
@@ -141,6 +142,7 @@ static void handle(const ossys_desktop_event_t *e) {
   switch (e->kind) {
     /* ("recover", which is no path: the Filer's message that documents were recovered, through `edit --recover`.) */
     case EVENT(FILE_OFFERED): if (e->index > 0) doc_received((uint32_t)e->index); else if (!strcmp(e->text, "recover")) { if (!recovery_offer()) say("There are no documents to recover."); } else doc_open(e->text, 0); break;
+    case EVENT(HANDED): doc_answered((uint32_t)e->index); break;
     case EVENT(ITEM_DROP): if (d) dropped(e->text); break;
     case EVENT(FILE_CHOSEN):
       if (!choosing || e->target != choosing_id) break;

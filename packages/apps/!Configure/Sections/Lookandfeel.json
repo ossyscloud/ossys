@@ -21,6 +21,8 @@
     ["choice", "fonts.desktop", "Desktop font", "System", [["System", "system-ui"], ["Serif", "Georgia, serif"], ["Monospace", "ui-monospace, monospace"]]],
     ["choice", "display.scale", "Zoom", "100%", ["100%", "125%", "150%", "200%"]],
     ["label", "", "Makes everything on the desktop larger, for a screen with small pixels.", "", null],
+    ["choice", "desktop.large-furniture", "Large title bars and menus", "As the device", [["As the device", ""], ["On", "on"], ["Off", "off"]]],
+    ["label", "", "Title bars, menus, tabs, scroll bars and lists of a size for a finger. As the device: large on a tablet, and not where a mouse is used. A phone has them always.", "", null],
     ["heading", "", "Colours and motion", "", null],
     ["tick", "windows.textures", "Textured backgrounds", "on", null, "Classic"],
     ["choice", "windows.focus-colour", "Focus background", "Cream", [["Cream", "#ffffbb"], ["Yellow", "#ffe680"], ["Blue", "#bcd8ff"], ["Green", "#c8f0c0"], ["White", "#ffffff"]], "Classic"],

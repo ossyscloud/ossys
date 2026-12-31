@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Client, type FsChange, type FsDescriptor, type FsDescriptorImpl, type FsFileswitch, type IoConsole, type KernelModules } from "@ossys/abi";
+import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Caller, type Client, type FsChange, type FsDescriptor, type FsDescriptorImpl, type FsFileswitch, type IoConsole, type KernelModules } from "@ossys/abi";
 import { Kernel, type ModuleDefinition } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
-import fileswitch, { leadsToOwn, reachOf, splitAbsolute } from "../src/fileswitch.ts";
+import fileswitch, { leadsToOwn, lend, reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import { ChangeQueue, QUEUE_LIMIT } from "../src/watches.ts";
 
@@ -279,7 +279,7 @@ describe("a confined caller's reach", () => {
     const linux = { confined: { name: "l", files: [["/home", true], ["/tmp", true]] as [string, boolean][] } } as never;
     const riscos = { confined: { name: "r", files: [["/home", true], ["/home/!Boot/Choices/emulators/RISCOS", true]] as [string, boolean][] } } as never;
     const at = (caller: never, path: string) => reachOf(caller, splitAbsolute(path)!);
-    expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
+    expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/Profiles/phone/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
       .toEqual(["rw", "ro", "ro", "ro", "ro", "ro", "ro"]);
     expect([at(linux, "/home/!Boot/snapshots"), at(linux, "/home/!boot/SNAPSHOTS/s/session.json"), at(linux, "/home/!Boot/Recovery/doc"), at(linux, "/etc/passwd")]).toEqual([null, null, null, null]);
     // (Angus's conversations too, which its unconfined owner reads; and what leads to them cannot be renamed away: ADR 0170.)
@@ -291,6 +291,20 @@ describe("a confined caller's reach", () => {
     // (ADR 0178: the system's scratch in /tmp and npm's cache, and /run, which no personality's manifest names. The rest of /tmp is everyone's.)
     expect([at(linux, "/tmp/.npm"), at(linux, "/tmp/.NPM/_npx/x"), at(linux, "/tmp/.ossys/x"), at(linux, "/run/cron-session")]).toEqual([null, null, null, null]);
     expect([at(linux, "/tmp"), at(linux, "/tmp/.npmx"), at(linux, "/tmp/.ossys-shm/a"), at(linux, "/tmp/.X11-unix/X0"), at(linux, "/tmp/a/.npm"), at(undefined as never, "/tmp/.npm/x")]).toEqual(["rw", "rw", "rw", "rw", "rw", "rw"]);
+    // But for what the system lends one tree from there (ADR 0185): it alone, as lent, as spelt, with nothing beside it; and no loan of what is above it opens any.
+    const tree = (files: [string, boolean][], ...loans: [string, boolean][]) => {
+      const caller = { confined: { name: "t", files } };
+      for (const [path, writable] of loans) lend(caller.confined as never, splitAbsolute(path)!, writable, 99);
+      return caller as never;
+    };
+    const place = "/tmp/.ossys/lent/angus-1", inTmp: [string, boolean][] = [["/tmp", true]], reader = tree([], [place, false]), command = tree(inTmp, [place, true]);
+    const above = tree(inTmp, ["/tmp/.ossys", true], ["/tmp/.ossys/lent", true], ["/tmp/.ossys/other", true], ["/tmp/.ossys/lentil/x", true], ["/tmp/.npm/x", true], ["/tmp/.ossys/LENT/angus-1", true]);
+    const paths = [place, `${place}/file`, "/tmp/.ossys/lent", "/tmp/.ossys", `${place}2`, "/tmp/.ossys/lent/ANGUS-1", "/tmp/.OSSYS/lent/angus-1/file", "/tmp/.ossys/x", "/tmp/.ossys/lent/angus-2/file", "/tmp/.npm/x"];
+    expect(paths.map((p) => at(reader, p))).toEqual(["ro", "ro", "pass", "pass", null, null, null, null, null, null]);
+    expect(paths.map((p) => at(command, p))).toEqual(["rw", "rw", "pass", "pass", null, null, null, null, null, null]);
+    for (const other of [linux, above, tree(inTmp, ["/tmp/.ossys/lent/angus-3", true])]) expect(paths.filter((p) => ![null, "pass"].includes(at(other, p)))).toEqual([]);
+    expect([paths.map((p) => at(linux, p)), paths.map((p) => at(above, p))].flat().filter(Boolean)).toEqual([]);
+    expect([at(reader, "/tmp"), at(reader, "/tmp/x"), at(command, "/tmp"), at(command, `${place}/!App/!Boot`)]).toEqual(["pass", null, "rw", "ro"]);
     // (The directories on the way to its own may be made by it, nothing beside them.)
     expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
     // What unconfined programs act on unasked (ADR 0169): every dot-name at the top of /home, by any spelling, but a
@@ -300,6 +314,9 @@ describe("a confined caller's reach", () => {
       "/home/!App/!Boot", "/home/a/b/!App/!BOOT", "/home/a/!boot./x", "/tmp/show/!App/!Boot", "/home/.config/dosbox/!App/!Boot"]) expect([p, at(linux, p), at(dos, p)]).toEqual([p, "ro", "ro"]);
     for (const p of ["/home/linux/home/.config/app/rc", "/home/x/.git/config", "/home/!App/!Run", "/home/!App/!Boot,feb", "/home/a.b"]) expect([p, at(linux, p)]).toEqual([p, "rw"]);
     expect([at(dos, "/home/.config/dosbox/x.conf"), at(dos, "/home/.config/DOSBOX/x.conf"), at(dos, "/home/.config"), at(undefined as never, "/home/.bashrc"), at(undefined as never, "/home/!App/!Boot")]).toEqual(["rw", "ro", "ro", "rw", "rw"]);
+    // What every project beneath /home and /tmp finds there, for want of its own (ADR 0181), but not in a project.
+    for (const p of ["/home/node_modules", "/home/Node_Modules/x/index.js", "/tmp/node_modules/x", "/home/package.json", "/home/eslint.config.mjs", "/tmp/vite.config.ts"]) expect([p, at(linux, p), at(undefined as never, p)]).toEqual([p, "ro", "rw"]);
+    for (const p of ["/home/p/node_modules/x", "/home/p/package.json", "/tmp/p/eslint.config.js", "/home/package.json.bak", "/home/config.js", "/tmp/x.config.json"]) expect([p, at(linux, p)]).toEqual([p, "rw"]);
     expect([leadsToOwn(dos, ["home", ".config"]), leadsToOwn(dos, ["home", ".local"]), leadsToOwn(linux, ["home", ".config"])]).toEqual([true, false, false]);
   });
 });
@@ -405,6 +422,55 @@ describe("links", () => {
     expect(await kind("home/abs", true)).toBe("noent");
     expect(await readAll("etc/motd")).toBe("motd");
     expect(await root.removeDirAtAsync("home/etc")).toEqual({ ok: false, error: "notdir" });
+  });
+
+  it("made by a confined program, take one that is not confined no further than their maker could write (ADR 0180)", async () => {
+    // The tree's own object, called as a confined program and as the user's.
+    let tree!: FsDescriptorImpl;
+    const seen: ModuleDefinition = { ...fileswitch, init: async (ctx, args) => {
+      const m = await fileswitch.init(ctx, args);
+      tree = (m.exports["ossys:fs/fileswitch@0.11.0"].root() as unknown as { value: FsDescriptorImpl }).value;
+      return m;
+    } };
+    kernel = new Kernel(createTestHost());
+    expect((await kernel.install(seen, null, "/=ramfs /ro=rofs,ro /run=run")).ok).toBe(true);
+    expect((await kernel.install(memfs, null, "ramfs rofs run")).ok).toBe(true);
+    const who = (files?: [string, boolean][]) => ({ id: 0, kind: "module", name: "t", ...(files ? { confined: { name: "g", files } } : {}), onInterrupt: () => () => {} }) as unknown as Caller;
+    const me = who(), guest = who([["/home", true], ["/tmp", true]]);
+    const say = (r: unknown) => { const x = r as { ok: boolean; error?: string }; return x.ok ? "ok" : x.error; };
+    const open = async (path: string, flags: number, by = me) => say(await tree.openAt(path, flags, 0o644, by));
+    const link = async (target: string, path: string, by = guest) => expect(say(await tree.symlinkAt!(target, path, by)), path).toBe("ok");
+    const move = async (from: string, to: string, by = guest) => say(await tree.renameAt(from, to, by));
+    for (const d of ["home", "home/w", "home/w/d", "home/.ssh", "home/!Boot", "home/!Boot/snapshots"]) await tree.createDirAt(d, 0o755, me);
+    for (const f of ["home/.rc", "home/w/ok", "run/x", "home/!Boot/snapshots/s"]) expect(await open(f, write | create), f).toBe("ok");
+    // Its target and size are as any link's, its mode has the sticky bit; the user's programs read what it leads to and do not
+    // write it, nor are they told its target or the real place, which they would then write by name (git's lock files, npm).
+    await link("ok", "home/w/l");
+    await link("../.rc", "home/w/rc");
+    expect([await tree.readLinkAt!("home/w/l", me), await tree.readLinkAt!("home/w/rc", guest)]).toEqual([{ ok: true, value: { at: 3, target: "ok" } }, { ok: true, value: { at: 3, target: "../.rc" } }]);
+    expect([say(await tree.readLinkAt!("home/w/rc", me)), say(await tree.realPathAt!("home/w/rc", me)), await tree.realPathAt!("home/w/l", me)]).toEqual(["access", "access", { ok: true, value: "/home/w/ok" }]);
+    expect(await tree.lstatAt!("home/w/rc", me)).toMatchObject({ value: { size: 6n, mode: 0o1777 } });
+    expect([await open("home/w/rc", read), await open("home/w/rc", write), await open("home/w/rc", write, guest), say(await tree.setModeAt("home/w/rc", 0o600, me))]).toEqual(["ok", "access", "rofs", "access"]);
+    // To what its maker may write, as any link. To a file not there yet; through a directory; by a link of the user's own.
+    for (const [target, name] of [["../.new", "new"], ["/home", "top"], ["/home/.ssh", "ssh"], ["/home/none", "none"]]) await link(target!, `home/w/${name}`);
+    await link("w/rc", "home/mine", me);
+    const wrote: Record<string, unknown> = {};
+    for (const n of ["w/l", "w/new", "w/top/.rc", "w/top/w/ok", "w/ssh/id", "w/ssh/../.rc", "w/none", "mine"]) wrote[n] = await open(`home/${n}`, write | create);
+    expect(wrote).toEqual({ "w/l": "ok", "w/new": "access", "w/top/.rc": "access", "w/top/w/ok": "ok", "w/ssh/id": "access", "w/ssh/../.rc": "access", "w/none": "ok", mine: "access" });
+    // Moved, itself or its directory, to where it means something else: the mark goes with it.
+    await link("../.rc", "home/w/d/x");
+    expect([await open("home/w/d/x", write), await move("home/w/d", "home/d"), await open("home/d/x", write)]).toEqual(["noent", "ok", "access"]);
+    // Names made and moved through one, and from a directory opened or entered through one.
+    expect([say(await tree.createDirAt("home/w/ssh/d", 0o755, me)), await move("home/w/ok", "home/w/top/.profile", me), say(await tree.realPathAt!("home/w/top/", me)), say(await tree.realPathAt!("home/w/ssh/", me))]).toEqual(["access", "access", "access", "access"]);
+    const top = (await tree.openAt("home/w/top", read | directory, 0, me)) as unknown as { value: FsDescriptorImpl };
+    expect([say(await top.value.openAt(".rc", write, 0, me)), say(await top.value.openAt("w/ok", write, 0, me)), say(await top.value.openAt(".rc", read, 0, me))]).toEqual(["access", "ok", "ok"]);
+    // What no confined program is shown is not read through one either.
+    await link("/run/x", "home/w/run"); await link("/home/!Boot/snapshots/s", "home/w/snap");
+    expect([await open("home/w/run", read), await open("home/w/snap", read)]).toEqual(["access", "access"]);
+    // The user's own link is followed as ever, and a guest can neither move it nor name it again, to be followed elsewhere.
+    await link("/home/.rc", "home/own", me);
+    expect([await open("home/own", write), await move("home/own", "home/w/own"), say(await tree.linkAt!("home/own", "home/w/own", guest))]).toEqual(["ok", "xdev", "xdev"]);
+    expect(await tree.lstatAt!("home/own", me)).toMatchObject({ value: { size: 9n, mode: 0o777 } });
   });
 
   it("has a filing system make a copy itself only within one mount; one that makes none, nosys", async () => {

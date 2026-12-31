@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isProfileOption, isStoredOption, openBlobCache, parseBarLayout, PROFILE_OPTION, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -28,7 +28,9 @@ import { FetchAhead } from "./ahead.ts";
 import type { Consent } from "./consent.ts";
 import type { Pointing } from "./pointing.ts";
 import type { Touch } from "./touch.ts";
+import { isLines, linesField } from "./lines.ts";
 import { notePasted } from "./pasted.ts";
+import { keepViewerSize, viewerSize, type Size } from "./viewer-sizes.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -378,7 +380,7 @@ function menuFits(inside: HTMLElement): void {
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
 const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act", "window-place", "window-room",
-  "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
+  "window-raise", "document-find", "terminal-text", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
 
 /** What says how a canvas is shown, which is one thing in its window and another filling the screen (full-screen.ts). */
 const CANVAS_SHAPE = new Set(["window-size", "window-fit", "window-fit-shape", "window-density"]);
@@ -468,6 +470,10 @@ const TRANSIENT = new Set(["box", "save", "form"]);
 const SWITCHABLE = new Set([...GROUPABLE, "form"]);
 /** How long the window switcher's key is held before its list shows (a quicker press and release only swaps to the window before). */
 const SWITCHER_SHOW_MS = 120;
+/** The Ask bar's key until windows.ask-key says another (ADR 0187). */
+const ASK_KEY = "ctrl-shift-space";
+/** What is typed after it is kept for the bar this long at most: its first opening starts a program. */
+const ASK_HOLD_MS = 15_000;
 /** The most workspaces there can be, and how long a drag's moves are gathered before the window list hears of them. */
 const MAX_WORKSPACES = 9;
 const MOVES_MS = 250;
@@ -677,7 +683,7 @@ export class Desktop {
   /** What desktop.window-shadows says ("" for the style's own: Modern on, Classic off). */
   #shadowsOption = "";
   /** For a window whose toggle size icon has made it large: where it was, and its size, to put back. */
-  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number } }>();
+  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number }; viewer?: { path: string; size: Size | undefined } }>();
   #nextGroup = 1;
   /**
    * Workspaces: how many (desktop.workspaces, else 4 in Modern and 1 in
@@ -770,6 +776,12 @@ export class Desktop {
   readonly #recent: number[] = [];
   #switch: { ids: number[]; at: number; el: HTMLElement | null; timer: ReturnType<typeof setTimeout> | null; tapped?: boolean } | null = null;
   #switchAlt = false;
+  /** The Ask bar's key, by its modifiers ("none": it has none), and whether it is down. */
+  #askKey = ASK_KEY;
+  #askUp = false;
+  /** What has been typed since that key, for the field that is on its way (null: nothing is waited for). */
+  #askHeld: string | null = null;
+  #askTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the switcher's key went down, so its key-up is the desktop's too. */
   #switchUp = false;
 
@@ -827,6 +839,53 @@ export class Desktop {
       if (s.el) this.#drawSwitcher();
     }
     return true;
+  }
+
+  /**
+   * The key that calls up the Ask bar (the option windows.ask-key; ADR 0187): the owner of the system's icon hears "ask". True
+   * if it was. A window that fills the screen keeps it, as the bar would open behind it. By where the key is, as what Space
+   * types with Shift is another character in some layouts; and never what an input method is in the middle of.
+   */
+  #askKeyDown(event: KeyboardEvent): boolean {
+    if (event.code !== "Space" || event.metaKey || event.isComposing || event.getModifierState("AltGraph")) return false;
+    if (`${event.ctrlKey ? "ctrl-" : ""}${event.altKey ? "alt-" : ""}${event.shiftKey ? "shift-" : ""}space` !== this.#askKey || this.#root.dataset.full !== undefined) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return true;
+    this.#askUp = true;
+    if (this.#menu) this.#closeMenu();
+    // (Though it be open already: it may be on its way out, and what is typed next would go to the window behind it. Its owner knows, and makes its field anew.)
+    this.#send({ type: "hotkey", name: "ask" });
+    this.#askHeld = "";
+    clearTimeout(this.#askTimer);
+    this.#askTimer = setTimeout(() => { this.#askHeld = null; }, ASK_HOLD_MS);
+    return true;
+  }
+
+  /** Whether a window is the system's own Angus's, by the kernel's account of its owner: any program may make a field with `arrows`, and none but the bar may be given what was typed for it. */
+  #isAngus(id: number): boolean {
+    const o = this.#owners.get(id)?.owner;
+    return o?.system === true && !o.confined && o.task === "Angus";
+  }
+
+  /** While the bar is on its way, what is typed is for it, and not for the program that still has the keyboard: a Return least of all, which is let fall. */
+  #askHolds(event: KeyboardEvent): boolean {
+    if (this.#askHeld === null || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const command = (event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph");
+    if (event.key === "Escape") this.#askHeld = null;
+    else if (event.key === "Backspace") this.#askHeld = [...this.#askHeld].slice(0, -1).join("");
+    else if ([...event.key].length === 1 && !command && !event.metaKey) this.#askHeld += event.key;
+    return true;
+  }
+
+  /** The Ask bar's key coming up is nobody else's either: not of the window with the keyboard by then. */
+  #askKeyUp(event: KeyboardEvent): void {
+    if (!this.#askUp || event.code !== "Space") return;
+    this.#askUp = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   /** A key coming up: the switcher's modifier let go chooses the window; the switcher's other keys are its own. */
@@ -979,7 +1038,7 @@ export class Desktop {
   #asks: Consent | null = null;
   #pointing: Pointing | null = null;
   #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" | "consent-point" }>): void {
-    const answer = (id: number, yes: boolean, also: boolean) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also });
+    const answer = (id: number, yes: boolean, also: boolean, chosen?: boolean[]) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also, chosen });
     this.#consent ??= import("./consent.ts").then((m) => (this.#asks = new m.Consent(answer)));
     const take = () => {
       const had = this.#focused;
@@ -991,7 +1050,9 @@ export class Desktop {
       // (The user is to point at a window: pointing.ts, loaded when that is first asked.)
       if (command.type === "consent-point") {
         const { Pointing } = await import("./pointing.ts");
-        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup"))
+        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup")
+          // (Not one never shown: the console of a program the Filer started that has printed nothing.)
+          && !(w.el.hidden && this.#open.get(w.group?.active ?? id)?.iconised !== true))
           .map(([id, w]) => ({ id, el: w.el, content: w.content, terminal: w.terminal, reader: w.doc?.reader ?? null, site: !!w.doc?.site, owner: this.#owners.get(id)?.owner ?? null })),
         (id, window) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-window", id, window }));
         return this.#pointing.ask(command, this.#scale, take);
@@ -1016,6 +1077,8 @@ export class Desktop {
         terminal: (window) => this.#open.get(id(window))?.terminal ?? null,
         windows: () => [...this.#open.values()].map((w) => w.el),
         resized: (window) => this.#resizers.get(id(window))?.(),
+        moved: (window, sized) => { if (sized) this.#resizers.get(id(window))?.(); this.#changed(id(window)); },
+        fitForm: (window) => this.#fitForm(window),
         switcher: () => this.#tapSwitcher(),
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
@@ -1024,6 +1087,18 @@ export class Desktop {
       // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
       this.#themeChanged();
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
+  }
+
+  /**
+   * Larger title bars, menus, tabs, scroll bars and rows (#desktop[data-large], page.css): the option desktop.large-furniture,
+   * "on" or "off", or unset as the device has it, which is so where the main pointer is a finger. (A phone has them always.)
+   */
+  #furniture(): void {
+    const said = this.#options.get("desktop.large-furniture"), large = said === "on" || (said !== "off" && matchMedia("(pointer: coarse)").matches);
+    if (large === this.#root.hasAttribute("data-large")) return;
+    this.#root.toggleAttribute("data-large", large);
+    for (const id of this.#open.keys()) this.#holdLeast(id);
+    this.#touch?.refit();
   }
 
   /** The window that fills the screen, if any (set-full-screen, desktop 0.43.0, ADR 0172). */
@@ -1085,17 +1160,19 @@ export class Desktop {
     window.addEventListener("pointermove", (e) => this.#pointerAt(e.clientX, e.clientY, false), { capture: true, passive: true });
     window.addEventListener("pointerdown", (e) => {
       this.#pointerAt(e.clientX, e.clientY, true);
+      this.#askHeld = null;
       if (e.pointerType === "touch" && !this.touched) this.#fingers();
     }, { capture: true, passive: true });
     const coarse = matchMedia("(pointer: coarse)");
     if (coarse.matches) this.#fingers();
-    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); });
+    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); this.#furniture(); });
+    this.#furniture();
     root.dataset.style = "classic";
     root.dataset.windowShadows = "off";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
     // (A browser told that it has seen the Welcome window, as the tests' configuration tells theirs, has: !Welcome.)
     if (!this.#options.has("welcome.seen") && localStorage.getItem("ossys-welcome") === "seen") this.#options.set("welcome.seen", "on");
-    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (typeof name === "string") this.#unsaved.add(name); } catch { /* none kept */ }
+    try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (this.#options.has(name)) this.#unsaved.add(name); } catch { /* none kept */ }
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
     window.addEventListener("keydown", (event) => {
@@ -1112,6 +1189,8 @@ export class Desktop {
       }
       // A window that takes the desktop's keys (set-capture-keys, ADR 0125) has the rest of them while it has the keyboard.
       if (keysTaken()) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       const focused = this.#focused === null ? undefined : this.#open.get(this.#focused);
       // Ctrl-S is the owner's to save with, and never the browser's "save page": a text window's or a viewer's owner hears it
       // (a text window's typing has been sent already); a terminal's and raw input's own keys stay theirs.
@@ -1133,9 +1212,15 @@ export class Desktop {
       }
       // (Escape in a viewer's or a document window's toolbar field is the owner's too: the file chooser cancels with it,
       // ADR 0139, and Angus stops. Not one that ends what an input method is composing.)
-      if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && event.target instanceof HTMLInputElement && event.target.closest(".toolbar") && !this.#menu) {
+      if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) && event.target.closest(".toolbar") && !this.#menu) {
         event.preventDefault();
         return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
+      }
+      // (And the arrows up and down in a field with the option `arrows`, which choose from what the window lists: the Ask bar.)
+      if (focused?.el.dataset.kind === "document" && (event.key === "ArrowDown" || event.key === "ArrowUp") && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+        && event.target instanceof HTMLInputElement && event.target.dataset.arrows !== undefined && !this.#menu) {
+        event.preventDefault();
+        return this.#send({ type: "key", id: this.#focused!, key: event.key });
       }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
@@ -1195,7 +1280,7 @@ export class Desktop {
         this.#open.get(this.#focused)?.el.querySelector<HTMLElement>(".titlebar .close")?.click();
       }
     }, true);
-    window.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
+    window.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
     // (The page losing the keyboard to another program of the computer: the modifier's release would never be seen.)
     window.addEventListener("blur", () => this.#endSwitch(false));
     // A press anywhere outside a menu puts it away (and outside the window switcher, that).
@@ -1266,7 +1351,7 @@ export class Desktop {
     // window took them, and Back (an entry of the page's own put under the history once the user has pressed
     // something: browsers pass over one put there before) are asked about with no question of the browser's.
     // (Unset, it is on once a finger has pressed: a phone's Back and its gestures leave a page too easily.)
-    const guarded = () => (this.#options.get("desktop.ask-leaving") ?? (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
+    const guarded = () => (this.#options.get("desktop.ask-leaving") || (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
     const leaving = (how: string) => { this.#leaving = `${how} ${Date.now()}`; this.#send({ type: "hotkey", name: `leaving ${this.#leaving}` }); };
     window.addEventListener("beforeunload", (event) => { if (guarded()) { event.preventDefault(); setTimeout(() => leaving("close"), 300); } });
     window.addEventListener("keydown", (event) => {
@@ -1525,6 +1610,7 @@ export class Desktop {
     for (const [w] of this.#restacked) this.#open.get(w)!.el.style.zIndex = String(++this.#top);
     if (l.workspace > 0 && l.workspace !== Number(win.el.dataset.workspace ?? 0)) this.#moveToWorkspace(id, l.workspace);
     if (l.text) win.terminal?.write(new TextEncoder().encode(`${l.text.replace(/\n/g, "\r\n")}\r\n`));
+    this.#touch?.placed(win.el);
     // (Windows that were tabs of one frame share one again, as they were.)
     if (l.group > 0) this.#regroup(id, l);
     if (l.iconised) this.#iconise(id);
@@ -1595,6 +1681,7 @@ export class Desktop {
         if (command.kind === "document") return this.#openDocument(command.id, command.title);
         return command.kind === "text" ? this.#openText(command.id, command.title) : this.#openIcons(command.id, command.title);
       case "window-toolbar": return this.#setToolbar(command.id, command.controls);
+      case "window-bottom-bar": return this.#setToolbar(command.id, command.controls, true);
       case "window-status": return this.#setStatus(command.id, command.text);
       case "document-set": return void this.#setDocument(command.id, command.html, command.base, command.at);
       case "document-editor": return void this.#editDocument(command.id, command.at, command.text, command.language);
@@ -1606,6 +1693,7 @@ export class Desktop {
         try { found = view?.find?.(command.text, command.matchCase, command.backwards, true) ?? false; } catch { /* nothing to search */ }
         return this.#send({ type: "document-found", request: command.request, found });
       }
+      case "terminal-text": return (this.#send as (event: ScreenEvent) => void)({ type: "terminal-text", request: command.request, text: (this.#open.get(command.id)?.terminal?.text() ?? "").slice(-command.most).toWellFormed() });
       case "consent-ask": case "consent-withdraw": case "consent-point": return this.#consents(command);
       case "open-url": return this.#openUrl(command.url, command.gesture);
       case "host-choose": return this.#host.choose(command.owner, command.what, command.gesture);
@@ -1630,7 +1718,7 @@ export class Desktop {
         // (Nor this: whether a start the user waits for is under way.)
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
-        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.device" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
         // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
         if (command.name === "system.leave") {
           if (command.value !== this.#leaving || !command.value) return;
@@ -1647,12 +1735,13 @@ export class Desktop {
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
           return;
         }
-        this.#options.set(command.name, command.value);
         // (Marked unsaved first: a tab that ends between the two writes then has the name marked, never the value unmarked.)
-        if (isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
+        // (Not one set to what it was, as the Wimp module has it too.)
+        if (this.#options.get(command.name) !== command.value && isStoredOption(command.name) && !this.#unsaved.has(command.name)) {
           this.#unsaved.add(command.name);
           try { localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved])); } catch { /* kept for this session only */ }
         }
+        this.#options.set(command.name, command.value);
         try { localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options])); } catch { /* kept for this session only */ }
         this.onOptionsStored?.([...this.#options]);
         this.#applyOption(command.name, command.value);
@@ -1693,6 +1782,7 @@ export class Desktop {
         return;
       }
       case "sprites": return this.#addSprites(command.sprites, command.system ? "system" : "applied");
+      case "profile": return this.#useProfile(command.profile, command.values);
       case "supply": {
         // Files a program hands over, a piece at a time (a call carries at most a mebibyte): taken when the last has come.
         const set = this.#supplying.get(command.what) ?? { files: new Map<string, Uint8Array[]>(), bytes: 0 };
@@ -1985,7 +2075,10 @@ export class Desktop {
         return;
       case "window-help": {
         const win = this.#open.get(command.id);
-        if (win) win.el.dataset.help = command.text;
+        if (!win) return;
+        win.el.dataset.help = command.text;
+        // (The Filer says a new viewer's folder after its toolbar and before its items: it is given its size before it is filled.)
+        if (!win.sized) this.#keptSize(command.id, win);
         return;
       }
       case "notify": return this.#notices.show(command);
@@ -1994,7 +2087,7 @@ export class Desktop {
         if (!target?.isConnected) return;
         // A terminal's keyboard is a hidden text area: what is typed goes to the terminal itself.
         const into = Number(target.closest<HTMLElement>(".window")?.dataset.window ?? -1), terminal = this.#open.get(into)?.terminal;
-        if (terminal) return terminal.type(command.text);
+        if (terminal) return terminal.type(command.text, "other");
         // (Never into the system's directory windows, the file chooser among them (ADR 0139): no program types a path there.)
         if (this.#owners.get(into)?.owner?.system && this.#open.get(into)?.el.dataset.kind === "icons") return;
         target.focus();
@@ -2279,6 +2372,29 @@ export class Desktop {
   /** The stored options changed since the Filer last wrote the Choices files, for the Wimp module to be told at the start (UNSAVED_OPTION). */
   unsavedOption(): [string, string] { return [UNSAVED_OPTION, [...this.#unsaved].join("\n")]; }
 
+  /**
+   * Another profile is in use (ADR 0182): its options and its name kept in one write, so that a tab lost at any moment has
+   * one profile or the other whole; then the look, once. (Nothing changed here in the profile left waits by now: the Wimp
+   * module sees to that, or the profile is gone and what waited goes with it.)
+   */
+  #useProfile(profile: string, values: [string, string][]): void {
+    const waited = [...this.#unsaved].filter(isProfileOption);
+    for (const name of waited) this.#unsaved.delete(name);
+    for (const [name, value] of values) if (value) this.#options.set(name, value); else this.#options.delete(name);
+    if (profile) this.#options.set(PROFILE_OPTION, profile); else this.#options.delete(PROFILE_OPTION);
+    try {
+      localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options]));
+      if (waited.length) localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved]));
+    } catch { /* kept for this session only */ }
+    this.onOptionsStored?.([...this.#options]);
+    // (First what several of them go by together, so that no window leaves its frame or its workspace on the way.)
+    this.#modern = this.#options.get("desktop.style") === "Modern";
+    this.#tabsOption = this.#options.get("windows.tabs") ?? "";
+    this.#workspacesOption = this.#options.get("desktop.workspaces") ?? "";
+    for (const [name, value] of values) this.#applyOption(name, value);
+    void this.#look();
+  }
+
   /** The options kept from earlier sessions, for the Wimp module to be told at the start. */
   storedOptions(): [string, string][] {
     // (Not stored: what this browser can frame, for !Browse to choose how to show a page.)
@@ -2323,6 +2439,7 @@ export class Desktop {
         return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
       case "sound.beep": this.#beep = value === "on"; return;
+      case "desktop.large-furniture": return this.#furniture();
       case "windows.textures": root.classList.toggle("no-textures", value === "off"); return;
       // The desktop style: the one place on the page that style-dependent behaviour looks.
       case "desktop.style":
@@ -2342,6 +2459,7 @@ export class Desktop {
       case "desktop.kind-colours": root.toggleAttribute("data-kind-colours", value === "on" || (value !== "off" && this.#kindColours)); return;
       case "help.tools": this.#describeTools = value !== "off"; return;
       case "windows.switch-key": this.#switchAlt = value === "alt"; return;
+      case "windows.ask-key": this.#askKey = value || ASK_KEY; return;
       // Reduced motion: "on" or "off" overrides the browser's prefers-reduced-motion in the page's own style sheet (the splash, the busy dots); unset follows it.
       case "desktop.reduced-motion":
         if (value === "on" || value === "off") document.documentElement.dataset.reducedMotion = value;
@@ -2360,8 +2478,10 @@ export class Desktop {
       case "display.scale":
         this.#scale = Math.min(3, Math.max(0.5, (parseInt(value, 10) || 100) / 100));
         root.style.setProperty("zoom", String(this.#scale));
+        this.#touch?.measure();
         // Forms stay all on the screen at the new size, as when they opened (Configure's Zoom is in a tall pane).
         for (const { el } of this.#open.values()) if (el.dataset.kind === "form") { this.#fitForm(el); this.#keepInRoom(el); }
+        this.#touch?.refit();
         return this.#themeChanged();
     }
   }
@@ -2663,24 +2783,24 @@ export class Desktop {
   }
 
   /**
-   * A row of controls along the top of a window, above its contents (none: taken away).
+   * A row of controls along the top of a window, above its contents, or along its bottom (none: taken away).
    * Buttons and Return in a field send form-button; changes send form-changed, as in a form.
    */
-  #setToolbar(id: number, controls: FormControl[]): void {
+  #setToolbar(id: number, controls: FormControl[], bottom = false): void {
     const win = this.#open.get(id);
     if (!win) return;
-    this.#keepFrame(win, () => this.#placeToolbar(id, win, controls));
+    this.#keepFrame(win, () => this.#placeToolbar(id, win, controls, bottom));
   }
 
-  #placeToolbar(id: number, win: Win, controls: FormControl[]): void {
-    let bar = win.el.querySelector<HTMLElement>(":scope > .toolbar");
-    if (controls.length === 0) { bar?.remove(); win.el.classList.remove("has-toolbar"); return; }
+  #placeToolbar(id: number, win: Win, controls: FormControl[], bottom: boolean): void {
+    let bar = win.el.querySelector<HTMLElement>(`:scope > .toolbar${bottom ? ".bottom" : ":not(.bottom)"}`);
+    if (controls.length === 0) { bar?.remove(); if (!bottom) win.el.classList.remove("has-toolbar"); return; }
     if (!bar) {
       bar = document.createElement("div");
-      bar.className = "toolbar";
+      bar.className = bottom ? "toolbar bottom" : "toolbar";
       bar.setAttribute("role", "toolbar");
-      win.el.querySelector(".titlebar")!.after(bar);
-      win.el.classList.add("has-toolbar");
+      if (bottom) { win.content.after(bar); requestAnimationFrame(() => this.#seeBottom(id)); }
+      else { win.el.querySelector(".titlebar")!.after(bar); win.el.classList.add("has-toolbar"); }
       // The menu button on the toolbar asks the owner for its menu: it works whatever the window
       // shows (a framed site keeps the menu button for itself).
       const menu = (event: MouseEvent) => {
@@ -2691,14 +2811,64 @@ export class Desktop {
       bar.addEventListener("contextmenu", menu);
       bar.addEventListener("auxclick", (event) => { if (event.button === 1) menu(event); });
     }
+    const writes = controls.findIndex(isLines);
+    if (writes >= 0) {
+      this.#placeLines(id, win, bar, controls, writes);
+      requestAnimationFrame(() => this.#holdLeast(id));
+      return;
+    }
     bar.replaceChildren(...controls.map((c) => this.#control(id, c, true)));
     // (A field with the option `focus` takes the keyboard as it is made, if its window has it, a file's name selected up to
     // its extension: the file chooser's, to save as.)
     const first = controls.find((c) => c.kind === "field" && c.options[0] === "focus");
     const field = first && this.#focused === id ? [...bar.querySelectorAll("input")].find((i) => i.dataset.name === first.name) : undefined;
     if (field) { field.focus(); field.setSelectionRange(0, field.value.lastIndexOf(".") > 0 ? field.value.lastIndexOf(".") : field.value.length); }
+    // (The Ask bar's: what was typed while it was on its way goes in, as the typing it was.)
+    if (field?.dataset.arrows !== undefined && this.#askHeld !== null && this.#isAngus(id)) {
+      field.value = this.#askHeld;
+      this.#askHeld = null;
+      clearTimeout(this.#askTimer);
+      field.setSelectionRange(field.value.length, field.value.length);
+      if (field.value) this.#send({ type: "form-changed", id, name: field.dataset.name ?? "", value: field.value });
+    }
     // (Its rows wrap; a control wider than the window widens the window, once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
+  }
+
+  /** A window has been given a bottom bar: its contents give way, and all of it comes into the room, or what is written there would be out of sight. */
+  #seeBottom(id: number): void {
+    const win = this.#open.get(id), bar = win?.el.querySelector<HTMLElement>(":scope > .toolbar.bottom");
+    if (!win || !bar || win.iconised || win.el.hidden || this.#touch?.small || this.#full.fills(id)) return;
+    const { el, content } = win, room = this.#windows.clientHeight, grouped = (win.group?.members.length ?? 1) > 1;
+    const less = grouped ? 0 : Math.max(bar.offsetHeight, el.offsetHeight - room);
+    if (less > 0) content.style.height = `${Math.max(MIN_HEIGHT, parseFloat(getComputedStyle(content).height) - less)}px`;
+    if (!grouped && el.offsetTop + el.offsetHeight > room) el.style.top = `${Math.max(0, room - el.offsetHeight)}px`;
+    this.#resizers.get(id)?.();
+    this.#changed(id);
+  }
+
+  /** A toolbar with a field of several lines (lines.ts), the button after it at its side: the field that is there stays where it is, with the keyboard if it has it. */
+  #placeLines(id: number, win: Win, bar: HTMLElement, controls: FormControl[], at: number): void {
+    const c = controls[at]!, beside = controls[at + 1]?.kind === "button" ? controls[at + 1] : undefined;
+    const area = linesField(c, bar, win.el, {
+      changed: (value) => this.#send({ type: "form-changed", id, name: c.name, value }),
+      entered: () => this.#send({ type: "form-button", id, name: c.name }),
+      pasted: (pasted) => (this.#send as (event: ScreenEvent) => void)({ type: "field-pasted", id, name: c.name, pasted }),
+      // (On a phone the window fills the room, and its contents take what is left.)
+      grew: (by) => {
+        if (this.#root.dataset.small === undefined) win.content.style.height = `${Math.max(MIN_HEIGHT, parseFloat(getComputedStyle(win.content).height) - by)}px`;
+        this.#resizers.get(id)?.();
+      },
+    });
+    const row = area.parentElement ?? element("div", "lines", {}, area);
+    for (const other of [...row.children]) if (other !== area) other.remove();
+    if (beside) row.append(this.#control(id, beside, true));
+    for (const other of [...bar.children]) if (other !== row) other.remove();
+    const made = (some: FormControl[]) => some.map((o) => this.#control(id, o, true));
+    if (row.parentElement !== bar) bar.replaceChildren(row);
+    row.before(...made(controls.slice(0, at)));
+    row.after(...made(controls.slice(at + (beside ? 2 : 1))));
+    if (c.options.includes("focus") && this.#focused === id && document.activeElement !== area) area.focus({ preventScroll: true });
   }
 
   /** A line of text along the bottom of a window: what it is doing ("" takes it away). */
@@ -2887,6 +3057,7 @@ export class Desktop {
     input.value = c.value;
     // (A field with the option `secret` shows nothing of what is typed: a password, which ssh-askpass asks for.)
     if (c.kind === "field" && c.options[0] === "secret") { input.type = "password"; input.autocomplete = "off"; }
+    if (inline && c.options.includes("arrows")) input.dataset.arrows = "";
     // (What may be typed, desktop 0.24.0: kept to before the owner hears of it.)
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
     // (Whether its text was typed: was-pasted. A toolbar set again with the text it had keeps what was said of it.)
@@ -3086,10 +3257,13 @@ export class Desktop {
         Object.assign(content.style, { width: was.width, height: was.height });
         if (was.width === "") { const win = this.#open.get(id); if (win) this.#fit(win, was.outer.w, was.outer.h); }
         this.#was.delete(id);
+        // (A directory viewer put back: what was remembered of its folder before is too.)
+        if (was.viewer) keepViewerSize(was.viewer.path, was.viewer.size);
       } else {
         // (The size is noted in pixels: a terminal has no set size until it is first resized.)
         const now = getComputedStyle(content);
-        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight } });
+        const path = this.#viewerPath(id);
+        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight }, viewer: path === null ? undefined : { path, size: viewerSize(path) } });
         const extra = { w: el.offsetWidth - content.clientWidth, h: el.offsetHeight - content.clientHeight };
         // Icons and tables grow only as far as it takes to show everything; the rest fill the desktop.
         const fits = kind === "icons" || kind === "table";
@@ -3101,6 +3275,7 @@ export class Desktop {
         if ((!fits && !most) || el.offsetLeft + want.w + extra.w > this.#windows.clientWidth || el.offsetTop + want.h + extra.h > this.#windows.clientHeight) Object.assign(el.style, { left: "0px", top: "0px" });
         content.style.width = `${want.w}px`;
         content.style.height = `${want.h}px`;
+        if (path !== null) keepViewerSize(path, want);
       }
       requestAnimationFrame(() => { resized(); this.#changed(id); });
       // The button took the keyboard when it was pressed: give it back to the window.
@@ -3116,22 +3291,25 @@ export class Desktop {
     let due = false;
     // (Measured once a drag, at its first move: the least width the furniture and toolbar allow, and the toolbar's height then.)
     // (And the contents' size as CSS has it, without their padding, so that the window does not jump as the drag starts.)
-    let sizing: { from: object; least: number; bar: HTMLElement | null; tall: number; w: number; h: number } | null = null;
+    let sizing: { from: object; least: number; bars: HTMLElement[]; tall: number; w: number; h: number } | null = null;
     this.#drag(el.querySelector<HTMLElement>(".resize")!, (dx, dy, from) => {
       if (sizing?.from !== from) {
-        const bar = el.querySelector<HTMLElement>(":scope > .toolbar");
+        const bars = [...el.querySelectorAll<HTMLElement>(":scope > .toolbar")];
         const now = getComputedStyle(content);
-        sizing = { from, least: this.#leastWidth(el, content), bar, tall: bar?.offsetHeight ?? 0, w: parseFloat(now.width), h: parseFloat(now.height) };
+        sizing = { from, least: this.#leastWidth(el, content), bars, tall: bars.reduce((n, b) => n + b.offsetHeight, 0), w: parseFloat(now.width), h: parseFloat(now.height) };
       }
       content.style.width = `${Math.max(MIN_WIDTH, sizing.least, sizing.w + dx)}px`;
       // A toolbar that wraps onto more lines (or fewer) takes its room from the work area (or gives it back): the window's bottom stays with the pointer.
-      const grew = sizing.bar ? sizing.bar.offsetHeight - sizing.tall : 0;
+      const grew = sizing.bars.reduce((n, b) => n + b.offsetHeight, 0) - sizing.tall;
       content.style.height = `${Math.max(MIN_HEIGHT, sizing.h + dy - grew)}px`;
       this.#moved(id);
       if (due) return;
       due = true;
       requestAnimationFrame(() => { due = false; resized(); });
-    }, el, content);
+    }, el, content, () => {
+      const path = this.#viewerPath(id);
+      if (path !== null) keepViewerSize(path, { w: parseFloat(content.style.width), h: parseFloat(content.style.height) });
+    });
     // (A window made smaller than its title bar's tools, or its toolbar's widest control, is widened once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
     return el;
@@ -3148,8 +3326,7 @@ export class Desktop {
     if (!title || inner === 0) return 0;
     let need = 24;
     for (const part of title.children) if (!part.classList.contains("title")) need += (part as HTMLElement).offsetWidth;
-    const bar = el.querySelector<HTMLElement>(":scope > .toolbar");
-    if (bar) {
+    for (const bar of el.querySelectorAll<HTMLElement>(":scope > .toolbar")) {
       bar.style.minWidth = "0";
       bar.style.width = "min-content";
       need = Math.max(need, bar.offsetWidth);
@@ -3212,9 +3389,8 @@ export class Desktop {
     const win = this.#open.get(id);
     if (!win || win.el.hidden || win.el.classList.contains("popup") || win.el.dataset.kind === "pinboard") return false;
     const title = win.el.querySelector<HTMLElement>(":scope > .titlebar");
-    const bar = win.el.querySelector<HTMLElement>(":scope > .toolbar");
     const spills = (part: HTMLElement | null) => part !== null && part.clientWidth > 0 && part.scrollWidth > part.clientWidth + 1;
-    if (!spills(title) && !spills(bar)) return false;
+    if (!spills(title) && ![...win.el.querySelectorAll<HTMLElement>(":scope > .toolbar")].some(spills)) return false;
     const least = this.#leastWidth(win.el, win.content);
     if (least <= parseFloat(getComputedStyle(win.content).width)) return false;
     win.content.style.width = `${least}px`;
@@ -3391,7 +3567,7 @@ export class Desktop {
     let scrolled = () => {};
     const view = terminal = new TerminalView(content, el.querySelector<HTMLElement>(".window-text")!, {
       cols, rows,
-      onInput: (bytes) => this.#send({ type: "terminal-input", id, bytes }),
+      onInput: (bytes, origin) => (this.#send as (event: ScreenEvent) => void)({ type: "terminal-input", id, bytes, origin }),
       onSize: (r, c) => this.#send({ type: "terminal-size", id, rows: r, cols: c }),
       onCopy: (text) => this.#copied(text),
       onKey: (key) => this.#send({ type: "key", id, key }),
@@ -4294,6 +4470,8 @@ export class Desktop {
     d.addEventListener("keydown", (event) => {
       if (event.isTrusted) this.#gestureAt = performance.now();
       if ((this.#switch || event.code === "Backquote") && this.#switchKeyDown(event)) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       if (event.key === "Escape" && this.#menu) return this.#closeMenu();
       if (event.key === "Enter" && linkOf(event.target)) { event.preventDefault(); return (linkOf(event.target) as HTMLElement).click(); }
       // (In its editor, Ctrl with X, V, Z or Y edits, as in a text window.)
@@ -4304,7 +4482,7 @@ export class Desktop {
       event.preventDefault();
       this.#send({ type: "key", id, key: `${event.ctrlKey ? "Ctrl+" : ""}${event.shiftKey && !ctrl ? "Shift+" : ""}${ctrl ? event.key.toLowerCase() : event.key}` });
     });
-    d.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
+    d.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
     // What is selected is the owner's to know; copying puts it on the clipboard every program shares.
     let picked = "";
     d.addEventListener("selectionchange", () => {
@@ -4654,6 +4832,31 @@ export class Desktop {
     if (!pinboard && !win.sized) { win.sized = true; this.#firstSize(id, win, items.length); }
   }
 
+  /** The folder a directory viewer in a window of its own shows (its help is the whole path); null for any other window, and for a tab. */
+  #viewerPath(id: number): string | null {
+    const win = this.#open.get(id), path = win?.el.dataset.help;
+    return win?.el.dataset.kind === "icons" && !win.group && path?.startsWith("/") ? path : null;
+  }
+
+  /**
+   * A new viewer of a folder whose viewer the user has sized opens at that size, in place of its first size: no larger
+   * than the desktop (what is remembered stays as it is), and moved up or left if it would not be all on it.
+   */
+  #keptSize(id: number, win: Win): void {
+    const path = this.#viewerPath(id), { el, content } = win;
+    if (path === null || this.#touch?.small || content.style.height !== "" || el.hidden) return;
+    const size = viewerSize(path, true);
+    if (!size) return;
+    win.sized = true;
+    const now = getComputedStyle(content), room = { w: this.#windows.clientWidth, h: this.#windows.clientHeight };
+    const extra = { w: el.offsetWidth - parseFloat(now.width), h: el.offsetHeight - parseFloat(now.height) };
+    content.style.width = `${Math.max(MIN_WIDTH, Math.min(size.w, room.w - extra.w))}px`;
+    content.style.height = `${Math.max(MIN_HEIGHT, Math.min(size.h, room.h - extra.h))}px`;
+    el.style.left = `${Math.max(0, Math.min(el.offsetLeft, room.w - el.offsetWidth))}px`;
+    el.style.top = `${Math.max(0, Math.min(el.offsetTop, room.h - el.offsetHeight))}px`;
+    requestAnimationFrame(() => { this.#resizers.get(id)?.(); this.#changed(id); });
+  }
+
   /**
    * A viewer's first size: as tall as its items need, when the desktop has the room below where it opened (as RISC OS's
    * Filer opens a directory). Only when nothing has sized it (a tab's frame, a session's place), and it is not asked
@@ -4936,8 +5139,8 @@ export class Desktop {
           // opened on the other side if it would run off the left or the right.
           const place = () => {
             const led = el.querySelector<HTMLElement>(":scope > .menu-panel, :scope > .menu-info");
-            // (On a phone a submenu opens within its menu, page.css, which is moved up to hold it.)
-            if (this.#touch?.small) { menuFits(menu); return; }
+            // (On a phone, and in a menu a tablet has no room for, a submenu opens within its menu, page.css, which is moved up to hold it.)
+            if (this.#menu?.hasAttribute("data-within")) { menuFits(menu); return; }
             if (!led || led.offsetParent === null) return;
             Object.assign(led.style, { top: "", left: "", right: "" });
             const edge = this.#root.getBoundingClientRect();
@@ -4971,6 +5174,9 @@ export class Desktop {
     // a choice is not the window losing the keyboard, and typing goes on there after it.)
     menu.addEventListener("mousedown", (event) => { if (!(event.target as HTMLElement).closest("input")) event.preventDefault(); });
     this.#root.append(menu);
+    // (A phone's menu is no taller than the screen and holds its submenus: page.css. So is a tablet's that would not fit.)
+    const row = menu.querySelector<HTMLElement>(".entry")?.offsetHeight ?? 0, high = this.#root.clientHeight;
+    menu.toggleAttribute("data-within", !!this.#touch?.coarse && (this.#touch.small || menu.offsetHeight > high || [...menu.querySelectorAll(".menu-panel")].some((p) => p.childElementCount * row > high)));
     // Where the button was pressed, moved in if it would run off the screen. Near the right
     // edge, submenus open to the left.
     // A menu from the icon bar sits above the bar, as on RISC OS.
@@ -4991,6 +5197,7 @@ export class Desktop {
     if (again) return;
     const menu = document.createElement("div");
     menu.className = "menu-panel menu";
+    menu.toggleAttribute("data-within", this.#touch?.small === true);
     menu.setAttribute("role", "menu");
     menu.dataset.for = select.dataset.name ?? "";
     const heading = document.createElement("div");
@@ -5102,7 +5309,7 @@ export class Desktop {
   }
 
   /** Follows a drag that starts on `handle`, reporting how far the pointer has moved. */
-  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win): void {
+  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win, done?: () => void): void {
     handle.addEventListener("pointerdown", (down) => {
       if (down.button !== 0 || (down.target as HTMLElement).closest("button")) return;
       down.preventDefault();
@@ -5110,11 +5317,13 @@ export class Desktop {
       if (this.#touch?.small) return;
       const from = { left: win.offsetLeft, top: win.offsetTop, width: sized.clientWidth, height: sized.clientHeight };
       handle.setPointerCapture(down.pointerId);
-      const onMove = (e: PointerEvent) => move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from);
+      let moved = false;
+      const onMove = (e: PointerEvent) => { moved = true; move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from); };
       const end = () => {
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
+        if (moved) done?.();
         this.refocus();
       };
       handle.addEventListener("pointermove", onMove);

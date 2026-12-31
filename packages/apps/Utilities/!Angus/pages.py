@@ -1,7 +1,7 @@
 """Reading a web page for Angus (ADR 0176): the address checked, the page fetched without anything of the user's, its words.
 
-The address may be the model's own, made up after reading something hostile: so it is only ever fetched after the page's question,
-which shows it whole. What is held here, whatever is answered:
+The address may be the model's own, made up after reading something hostile: so it is fetched after the page's question, which shows it whole, or
+where the user's earlier yes to that site stands for it (actions.Session, ADR 0179). What is held here, whatever is answered:
 
   - http or https at its usual port, to a host with a name; never this computer or a private network, by any spelling or by what
     the name turns out to be. The addresses found are looked at, and the connection is made to the one looked at, not to the name again.
@@ -59,6 +59,11 @@ def address(given):
         raise x.Refused("The address has steps back in it (..), so it is not what it seems.")
     fit = lambda s: re.sub(r"[^A-Za-z0-9._~:/?@!$&()*+,;=%-]", lambda m: f"%{ord(m[0]):02X}", s)  # noqa: E731
     return f"{u.scheme.lower()}://{host}{fit(u.path) or '/'}{'?' + fit(u.query) if u.query else ''}"
+
+
+def site(url):
+    """The site of an address that `address` gave: "https://" and its exact host, as the page names what a yes covers."""
+    return "/".join(url.split("/", 3)[:3])
 
 
 def public(ip):

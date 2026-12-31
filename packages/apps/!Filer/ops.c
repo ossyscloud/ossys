@@ -456,14 +456,20 @@ const char *trusted(const char *dir) {
 }
 
 /* Consoles of programs started from here: each waits out of sight unless its program writes to it. */
-struct console { struct console *next; ossys_handle win, child; uint32_t id, pid; char *name; };
+struct console { struct console *next; ossys_handle win, child; uint32_t id, pid; char *name, *ended; };
 static struct console *consoles;
+
+static struct console *console_of(uint32_t id) {
+  for (struct console *c = consoles; c; c = c->next) if (c->id == id) return c;
+  return NULL;
+}
 
 static void console_free(struct console *gone) {
   for (struct console **at = &consoles; *at; at = &(*at)->next) if (*at == gone) { *at = gone->next; break; }
   ossys_drop(gone->child);
   ossys_drop(gone->win);
   free(gone->name);
+  free(gone->ended);
   free(gone);
 }
 
@@ -638,11 +644,31 @@ void reap(void) {
       ossys_drop(c->child);
       c->child = 0;
       c->pid = 0;
+      c->ended = keep(ended.signal_ ? text("ended by signal %d", (int)ended.signal_) : text("ended with status %d", (int)ended.code));
       if (ossys_desktop_window_close_if_unused(c->win, &unused) == 0 && unused) console_free(c);
       else ossys_desktop_window_set_title(c->win, text("%s (finished)", c->name));
       break;
     }
   }
+}
+
+/* Ask Angus about what a program printed: the end of its console's text, with how it ended. Angus shows it, and sends it when the user says (ADR 0188). */
+#define OUTPUT_MOST 20000
+static void ask_output(uint32_t id) {
+  for (struct console *c = consoles; c; c = c->next) {
+    const char *said = NULL;
+    if (c->id != id || ossys_desktop_window_shown_text(c->win, OUTPUT_MOST, &said, NULL) != 0 || !said) continue;
+    if (!ossys_ask_angus("output", text("%s, %s", c->name, c->ended ? c->ended : "still running"), said, strlen(said))) message("This could not be given to Angus.");
+    return;
+  }
+}
+
+/* The same about files chosen in a viewer: their paths, which Angus reads as files dropped on it. */
+static void ask_files(const char *dir, const struct entries *chosen) {
+  struct buf b = { 0 };
+  for (int i = 0; i < chosen->len; i++) if (!chosen->items[i].directory) { buf_add(&b, join(dir, chosen->items[i].name)); buf_addn(&b, "", 1); }
+  if (b.len && !ossys_ask_angus("files", "", b.data, b.len)) message("The files could not be given to Angus.");
+  free(b.data);
 }
 
 /* Tells the Wimp what a program was started as, for a suspend: started again, it is started so, through its application's
@@ -1849,6 +1875,10 @@ void item_menu(int under, struct menu_for *subject) {
   menu_add(under, "Count", COUNT_ALL, 0, NULL);
   /* To the user's own computer, as a download (a directory as a zip). */
   menu_add(under, "Download", DOWNLOAD, 0, NULL);
+  /* (Only for files, and while a model is chosen to answer.) */
+  bool files = false;
+  for (int i = 0; i < subject->chosen.len; i++) files = files || !subject->chosen.items[i].directory;
+  if (files && ossys_angus_answers()) menu_add(under, "Ask Angus about this", ASK_FILES, 0, NULL);
   bool archives = several ? all_archives(&subject->chosen) : is_archive(&subject->entry);
   if (several) {
     if (archives) menu_add(under, "Extract", EXTRACT, 0, NULL);
@@ -2041,6 +2071,8 @@ static void choose(int index, const char *typed_) {
       break;
     }
     case DOWNLOAD: download(dir, &subject.chosen); break;
+    case ASK_FILES: ask_files(dir, &subject.chosen); break;
+    case ASK_OUTPUT: ask_output((uint32_t)c.a); break;
     case EXTRACT:
       if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name, NULL);
       else if (subject.has_entry) extract(dir, entry->name, NULL);
@@ -2074,83 +2106,80 @@ static void choose(int index, const char *typed_) {
 
 /* ---- The pinboard ------------------------------------------------------------------------------------------ */
 
-/* The pinboard (the backdrop), and what is pinned to it. */
-struct pin { char *path; bool directory; int x, y; };
+/* The pinboard (the backdrop), and what is pinned to it, as the option PINS keeps it. A pin whose file cannot be found
+   (`there` false: /home or a folder not connected yet, perhaps) is kept in the list and not shown until it can: only the
+   user takes one off. */
+struct pin { char *path; bool directory, there; int x, y; };
 static ossys_handle pinboard;
 static uint32_t pinboard_id;
 static struct pin *pins;
 static int pins_len;
+/* The option as last read or set here, and the list in Desktop.json as last read or written (NULL: not known). */
+static char *pins_said, *pins_file;
+
+static struct pin *pin_in(struct pin *in, int n, const char *path) {
+  for (int i = 0; i < n; i++) if (!strcmp(in[i].path, path)) return &in[i];
+  return NULL;
+}
+static struct pin *pin_at(const char *path) { return pin_in(pins, pins_len, path); }
+/* The pin the screen's icon `index` is of (only those that are there are shown), or NULL. */
+static struct pin *pin_shown(int index) {
+  for (int i = 0; i < pins_len; i++) if (pins[i].there && index-- == 0) return &pins[i];
+  return NULL;
+}
+static void pin_to(struct pin **in, int *n, struct pin p) {
+  *in = regrab(*in, (size_t)(*n + 1) * sizeof **in);
+  p.path = keep(p.path);
+  (*in)[(*n)++] = p;
+}
+static void pin_off(struct pin *pin) {
+  free(pin->path);
+  memmove(pin, pin + 1, (size_t)(pins + pins_len - (pin + 1)) * sizeof *pin);
+  pins_len--;
+}
+static void pins_free(struct pin *in, int n) {
+  for (int i = 0; i < n; i++) free(in[i].path);
+  free(in);
+}
 
 /* The pinboard's icons, where they were put (a directory shown in a viewer drawn open: view_open_sprite). */
 static void send_pins(void) {
   if (!pinboard) return;
   ossys_desktop_item_t *items = ossys_alloc((size_t)pins_len * sizeof *items);
+  uint32_t shown = 0;
   for (int i = 0; i < pins_len; i++) {
     const struct pin *p = &pins[i];
+    if (!p->there) continue;
     struct entry as = { .name = (char *)leaf(p->path), .directory = p->directory };
     if (!p->directory) note_script(&as, p->path);
-    items[i] = (ossys_desktop_item_t){ leaf(p->path), view_open_sprite(p->path, sprite_at(p->path, &as)), p->path, "", p->x, p->y };
+    items[shown++] = (ossys_desktop_item_t){ leaf(p->path), view_open_sprite(p->path, sprite_at(p->path, &as)), p->path, "", p->x, p->y };
   }
-  ossys_desktop_window_set_items(pinboard, (ossys_desktop_item_list_t){ items, (uint32_t)pins_len });
+  ossys_desktop_window_set_items(pinboard, (ossys_desktop_item_list_t){ items, shown });
 }
 
-/* Shows the pinboard's icons where they were put, and keeps them. */
-static void show_pins(void) {
+/* A list as it is kept: [{"path": "...", "directory": true, "x": 40, "y": 40}, ...] (the caller frees it). */
+static char *pins_text(const struct pin *in, int n) {
   struct buf kept = { 0 };
   buf_add(&kept, "[");
-  for (int i = 0; i < pins_len; i++) {
-    const struct pin *p = &pins[i];
+  for (int i = 0; i < n; i++) {
     buf_add(&kept, i ? ",{\"path\":" : "{\"path\":");
-    buf_json(&kept, p->path);
-    buf_addf(&kept, ",\"directory\":%s,\"x\":%d,\"y\":%d}", p->directory ? "true" : "false", p->x, p->y);
+    buf_json(&kept, in[i].path);
+    buf_addf(&kept, ",\"directory\":%s,\"x\":%d,\"y\":%d}", in[i].directory ? "true" : "false", in[i].x, in[i].y);
   }
   buf_add(&kept, "]");
-  /* What is pinned is kept, as RISC OS kept it when the pinboard was saved. */
-  set_option("pinboard.pins", kept.data);
-  free(kept.data);
-  send_pins();
+  return kept.data;
 }
 
-void pins_open_changed(const char *path) {
-  for (int i = 0; i < pins_len; i++)
-    if (pins[i].directory && (!path || !strcmp(pins[i].path, path))) { send_pins(); return; }
-}
-
-static struct pin *pin_at(const char *path) {
-  for (int i = 0; i < pins_len; i++) if (!strcmp(pins[i].path, path)) return &pins[i];
-  return NULL;
-}
-static void pin_add(const char *path, bool directory, int x, int y) {
-  pins = regrab(pins, (size_t)(pins_len + 1) * sizeof *pins);
-  pins[pins_len++] = (struct pin){ keep(path), directory, x, y };
-}
-
-static void pin_choice(const struct choice *c) {
-  struct pin *pin = c->s ? pin_at(c->s) : NULL;
-  if (c->what == PIN_OPEN) { if (pin) open_path(pin->path, pin->directory, false, 0); return; }
-  if (c->what == PIN_REMOVE && pin) {
-    free(pin->path);
-    memmove(pin, pin + 1, (size_t)(pins + pins_len - (pin + 1)) * sizeof *pin);
-    pins_len--;
-  } else if (c->what == PIN_TIDY) {
-    for (int i = 0; i < pins_len; i++) { pins[i].x = 16 + i / 6 * 110; pins[i].y = 16 + i % 6 * 76; }
-  } else if (c->what == PIN_CLEAR) {
-    for (int i = 0; i < pins_len; i++) free(pins[i].path);
-    pins_len = 0;
-  }
-  show_pins();
-}
-
-/* Puts up the pinboard, with the pins an earlier session kept, where their files still exist. */
-void start_pinboard(void) {
-  if (ossys_desktop_wimp_create_pinboard(ossys_wimp(), &pinboard, NULL) == 0) ossys_desktop_window_id(pinboard, &pinboard_id);
-  else pinboard = 0;
-  /* [{"path": "...", "directory": true, "x": 40, "y": 40}, ...]; nothing usable kept is nothing pinned. */
-  const char *at = json_space(option("pinboard.pins"));
-  if (*at != '[') return;
+/* A list read (its pins added to `out`, none looked for): how many, or -1 if the text is not a list. */
+static int pins_parse(const char *at, struct pin **out) {
+  int n = 0;
+  *out = NULL;
+  at = json_space(at);
+  if (!at || *at != '[') return -1;
   at = json_space(at + 1);
   while (at && *at == '{') {
     char *path = NULL;
+    bool directory = false;
     double x = 0, y = 0;
     at = json_space(at + 1);
     while (at && *at == '"') {
@@ -2163,19 +2192,111 @@ void start_pinboard(void) {
         char *end;
         *(*key == 'x' ? &x : &y) = strtod(at, &end);
         at = end;
-      } else at = json_skip(at);
+      } else {
+        if (!strcmp(key, "directory")) directory = *at == 't';
+        at = json_skip(at);
+      }
       free(key);
       at = json_space(at);
       if (at && *at == ',') at = json_space(at + 1);
     }
-    struct stat st;
-    if (at && *at == '}' && path && stat(path, &st) == 0) pin_add(path, S_ISDIR(st.st_mode), (int)x, (int)y);
+    if (at && *at == '}' && path && !pin_in(*out, n, path)) pin_to(out, &n, (struct pin){ .path = path, .directory = directory, .x = (int)x, .y = (int)y });
     free(path);
     if (!at || *at != '}') break;
     at = json_space(at + 1);
     if (*at == ',') at = json_space(at + 1);
   }
-  if (pins_len > 0) show_pins();
+  return n;
+}
+
+/* Shows the pinboard's icons where they were put, and keeps them, as RISC OS kept them when the pinboard was saved. */
+static void show_pins(void) {
+  free(pins_said);
+  pins_said = pins_text(pins, pins_len);
+  set_option(PINS, pins_said);
+  send_pins();
+}
+
+/* Looks for a pin's file: true if whether it is there has changed. */
+static bool pin_look(struct pin *p) {
+  struct stat st;
+  bool was = p->there;
+  p->there = stat(p->path, &st) == 0;
+  if (p->there) p->directory = S_ISDIR(st.st_mode);
+  return p->there != was;
+}
+void pins_look(void) {
+  bool changed = false;
+  for (int i = 0; i < pins_len; i++) changed |= pin_look(&pins[i]);
+  if (changed) send_pins();
+}
+
+/* (Called before each change to the list, so that none is made to an older one.) */
+void pins_read(void) {
+  const char *now = option(PINS);
+  if (pins_said && !strcmp(now, pins_said)) return;
+  free(pins_said);
+  pins_said = keep(now);
+  pins_free(pins, pins_len);
+  pins_len = pins_parse(now, &pins);
+  if (pins_len < 0) pins_len = 0;
+  for (int i = 0; i < pins_len; i++) pin_look(&pins[i]);
+  send_pins();
+}
+
+void pins_based(const char *file) { free(pins_file); pins_file = keep(file); }
+
+char *pins_merged(const char *mine, const char *theirs) {
+  struct pin *m, *t, *was = NULL, *all = NULL;
+  int mn = pins_parse(mine, &m), tn = pins_parse(theirs, &t), wn = pins_file ? pins_parse(pins_file, &was) : 0, n = 0;
+  if (tn < 0) { pins_free(m, mn); pins_free(was, wn); return keep(mine); }
+  /* The file's: but for those taken off here, and where they were moved to here. */
+  for (int i = 0; i < tn; i++) {
+    const struct pin *here = pin_in(m, mn, t[i].path), *old = pin_in(was, wn, t[i].path);
+    if (!here && old) continue;
+    pin_to(&all, &n, here && !(old && old->x == here->x && old->y == here->y) ? *here : t[i]);
+  }
+  /* Then those put on here (or moved here since another browser took them off). */
+  for (int i = 0; i < mn; i++) {
+    const struct pin *old = pin_in(was, wn, m[i].path);
+    if (!pin_in(t, tn, m[i].path) && !(old && old->x == m[i].x && old->y == m[i].y)) pin_to(&all, &n, m[i]);
+  }
+  char *out = pins_text(all, n);
+  pins_free(m, mn);
+  pins_free(t, tn);
+  pins_free(was, wn);
+  pins_free(all, n);
+  return out;
+}
+
+void pins_open_changed(const char *path) {
+  for (int i = 0; i < pins_len; i++)
+    if (pins[i].directory && (!path || !strcmp(pins[i].path, path))) { send_pins(); return; }
+}
+
+static void pin_choice(const struct choice *c) {
+  pins_read();
+  struct pin *pin = c->s ? pin_at(c->s) : NULL;
+  if (c->what == PIN_OPEN) { if (pin) open_path(pin->path, pin->directory, false, 0); return; }
+  if (c->what == PIN_REMOVE && pin) pin_off(pin);
+  else if (c->what == PIN_TIDY) {
+    /* (Those not shown now come after those that are.) */
+    for (int k = 0, shown = 1; shown >= 0; shown--)
+      for (int i = 0; i < pins_len; i++) if (pins[i].there == (shown == 1)) { pins[i].x = 16 + k / 6 * 110; pins[i].y = 16 + k % 6 * 76; k++; }
+  } else if (c->what == PIN_CLEAR) {
+    /* (All that are shown: one the user cannot see now is not taken off behind their back.) */
+    for (int i = pins_len - 1; i >= 0; i--) if (pins[i].there) pin_off(&pins[i]);
+  }
+  show_pins();
+}
+
+/* Puts up the pinboard, with the pins kept in this browser (those of /home's Choices follow when it is connected, home.c). */
+void start_pinboard(void) {
+  if (ossys_desktop_wimp_create_pinboard(ossys_wimp(), &pinboard, NULL) == 0) ossys_desktop_window_id(pinboard, &pinboard_id);
+  else pinboard = 0;
+  /* (A list changed here since the file was last written is not what the file had: that is then not known.) */
+  if (!line_in(option("system.choices-unsaved"), PINS)) pins_based(option(PINS));
+  pins_read();
   /* A picture of the user's as the backdrop is the page's only once handed over: again in each session. */
   backdrop_supply(NULL);
 }
@@ -2186,7 +2307,9 @@ const char *pin_command(const char *path, bool placed, int x, int y) {
   struct stat st;
   if (*path != '/') return text("'%s' is not a whole path", path);
   if (stat(path, &st) != 0) return text("'%s': %s", path, strerror(errno));
+  pins_read();
   struct pin *pin = pin_at(path);
+  if (pin && pin_look(pin)) send_pins();
   if (!placed && pin) return NULL;
   for (int i = 0; !placed; i++) {
     int gx = 16 + i / 6 * 110, gy = 16 + i % 6 * 76, near = 0;
@@ -2194,28 +2317,24 @@ const char *pin_command(const char *path, bool placed, int x, int y) {
     if (!near) { x = gx; y = gy; placed = true; }
   }
   if (pin) { pin->x = x; pin->y = y; }
-  else pin_add(path, S_ISDIR(st.st_mode), x, y);
+  else pin_to(&pins, &pins_len, (struct pin){ (char *)path, S_ISDIR(st.st_mode), true, x, y });
   show_pins();
   return NULL;
 }
 
-/* `filer unpin <path>`: every pin of it taken off. */
+/* `filer unpin <path>`: its pin taken off. */
 const char *unpin_command(const char *path) {
   struct stat st;
-  int was = pins_len;
-  for (int i = pins_len - 1; i >= 0; i--) {
-    if (strcmp(pins[i].path, path)) continue;
-    free(pins[i].path);
-    memmove(&pins[i], &pins[i + 1], (size_t)(pins_len - i - 1) * sizeof *pins);
-    pins_len--;
-  }
-  if (pins_len < was) { show_pins(); return NULL; }
+  pins_read();
+  struct pin *pin = pin_at(path);
+  if (pin) { pin_off(pin); show_pins(); return NULL; }
   return stat(path, &st) != 0 ? text("'%s': %s", path, strerror(errno)) : text("'%s' is not pinned", path);
 }
 
-/* `filer pins`: "<x>\t<y>\t<path>" to a line. */
+/* `filer pins`: "<x>\t<y>\t<path>" to a line, and "\t(not found now)" after one that is kept and not shown. */
 void pins_list(struct buf *out) {
-  for (int i = 0; i < pins_len; i++) buf_addf(out, "%d\t%d\t%s\n", pins[i].x, pins[i].y, pins[i].path);
+  pins_read();
+  for (int i = 0; i < pins_len; i++) buf_addf(out, "%d\t%d\t%s%s\n", pins[i].x, pins[i].y, pins[i].path, pins[i].there ? "" : "\t(not found now)");
 }
 
 /* ---- The backdrop ------------------------------------------------------------------------------------------- */
@@ -2240,14 +2359,72 @@ static const char *picture_kind(const unsigned char *b, size_t n) {
   return NULL;
 }
 
+/* A file's bytes handed to the page as one of the set `what`, a piece at a time; `last`: the set is whole with it. */
+static bool supply_file(const char *what, const char *path, const struct buf *bytes, bool last) {
+  bool ok = true;
+  for (size_t at = 0; ok && (at < bytes->len || at == 0); at += SUPPLY_PIECE) {
+    size_t n = bytes->len - at < SUPPLY_PIECE ? bytes->len - at : SUPPLY_PIECE;
+    ok = ossys_desktop_wimp_supply(ossys_wimp(), what, path, (ossys_bytes){ (const uint8_t *)bytes->data + at, (uint32_t)n }, at + n < bytes->len || !last) == 0;
+  }
+  return ok;
+}
+static struct buf file_bytes(int fd) {
+  struct buf bytes = { 0 };
+  char piece[65536];
+  buf_add(&bytes, "");
+  for (ssize_t got; (got = read(fd, piece, sizeof piece)) > 0;) buf_addn(&bytes, piece, (size_t)got);
+  close(fd);
+  return bytes;
+}
+
+/* (As supply_theme and supply_iconset in ossys/wimp.py, which Configure uses: a theme's files by their paths within it, an
+   icon set's pictures by their whole paths. The page sets the limits, and cleans what it takes.) */
+void look_supply(const char *what, const char *dir) {
+  static const char *const SUBS[] = { "", "pictures", "!Sprites", "sprites" };
+  bool theme = !strcmp(what, "theme");
+  struct stat st, image;
+  struct { char **items; int n; } files = { NULL, 0 };
+  if (*dir != '/' || stat(dir, &st) != 0 || stat("/", &image) != 0 || st.st_dev == image.st_dev) return;
+  if (theme && stat(join(dir, "theme.json"), &st) != 0) return;
+  off_t total = 0;
+  for (size_t s = 0; s < (theme ? COUNT(SUBS) : 1); s++) {
+    struct entries all;
+    char *in = keep(*SUBS[s] ? join(dir, SUBS[s]) : dir);
+    if (list_shown(in, &all)) {
+      for (int i = 0; i < all.len; i++) {
+        const char *name = all.items[i].name;
+        char ext[16];
+        ext_of(name, ext);
+        if (theme ? !*SUBS[s] && strcmp(name, "theme.json") && strcmp(name, "theme.css") : strcmp(ext, "svg") && strcmp(ext, "png")) continue;
+        char *path = keep(join(in, name));
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (total += st.st_size) > PICTURE_MOST) { free(path); continue; }
+        files.items = regrab(files.items, (size_t)(files.n + 1) * sizeof *files.items);
+        files.items[files.n++] = path;
+      }
+      entries_free(&all);
+    }
+    free(in);
+  }
+  for (int i = 0; i < files.n; i++) {
+    int fd = open(files.items[i], O_RDONLY);
+    struct buf bytes = { 0 };
+    if (fd >= 0) bytes = file_bytes(fd); else buf_add(&bytes, "");
+    supply_file(what, theme ? files.items[i] + strlen(dir) + 1 : files.items[i], &bytes, i == files.n - 1);
+    free(bytes.data);
+    free(files.items[i]);
+  }
+  free(files.items);
+}
+
 /* Reads a picture whole and hands it to the page under its path. NULL, or what was wrong. With `path` NULL, the one the
    options name, if it is a file outside the image (the start of a session, or /home come back): nothing said. */
-const char *backdrop_supply(const char *path) {
+bool picture_outside(const char *backdrop, const char *path) {
   struct stat st, image;
-  if (!path) {
-    path = option("pinboard.picture");
-    if (strcmp(option("pinboard.backdrop"), "Picture file") || *path != '/' || stat(path, &st) != 0 || stat("/", &image) != 0 || st.st_dev == image.st_dev) return NULL;
-  }
+  return !strcmp(backdrop, "Picture file") && *path == '/' && stat(path, &st) == 0 && stat("/", &image) == 0 && st.st_dev != image.st_dev;
+}
+const char *backdrop_supply(const char *path) {
+  struct stat st;
+  if (!path && !picture_outside(option("pinboard.backdrop"), path = option("pinboard.picture"))) return NULL;
   char ext[16];
   ext_of(leaf(path), ext);
   if (strcmp(ext, "png") && strcmp(ext, "jpg") && strcmp(ext, "jpeg") && strcmp(ext, "gif") && strcmp(ext, "webp") && strcmp(ext, "svg"))
@@ -2256,17 +2433,10 @@ const char *backdrop_supply(const char *path) {
   if (fd < 0) return text("'%s': %s", path, strerror(errno));
   if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return text("'%s' is not a file", path); }
   if (st.st_size > PICTURE_MOST) { close(fd); return text("'%s' is larger than 16M, the most the desktop takes", path); }
-  struct buf bytes = { 0 };
-  char piece[65536];
-  for (ssize_t got; (got = read(fd, piece, sizeof piece)) > 0;) buf_addn(&bytes, piece, (size_t)got);
-  close(fd);
+  struct buf bytes = file_bytes(fd);
   const char *kind = picture_kind((const unsigned char *)bytes.data, bytes.len);
   if (!kind || (!strcmp(ext, "svg") != !strcmp(kind, "svg"))) { free(bytes.data); return text("'%s' is not a picture (PNG, JPEG, GIF, WebP or SVG)", path); }
-  bool ok = true;
-  for (size_t at = 0; ok && (at < bytes.len || at == 0); at += SUPPLY_PIECE) {
-    size_t n = bytes.len - at < SUPPLY_PIECE ? bytes.len - at : SUPPLY_PIECE;
-    ok = ossys_desktop_wimp_supply(ossys_wimp(), "backdrop", path, (ossys_bytes){ (const uint8_t *)bytes.data + at, (uint32_t)n }, at + n < bytes.len) == 0;
-  }
+  bool ok = supply_file("backdrop", path, &bytes, true);
   free(bytes.data);
   return ok ? NULL : text("the desktop did not take '%s' (%s)", path, ossys_error());
 }
@@ -2518,22 +2688,31 @@ bool ops_handle(const event_t *e) {
     if (asked && asked->confirm && e->index == 1) { if (asked->chosen.len > 0) remove_now(asked->dir, &asked->chosen); else view_disconnect(asked->dir); }
     if (asked) box_free(asked);
   } else if (e->kind == EVENT(ITEM_OPEN) && pinboard && e->target == pinboard_id) {
-    if (e->index >= 0 && e->index < pins_len) {
-      char *path = keep(pins[e->index].path);
-      open_path(path, pins[e->index].directory, e->shift, 0);
+    const struct pin *pin = e->index >= 0 ? pin_shown(e->index) : NULL;
+    if (pin) {
+      char *path = keep(pin->path);
+      open_path(path, pin->directory, e->shift, 0);
       free(path);
     }
+  } else if (e->kind == EVENT(WINDOW_MENU) && console_of(e->target)) {
+    /* A program's console has a menu only for this. */
+    if (ossys_angus_answers()) {
+      menu_begin();
+      menu_add(-1, "Ask Angus about this", ASK_OUTPUT, (int)e->target, NULL);
+      menu_show(console_of(e->target)->name, NULL);
+    }
   } else if (e->kind == EVENT(WINDOW_MENU) && pinboard && e->target == pinboard_id) {
+    const struct pin *pin = e->index >= 0 ? pin_shown(e->index) : NULL;
     menu_begin();
-    if (e->index >= 0 && e->index < pins_len) {
-      const char *path = pins[e->index].path;
+    if (pin) {
+      const char *path = pin->path;
       menu_add(-1, text("Open '%s'", leaf(path)), PIN_OPEN, 0, path);
       menu_add(-1, "Remove from pinboard", PIN_REMOVE, 0, path);
       menu_show(text("'%s'", leaf(path)), NULL);
     } else {
       /* On the bare backdrop: the pinboard's own menu. */
-      menu_add(-1, "Tidy", PIN_TIDY, 0, NULL)->disabled = pins_len == 0;
-      menu_add(-1, "Remove all", PIN_CLEAR, 0, NULL)->disabled = pins_len == 0;
+      menu_add(-1, "Tidy", PIN_TIDY, 0, NULL)->disabled = !pin_shown(0);
+      menu_add(-1, "Remove all", PIN_CLEAR, 0, NULL)->disabled = !pin_shown(0);
       menu_show("Pinboard", NULL);
     }
   } else if (e->kind == EVENT(ITEM_DROP) && pinboard && e->target == pinboard_id) {
@@ -2555,6 +2734,7 @@ bool ops_handle(const event_t *e) {
     free(brought);
     free(lines);
     lines = all;
+    pins_read();
     int i = 0;
     for (char *path = lines; path; path = next) {
       struct stat st;
@@ -2565,8 +2745,8 @@ bool ops_handle(const event_t *e) {
       int x = at_x + i++ * 100;
       if (stat(path, &st) != 0) continue;
       struct pin *pin = pin_at(path);
-      if (pin) { pin->x = x; pin->y = at_y; }
-      else pin_add(path, S_ISDIR(st.st_mode), x, at_y);
+      if (pin) { pin->x = x; pin->y = at_y; pin->there = true; pin->directory = S_ISDIR(st.st_mode); }
+      else pin_to(&pins, &pins_len, (struct pin){ path, S_ISDIR(st.st_mode), true, x, at_y });
     }
     free(lines);
     show_pins();

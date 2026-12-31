@@ -1,0 +1,32 @@
+--- a/xkb/xkbEvents.c
++++ b/xkb/xkbEvents.c
+@@ -40,6 +40,7 @@
+ #include "windowstr.h"
+ #include <xkbsrv.h>
+ #include "xkb.h"
++#include "xace.h"
+ 
+ /***====================================================================***/
+ 
+@@ -238,7 +239,9 @@
+     while (interest) {
+         if ((!interest->client->clientGone) &&
+             (interest->client->xkbClientFlags & _XkbClientInitialized) &&
+-            (interest->stateNotifyMask & changed)) {
++            (interest->stateNotifyMask & changed) &&
++            XaceHook(XACE_DEVICE_ACCESS, interest->client, kbd,
++                     DixReadAccess) == Success) {
+             pSN->sequenceNumber = interest->client->sequence;
+             pSN->time = time;
+             pSN->changed = changed;
+@@ -447,7 +450,9 @@
+         if ((!interest->client->clientGone) &&
+             (interest->client->xkbClientFlags & _XkbClientInitialized) &&
+             (((xkbType == XkbIndicatorStateNotify) &&
+-              (interest->iStateNotifyMask & changed)) ||
++              (interest->iStateNotifyMask & changed) &&
++              XaceHook(XACE_DEVICE_ACCESS, interest->client, kbd,
++                       DixReadAccess) == Success) ||
+              ((xkbType == XkbIndicatorMapNotify) &&
+               (interest->iMapNotifyMask & changed)))) {
+             if (!initialized) {

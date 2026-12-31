@@ -14,10 +14,12 @@
 // names at the top of /home that begin with a dot and any application's !Boot (capOf), and
 // the rules are matched as a filing system that takes no notice of case would match them; in /proc it sees only its
 // own processes, and of /dev/pts only the terminals its own processes made or its session was given. What the user lent
-// its tree (a folder opened with its program, or dropped on its window) it reaches too: ADR 0136.
+// its tree (a folder opened with its program, or dropped on its window) it reaches too: ADR 0136. A symbolic link it makes
+// is marked (guestlinks.ts), and leads a program that is not confined no further than its maker could go: ADR 0180.
 import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFileType, type FsFsStat, type FsLinkFound, type FsMountInfo, type FsStat, type IoTerminals, type KernelProcess, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { createFifos } from "./fifos.ts";
+import { madeWith, markOf, plainTarget } from "./guestlinks.ts";
 import { createLocks } from "./locks.ts";
 import { Watcher, type Resolve, type WatcherSaved } from "./watches.ts";
 import type { ModulePart } from "./checkpoint-api.ts";
@@ -88,6 +90,22 @@ function ruleOf(files: readonly (readonly [string, boolean])[], abs: readonly st
 const BOOT = ["home", "!boot"];
 /* And (ADR 0178) npm's cache, whose packages the user's npm and npx run, and /tmp/.ossys, where the system's own programs keep scratch too large for /run. */
 const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], ["home", ".local", "share", "angus"], ["tmp", ".npm"], ["tmp", ".ossys"]];
+/**
+ * But for one thing beneath it (ADR 0185): `/tmp/.ossys/lent/<name>`, where the system puts what one confined tree alone is to have.
+ * A loan of just that, or of something beneath it, opens it to the tree it was lent to: as written, never in another spelling, and never by
+ * a loan of what is above it. On the way there the tree sees two directories with nothing in them but what it was lent. No other tree sees any of it.
+ */
+const LENT = ["tmp", ".ossys", "lent"];
+function lentThere(loans: readonly (readonly [string, boolean])[] | undefined, abs: readonly string[]): Reach {
+  let way = false;
+  for (const [path] of loans ?? []) {
+    const { exact } = partsOf(path);
+    if (exact.length <= LENT.length || !under(exact, LENT)) continue;
+    if (under(abs, exact)) return "rw"; // (or less: the loan itself says)
+    way ||= abs.length >= 2 && under(exact, abs);
+  }
+  return way ? "pass" : null;
+}
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
 /**
@@ -98,12 +116,21 @@ const under = (path: readonly string[], prefix: readonly string[]) => prefix.len
  *   directories on the way it may make (`leadsToOwn`). (Linux programs have a home of their own, ~/linux/home: Blink.)
  * - an application's `!Boot`, a file or a directory, wherever it is: the Filer acts on one's plain `filer` lines when its
  *   directory is shown. Everywhere rather than under /home alone, since a link in /home leads the Filer to one in /tmp.
+ * - at the top of /home and of /tmp, what is looked for there from any project beneath that has none of its own (ADR 0181):
+ *   `node_modules` (Node, from every program and every package npx fetched), `package.json` (npm) and tools' settings that
+ *   are programs (`eslint.config.js`, `<tool>.config.mjs`). In a project they are the project's, as its sources are.
  * As every rule here it is asked of where a path really leads, and of both ends of a rename or a link, so neither can
  * be put in place under another name first.
  */
+const ABOVE_PROJECTS = /^(node_modules|package\.json|.+\.config\.[cm]?[jt]s)$/;
+const aboveProjects = (folded: readonly string[]) => folded.length > 1 && (folded[0] === "home" || folded[0] === "tmp") && ABOVE_PROJECTS.test(folded[1]!);
 const dotted = (abs: readonly string[], folded: readonly string[]) => folded[0] === "home" && abs.length > 1 && (abs[1]!.startsWith(".") || folded[1]!.startsWith("."));
-function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
-  if (HIDDEN.some((h) => under(folded, h))) return null;
+function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[], loans?: readonly (readonly [string, boolean])[]): Reach {
+  if (HIDDEN.some((h) => under(folded, h))) {
+    const lent = lentThere(loans, abs);
+    if (lent !== "rw") return lent;
+  }
+  if (aboveProjects(folded)) return "ro";
   const dot = dotted(abs, folded);
   if (!dot && !folded.includes("!boot")) return "rw";
   const boot = under(folded, BOOT);
@@ -141,7 +168,7 @@ export function reachOf(caller: Caller | undefined, abs: readonly string[]): Rea
   const exact = loans ? most(ruleOf(files, abs, false), ruleOf(loans, abs, false)) : ruleOf(files, abs, false);
   if (exact === null) return null;
   const folded = abs.map(foldName);
-  return least(least(exact, loans ? most(ruleOf(files, folded, true), ruleOf(loans, folded, true)) : ruleOf(files, folded, true)), capOf(files, abs, folded));
+  return least(least(exact, loans ? most(ruleOf(files, folded, true), ruleOf(loans, folded, true)) : ruleOf(files, folded, true)), capOf(files, abs, folded, loans));
 }
 
 /**
@@ -181,6 +208,11 @@ export function loansOf(pid: number): [string, boolean][] {
 export const treeOf = (pid: number): object | undefined => LENT_TO.get(pid)?.deref();
 /** Takes back all that a tree was lent. */
 export function unlend(tree: object): void { LOANS.delete(tree); }
+
+/** The links with a mark that a path was followed through (guestlinks.ts): what the maker of each could write. */
+type Marks = readonly (readonly [string, boolean][])[];
+/** For a confined caller's own link: what it may write now, its loans among them. */
+const markFor = (confined: NonNullable<Caller["confined"]>): string => markOf([...confined.files, ...(LOANS.get(confined) ?? [])]);
 
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
 const READ_ONLY = new Set(["write", "setSize", "punchHole", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "copyAt", "symlinkAt", "makeNodeAt"]);
@@ -319,6 +351,31 @@ class FileSwitch {
       return out;
     }
     return entries;
+  }
+
+  /** Whether a filing system keeps marks in links (guestlinks.ts): MemFS. (The others keep no links, but the `ossys` command's directories of the computer, whose links are the computer's too.) */
+  keepsMarks(at: Located): boolean { return this.providers.get(at.mount.filesystem) === "MemFS"; }
+  /** Told of a link not followed (the kernel's log), once for a place asked for again and again. */
+  log: (text: string) => void = () => {};
+  #said = "";
+  /**
+   * What an unconfined program may do with `abs`, reached through links that confined programs made: write only what each
+   * link's maker could, so that such a link cannot have the user's programs write what the maker could not. The rest of /home
+   * and /tmp may still be opened to read so, but what no confined program is shown (HIDDEN), and other places outside the maker's
+   * reach, may not, lest they be copied to where the maker reads. Where nothing can be written anyway (a filing system
+   * mounted read-only) and in /dev and /proc, links are as any.
+   */
+  through(marks: Marks, abs: string[]): Reach {
+    const mount = this.locate(abs)?.mount;
+    if (mount && (mount.readOnly || mount.filesystem === "devfs" || mount.filesystem === "procfs")) return "rw";
+    const r = marks.reduce<Reach>((now, files) => least(now, reachOf({ confined: { files } } as unknown as Caller, abs)), "rw");
+    return r === null && (abs[0] === "home" || abs[0] === "tmp") && capOf([], abs, abs.map(foldName)) ? "ro" : r;
+  }
+  /** `through`'s refusal, said in the log: EACCES, as Linux's protected_symlinks has it. */
+  notThrough(abs: string[]): { ok: false; error: FsErrno } {
+    const place = show(abs);
+    if (place !== this.#said) this.log(`${this.#said = place}: not reached through a link that a confined program made`);
+    return err("access");
   }
 
   /** The files of /etc made up here (see MADE). */
@@ -471,10 +528,13 @@ class TreeDir implements FsDescriptorImpl {
   readonly #fsw: FileSwitch;
   /** Where it is: a physical path (no links in it). */
   readonly #path: string[];
+  /** The marked links it was opened through, which hold for what is opened from it. */
+  readonly #marks: Marks | undefined;
 
-  constructor(fsw: FileSwitch, path: string[]) {
+  constructor(fsw: FileSwitch, path: string[], marks?: Marks) {
     this.#fsw = fsw;
     this.#path = path;
+    this.#marks = marks;
   }
 
   /** A path relative to this directory, from the root. It may not climb above this directory. */
@@ -502,10 +562,11 @@ class TreeDir implements FsDescriptorImpl {
    * Follows `start` to where it leads and makes `op` there. When `follows` says the answer is a
    * link, the link's target takes the place of the names that led to it and `op` is made again:
    * a path with no link in it costs `op` alone. A ".." that would climb out of a mount is taken
-   * after finding the directory before it. `abs` is where the path led.
+   * after finding the directory before it. `abs` is where the path led, `marks` the links with a mark it went through
+   * (for a caller that is not confined: a confined one is held to its own reach).
    */
-  async #walk<T>(start: string[], caller: Caller | undefined, op: (p: Plan) => Promise<Result<T, FsErrno>>, follows: (r: Result<T, FsErrno>, p: Plan) => Follow): Promise<{ r: Result<T, FsErrno>; abs: string[] }> {
-    let comps = start;
+  async #walk<T>(start: string[], caller: Caller | undefined, op: (p: Plan, marks?: Marks) => Promise<Result<T, FsErrno>>, follows: (r: Result<T, FsErrno>, p: Plan) => Follow): Promise<{ r: Result<T, FsErrno>; abs: string[]; marks?: Marks | undefined }> {
+    let comps = start, marks = this.#marks;
     for (let hops = 0; ;) {
       comps = this.#asCaller(comps, caller);
       // (Each time: a link followed may have led elsewhere.)
@@ -520,17 +581,24 @@ class TreeDir implements FsDescriptorImpl {
         const dir = await this.#walk(comps.slice(0, i), caller, (q) => this.#statPlan(q), allLinks);
         if (!dir.r.ok) return { r: err(dir.r.error), abs: comps };
         if (dir.r.value.kind !== "directory") return { r: err("notdir"), abs: comps };
+        if (dir.marks) marks = [...marks ?? [], ...dir.marks];
         comps = [...dir.abs.slice(0, -1), ...comps.slice(i + 1)];
         continue;
       }
-      const r = await op(p);
+      if (marks && !this.#fsw.through(marks, p.abs)) return { r: this.#fsw.notThrough(p.abs), abs: p.abs };
+      const r = await op(p, marks);
       let f = p.at ? follows(r, p) : null;
-      if (!f) return { r, abs: p.abs };
+      if (!f) return { r, abs: p.abs, marks };
       if (++hops > MAX_LINKS) return { r: err("loop"), abs: p.abs };
       if (f === "ask") {
         const found = await this.#readLink(p);
         if (!found.ok) return { r: err(found.error), abs: p.abs };
         f = found.value;
+      }
+      const made = madeWith(f.target);
+      if (made) {
+        if (!caller?.confined) marks = [...marks ?? [], made];
+        f = { at: f.at, target: plainTarget(f.target) };
       }
       if (f.target === "") return { r: err("noent"), abs: p.abs };
       // The names before the link were walked without meeting one: as written, they are where the link is.
@@ -607,6 +675,7 @@ class TreeDir implements FsDescriptorImpl {
     // (Not there for a confined caller: O_CREAT must not make it either, nor open what the walk hid as not there.)
     if (!reach || (caller?.confined && !(await this.#fsw.visible(abs, caller)))) return err("noent");
     if (flags & WRITING && reach !== "rw") return err(reach === "ro" ? "rofs" : "access");
+    if (flags & WRITING && found.marks && this.#fsw.through(found.marks, abs) !== "rw") return this.#fsw.notThrough(abs);
     if (this.#fsw.isMade(abs) && this.#fsw.locate(["etc"])) {
       if (flags & WRITING) return err("rofs");
       if (flags & FsOpenFlags.directory) return err("notdir");
@@ -617,7 +686,7 @@ class TreeDir implements FsDescriptorImpl {
       if (flags & (FsOpenFlags.write | FsOpenFlags.truncate)) return err("isdir");
       // Opening a directory to read it needs its read bit, as listing it does (the owner's, or the others' for root's).
       if (flags & FsOpenFlags.read && !(userBits(st.value.mode, st.value.dev, "directory", undefined, this.#fsw.gids) & 4)) return err("access");
-      return ok(new TreeDir(this.#fsw, abs));
+      return ok(new TreeDir(this.#fsw, abs, found.marks));
     }
     if (st.ok && st.value.kind === "fifo" && this.#fsw.fifos) {
       // A named pipe: the name is the filing system's, the pipe FileSwitch's.
@@ -698,6 +767,9 @@ class TreeDir implements FsDescriptorImpl {
     const found = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks);
     if (!found.r.ok) return found.r;
     if (path.endsWith("/") && found.r.value.kind !== "directory") return err("notdir");
+    // (What is named by the answer goes through no link any more, as npm writes package.json and a working directory is kept: so
+    // it is not given where the link's maker could not write; nor is /home itself, with its start-up files, to be worked in.)
+    if (found.marks && (this.#fsw.through(found.marks, found.abs) !== "rw" || (path.endsWith("/") && found.abs.length === 1 && found.abs[0] === "home"))) return this.#fsw.notThrough(found.abs);
     if (path.endsWith("/") && !(userBits(found.r.value.mode, found.r.value.dev, "directory", undefined, this.#fsw.gids) & 1)) return err("access");
     return ok(show(found.abs));
   }
@@ -729,7 +801,16 @@ class TreeDir implements FsDescriptorImpl {
       const r = p.at ? await this.#readLink(p) : err("noent" as FsErrno);
       return !r.ok && r.error === "noent" && this.#fsw.mountNamesIn(p.abs).length > 0 ? err("inval" as FsErrno) : r;
     }, (r, p) => (r.ok && r.value.at < p.names.length ? r.value : null));
-    return found.r;
+    const made = found.r.ok ? madeWith(found.r.value.target) : undefined;
+    if (!found.r.ok || !made) return found.r;
+    // (A confined program's link: programs that follow links themselves, as git does for its lock files, or make the same link
+    // elsewhere, as cp -a does, are not told of one that leads where its maker could not write.)
+    if (!caller?.confined) {
+      const { r, abs } = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks);
+      if (!r.ok && r.error === "access") return r;
+      if (this.#fsw.through([made], collapse(abs)) !== "rw") return this.#fsw.notThrough(abs);
+    }
+    return ok({ at: found.r.value.at, target: plainTarget(found.r.value.target) });
   }
 
   async readDir(caller?: Caller): Promise<Result<FsDirEntry[], FsErrno>> {
@@ -772,16 +853,17 @@ class TreeDir implements FsDescriptorImpl {
   }
 
   /** A change to what a path names: links before its last name are followed, one there is not (unless the filing system answers `link` for it). */
-  async #change(path: string, caller: Caller | undefined, op: (root: FsDescriptor, rel: string) => Promise<Result<void, FsErrno>>, making = false): Promise<Result<void, FsErrno>> {
+  async #change(path: string, caller: Caller | undefined, op: (root: FsDescriptor, rel: string, at: Located) => Promise<Result<void, FsErrno>>, making = false): Promise<Result<void, FsErrno>> {
     const comps = this.#comps(path);
     if (!comps.ok) return comps;
-    return (await this.#walk(comps.value, caller, async (p) => {
+    return (await this.#walk(comps.value, caller, async (p, marks) => {
       if (this.#fsw.mounts.some((m) => startsWith(m.path, p.abs))) return err("busy");
       if (this.#fsw.isMade(p.abs)) return err("rofs");
       if (!p.at) return err("noent");
       // (A directory on the way to one a confined caller's manifest names read-write may be made, nothing else there.)
       if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && leadsToOwn(caller, p.abs)))) return this.#readOnly(p);
-      return guard(op(p.at.root, p.rel));
+      if (marks && this.#fsw.through(marks, p.abs) !== "rw") { const r = await this.#readOnly(p); return !r.ok && r.error === "link" ? r : this.#fsw.notThrough(p.abs); }
+      return guard(op(p.at.root, p.rel, p.at));
     }, throughLinks)).r;
   }
   /** A mount point (or a directory above one) exists: mkdir says so, as Linux does, rather than busy. */
@@ -809,22 +891,23 @@ class TreeDir implements FsDescriptorImpl {
   makeNodeAt(path: string, kind: FsFileType, mode: number, caller?: Caller) {
     return this.#change(path, caller, (root, rel) => optional(() => root.makeNodeAtAsync(rel, kind, mode), () => err("perm")));
   }
-  /** A symbolic link: only where the filing system keeps them; elsewhere EPERM, as Linux says for vfat. */
+  /** A symbolic link: only where the filing system keeps them; elsewhere EPERM, as Linux says for vfat. A confined caller's is marked as its. */
   symlinkAt(target: string, path: string, caller?: Caller) {
-    return this.#change(path, caller, (root, rel) => optional(() => root.symlinkAtAsync(target, rel), () => err("perm")));
+    return this.#change(path, caller, (root, rel, at) => optional(() => root.symlinkAtAsync(caller?.confined && this.#fsw.keepsMarks(at) ? markFor(caller.confined) + target : target, rel), () => err("perm")));
   }
 
   /**
    * An operation on two paths in one filing system (rename, link). Tried as the paths are written;
    * if either goes through a link, each path's directory is found as it really is, and it is tried
-   * again from there.
+   * again from there. A confined caller may not move or link a link that has no mark, the user's own, to where it would be
+   * followed as the user's: `xdev`, at which mv makes it again, as its own.
    */
   async #two(oldPath: string, newPath: string, caller: Caller | undefined, op: (root: FsDescriptor, from: string, to: string) => Promise<Result<void, FsErrno>>): Promise<Result<void, FsErrno>> {
     const from = this.#comps(oldPath);
     if (!from.ok) return from;
     const to = this.#comps(newPath);
     if (!to.ok) return to;
-    let a = from.value, b = to.value;
+    let a = from.value, b = to.value, marks: Marks | undefined;
     for (let hops = 0; hops <= MAX_LINKS; hops++) {
       const pa = this.#fsw.plan(this.#asCaller(a, caller)), pb = this.#fsw.plan(this.#asCaller(b, caller));
       if (caller?.confined && (!reachOf(caller, collapse(a)) || !reachOf(caller, collapse(b)))) return err("noent");
@@ -832,6 +915,11 @@ class TreeDir implements FsDescriptorImpl {
         if (this.#fsw.mounts.some((m) => startsWith(m.path, pa.abs) || startsWith(m.path, pb.abs))) return err("busy");
         if (this.#fsw.isMade(pa.abs) || this.#fsw.isMade(pb.abs)) return err("rofs");
         if (!pa.at || !pb.at) return err("noent");
+        if (marks) for (const p of [pa, pb]) if (this.#fsw.through(marks, p.abs) !== "rw") return this.#fsw.notThrough(p.abs);
+        if (caller?.confined && this.#fsw.keepsMarks(pa.at) && reachOf(caller, pa.abs) === "rw" && reachOf(caller, pb.abs) === "rw") {
+          const link = await this.#readLink(pa);
+          if (link.ok && link.value.at === pa.names.length && !madeWith(link.value.target)) return err("xdev");
+        }
         let r: Result<void, FsErrno>;
         if (pa.at.mount !== pb.at.mount) r = err("xdev");
         else r = pa.at.mount.readOnly || reachOf(caller, pa.abs) !== "rw" ? await this.#readOnly(pa) : reachOf(caller, pb.abs) !== "rw" ? await this.#readOnly(pb) : await guard(op(pa.at.root, pa.rel, pb.rel));
@@ -844,6 +932,7 @@ class TreeDir implements FsDescriptorImpl {
         if (leaf === undefined || leaf === "..") return err("inval");
         const dir = await this.#walk(c.slice(0, -1), caller, (p) => this.#statPlan(p), allLinks);
         if (!dir.r.ok) return dir.r;
+        if (dir.marks) marks = [...marks ?? [], ...dir.marks];
         return dir.r.value.kind === "directory" ? ok([...dir.abs, leaf]) : err("notdir");
       };
       const ra = await real(a), rb = await real(b);
@@ -876,7 +965,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.4", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.13.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)
@@ -902,6 +991,7 @@ export default {
     const fsw = new FileSwitch();
     if (ctx.fifo) fsw.fifos = createFifos(ctx.fifo);
     let processes: Promise<KernelProcess | null> | null = null, terminals: Promise<IoTerminals | null> | null = null;
+    fsw.log = (text) => ctx.log(`fileswitch: ${text}`, 4);
     fsw.trees = treesOf(ctx.host);
     fsw.trees.list = async () => await (await fsw.processes())?.listAsync().catch(() => []) ?? [];
     fsw.processes = () => (processes ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => { processes = null; return null; }));

@@ -84,7 +84,7 @@ describe("/proc seen from bash and coreutils", () => {
     const [uptime, load, version] = (await bash("cat /proc/uptime /proc/loadavg /proc/version")).trim().split("\n");
     expect(uptime).toMatch(/^\d+\.\d\d \d+\.\d\d$/);
     expect(load).toMatch(/^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+$/);
-    expect(version).toMatch(/^OSSys version 0\.7\.22 \(ossys@browser\) \(wasm32\) #1 /);
+    expect(version).toMatch(/^OSSys version 0\.7\.23 \(ossys@browser\) \(wasm32\) #1 /);
     // A file of size 0 with content: wc counts what is read, and cat and head cope.
     expect(Number(await bash("wc -c < /proc/uptime"))).toBeGreaterThan(8);
     expect(Number(await bash("wc -c /proc/loadavg | cut -d' ' -f1"))).toBeGreaterThan(14);
@@ -329,6 +329,8 @@ print(out.decode().strip())'`, "rm -f /home/.untickedrc2",
       "    except Exception as e: print(name, 'refused')",
       "print('done')",
     ].join("\n"));
+    // (Nor is it told of the end of a process that is not its own: pidfd_open.)
+    expect(await bash("sleep 60 & /bin/cpython -u -c 'import os; me = os.getpid(); print(os.pidfd_open(me) > 0); os.pidfd_open('$!')' 2>&1 | grep -v '^ '; /bin/python -c 'import os; print(os.pidfd_open('$!') > 0)'; kill $!", 60_000)).toBe("True\nTraceback (most recent call last):\nProcessLookupError: [Errno 3] No such process\nTrue\n");
     expect(await bash("/bin/cpython /tmp/lend.py 2>&1", 60_000)).toBe("lend refused\nloans refused\nfileswitch refused\ndone\n");
     // (Unconfined, the same calls are answered.)
     expect(await bash("/bin/python /tmp/lend.py 2>&1", 60_000)).toBe("lend allowed\nloans allowed\nfileswitch allowed\ndone\n");

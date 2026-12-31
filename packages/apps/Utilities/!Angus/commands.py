@@ -81,11 +81,15 @@ def may_copy(files, size):
 
 
 def is_now(path):
-    """What is at a path: ["file", mode, digest], ["link", where to], ["folder"], ["other"], or None."""
+    """What is at a path: ["file", mode, digest], ["link", where to], ["folder"], ["other"], or None.
+    (OSSys does not say where a link leads that a confined program made, as a command of Angus's is: ADR 0180. It is ["link", None, and what tells it from another].)"""
     try:
         st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
-            return ["link", os.readlink(path)]
+            try:
+                return ["link", os.readlink(path)]
+            except PermissionError:
+                return ["link", None, st.st_ino, st.st_mtime_ns]
         if stat.S_ISDIR(st.st_mode):
             return ["folder"]
         if not stat.S_ISREG(st.st_mode):
@@ -181,9 +185,9 @@ def end_all():
         end()
 
 
-def watch(end, wait, read, stopped, marked=False):
-    """Reads and waits for a command: (Output, its status, why it was ended: "", "stopped" or "time"). `end` ends all of it."""
-    out, over, why, status = Output(), threading.Event(), "", []
+def watch(end, wait, read, stopped, marked=False, out=None, seconds=None):
+    """Reads and waits for a command: (Output, or the `out` given; its status; why it was ended: "", "stopped" or "time"). `end` ends all of it."""
+    out, over, why, status = out or Output(), threading.Event(), "", []
 
     def reading():
         try:
@@ -203,7 +207,7 @@ def watch(end, wait, read, stopped, marked=False):
     try:
         reader.start()
         threading.Thread(target=waiting, daemon=True).start()
-        until = time.monotonic() + SECONDS
+        until = time.monotonic() + (seconds or SECONDS)
         while not over.wait(0.05):
             if stopped() or time.monotonic() > until:
                 why = "stopped" if stopped() else "time"
@@ -217,42 +221,61 @@ def watch(end, wait, read, stopped, marked=False):
     return out, status[0] if status else None, why
 
 
-def confined(command, folder, writing, stopped):
-    """Runs a command confined: what `watch` gives. `folder`: "none", or one that has been looked at. Raises Refused: nothing was run."""
+LENT = "/tmp/.ossys/lent"       # where no confined program sees anything but what it was itself lent there (FileSwitch, ADR 0185)
+
+
+def place():
+    """A new folder, empty, that only the confined programs it is lent to will see. Raises OSError."""
+    os.makedirs(LENT, 0o700, exist_ok=True)
+    where = f"{LENT}/angus-{secrets.token_hex(8)}"
+    os.mkdir(where, 0o700)
+    return where
+
+
+def hold(starter, args, lent, env, cannot, apart=False):
+    """Starts one of OSSys's own starters, which the kernel confines whoever runs it, with folders lent to it, [(folder, whether it may write there)].
+    (what waits for it, what ends all of it, its output, its errors where they are `apart`). Raises Refused, `cannot` with why in it: nothing was run."""
     import ossys
-    cannot = "Commands cannot be confined here{}, so it was not run."
     try:
-        ours = os.path.realpath(STARTER) == STARTER and os.stat(STARTER).st_dev == os.stat("/").st_dev
+        ours = os.path.realpath(starter) == starter and os.stat(starter).st_dev == os.stat("/").st_dev
     except OSError:
         ours = False
     if not ours or any(m == t or m.startswith(t + "/") for m in x.mounts() for t in ("/usr", "/bin")):
         raise x.Refused(cannot.format(": what does it is not the system's own"))
-    own = f"/tmp/angus-{secrets.token_hex(8)}"
     try:
-        os.mkdir(own, 0o700)
         kernel, personalities = ossys.lookup("ossys:kernel/process@0.4"), ossys.lookup("ossys:system/personalities@0.4")
-        (r, w), (nothing, n), (closed, e) = kernel.pipe(), kernel.pipe(), kernel.pipe()
+        (r, w), (nothing, n), (errors, e) = kernel.pipe(), kernel.pipe(), kernel.pipe()
         n.close()
-        closed.close()
-        lent = [{"name": "lent", "dir": personalities.lend(own, True)}]
-        if folder != "none":
-            lent.append({"name": "lent", "dir": personalities.lend(folder, writing)})
-        env = [("PATH", "/bin:/usr/bin"), ("HOME", own), ("TMPDIR", own), ("USER", "user"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PAGER", "cat"), ("GIT_PAGER", "cat"),
-               ("GIT_TERMINAL_PROMPT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")]
-        child = kernel.start(STARTER, ["angus-command", own if folder == "none" else folder, command], env, "/", [nothing, w, e], lent, {"new_session"})
+        if not apart:
+            errors.close()
+        child = kernel.start(starter, [os.path.basename(starter), *args], env, "/", [nothing, w, e], [{"name": "lent", "dir": personalities.lend(d, may)} for d, may in lent], {"new_session"})
         pid = child.pid()
-
-        def end():
-            try:
-                personalities.end_tree(pid)
-            except (ossys.Error, ossys.CallError):
-                pass     # (nothing of it is left)
-        out, status, why = watch(end, child.wait, lambda: r.read(65536), stopped, marked=True)
-        r.close()
     except (OSError, LookupError, ossys.Error, ossys.CallError) as e:
         raise x.Refused(cannot.format(f" ({getattr(e, 'code', None) or getattr(e, 'strerror', None) or type(e).__name__})")) from None
+
+    def end():
+        try:
+            personalities.end_tree(pid)
+        except (ossys.Error, ossys.CallError):
+            pass     # (nothing of it is left)
+    return child.wait, end, r, errors if apart else None
+
+
+def confined(command, folder, writing, stopped):
+    """Runs a command confined: what `watch` gives. `folder`: "none", or one that has been looked at. Raises Refused: nothing was run."""
+    cannot, own = "Commands cannot be confined here{}, so it was not run.", ""
+    try:
+        own = place()
+        env = [("PATH", "/bin:/usr/bin"), ("HOME", own), ("TMPDIR", own), ("USER", "user"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PAGER", "cat"), ("GIT_PAGER", "cat"),
+               ("GIT_TERMINAL_PROMPT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")]
+        wait, end, r, _ = hold(STARTER, [own if folder == "none" else folder, command], [(own, True), *([] if folder == "none" else [(folder, writing)])], env, cannot)
+        out, status, why = watch(end, wait, lambda: r.read(65536), stopped, marked=True)
+        r.close()
+    except OSError as e:
+        raise x.Refused(cannot.format(f" ({e.strerror or type(e).__name__})")) from None
     finally:
-        shutil.rmtree(own, ignore_errors=True)
+        if own:
+            shutil.rmtree(own, ignore_errors=True)
     if out.first != b"+" and not why:
         raise x.Refused(cannot.format(f" ({out.text()[0][:200] or 'it did not start'})"))
     return out, status, why

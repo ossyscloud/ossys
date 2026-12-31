@@ -346,6 +346,8 @@ const phone = matchMedia("(pointer: coarse)").matches ? import("./phone.ts").the
 desktop.onSystem = (name, value) => {
   if (name === "system.graphics") setTimeout(() => desktop.tellSystem(name, graphicsOfThisBrowser()), 0);
   else if (name === "system.power") setTimeout(tellPower, 0);
+  // (What a phone is: as touch.ts has it, by the screen's own size.)
+  else if (name === "system.device") desktop.tellSystem(name, !matchMedia("(pointer: coarse)").matches ? "computer" : Math.min(screen.width, screen.height) < 600 ? "phone" : "tablet");
   else if (name === "system.update" && value === "check") void checkForUpdate().catch(() => "failed").then((found) => desktop.tellSystem(name, found));
 };
 // The desktop's error beep and a terminal's bell are tones like any other.

@@ -1,4 +1,4 @@
-package ossys:tunnel@0.3.0;
+package ossys:tunnel@0.4.0;
 
 /// A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a
 /// connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel,
@@ -16,7 +16,8 @@ package ossys:tunnel@0.3.0;
 /// 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes
 /// a private key, which it never gives back. The configuration is kept sealed in this browser (Log
 /// out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused)
-/// until it is cleared or another is imported.
+/// until it is cleared or another is imported or chosen. The user may keep several (0.4, the interface `tunnels`
+/// below); this interface is about the one in use, and says nothing of the others.
 interface tunnel {
   /// An address and its prefix length (IPv4: 4 bytes, IPv6: 16).
   record prefix {
@@ -66,10 +67,11 @@ interface tunnel {
     message: string,
   }
 
-  /// Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first
+  /// Sets the configuration (in place of the one in use before, if any), on: nothing starts until an address in AllowedIPs is first
   /// used. An error says what is wrong with it.
   set-config: func(config: tunnel-config) -> result<_, string>;
-  /// Forgets the configuration: no address is routed through a tunnel any more.
+  /// Forgets the configuration in use: no address is routed through a tunnel any more. (0.4: of several kept, the first
+  /// of the others is then the one in use, off.)
   clear: func();
   /// Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would
   /// without a tunnel, as when a VPN is disconnected).
@@ -123,4 +125,56 @@ interface tunnel {
   /// every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone
   /// with the session, at set-session, when the tunnel is turned off and at a reload.
   set-forward: func(port: u16) -> result<_, string>;
+}
+
+/// (0.4) The user's own tunnels: several may be kept, each under a name of its own, one of them in use, which alone may
+/// be on (the interface `tunnel` turns it on and off, and says how it stands). Granted to /apps/!Configure and
+/// /bin/tunnel alone, apart from `tunnel`, so that an application that sets sessions sees nothing of the user's tunnels
+/// and cannot choose or change one. No method gives back a private key or a preshared key.
+///
+/// While any is kept, one is in use. Going from one that is on to another leaves the tunnel on, the other's taking its
+/// place in one step: what was open through the old one ends, and so does what was open outside it to an address the new
+/// one carries; nothing moves. A change of the one in use, on, is the same step.
+interface tunnels {
+  record kept-tunnel {
+    /// Its number, never used again for another while OSSys runs.
+    id: u32,
+    name: string,
+    /// "host:port"; "" for the one in use when its configuration could not be read (the tunnel is held shut).
+    endpoint: string,
+    /// Whether it is the one in use (put aside, while an application's session lasts).
+    chosen: bool,
+  }
+  /// What `add` made.
+  record added {
+    id: u32,
+    /// The name it has: the one asked for, with a number after it if that was taken.
+    name: string,
+    /// What was not used of the text, and what it means, as import-config's.
+    notes: list<string>,
+  }
+
+  /// In the order they were added.
+  kept: func() -> list<kept-tunnel>;
+  /// Keeps one more (16 at most), from the text of a standard WireGuard configuration file. The first becomes the one in
+  /// use, off; any other changes nothing in force. `name`: up to 40 characters; "": after its endpoint's host. A text
+  /// without a PrivateKey takes the key next-key made, or, with none, a pair made now, whose public key public-key-of gives.
+  add: func(name: string, text: string) -> result<added, string>;
+  /// Puts another configuration in place of one's own, from a text as `add` takes. Without a PrivateKey it keeps the key
+  /// it has; without a PresharedKey, the one it has if the peer's PublicKey is the same (a note says so). On or off as it was.
+  change: func(id: u32, text: string) -> result<list<string>, string>;
+  /// Its configuration as the text of a file, without its private key or preshared key.
+  text: func(id: u32) -> result<string, string>;
+  rename: func(id: u32, name: string) -> result<_, string>;
+  /// Forgets one and its key. If it was the one in use, the tunnel is off, and the first of the others is in use.
+  remove: func(id: u32) -> result<_, string>;
+  /// Makes one the tunnel in use, on if the one before it was (or was held shut), its handshake made now. An error once
+  /// it is in use (its handshake could not be started) leaves it in use and on, refusing what it would carry. Refused
+  /// during an application's session.
+  choose: func(id: u32) -> result<_, string>;
+  /// Makes a key pair for the next `add` whose text has no PrivateKey, and gives its public key (base64). Kept, sealed
+  /// with the rest, until it is used; made again, it replaces the last.
+  next-key: func() -> result<string, string>;
+  /// One's public key (base64); of 0, next-key's; "" with none.
+  public-key-of: func(id: u32) -> string;
 }

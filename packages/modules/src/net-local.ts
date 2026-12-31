@@ -10,7 +10,7 @@
 // module passes it as the rule "connect-out=<dir>/"), a connect that finds no one there reaches a listener of an
 // unconfined program bound at a path under that directory (the X display's, /tmp/.X11-unix/X0), asked once a personality;
 // with "connect-out=<dir>/=<task>", only a listener of a process of that task's name (Xossys: no other X server, and no
-// other OSSys program's socket there). Its connection carries the peer name "\0ossys-confined:<personality>" in place
+// other OSSys program's socket there), or Services' for a service. Its connection carries the peer name "\0ossys-confined:<personality>" in place
 // of whatever the connecting socket is bound to, so the listener (Xossys) knows it is a confined program's.
 //
 // A datagram socket with a name is a Receiver here, bound under its key the same
@@ -242,7 +242,8 @@ export function createLocal(procs: () => Promise<KernelProcess>, personalities: 
     for (const rule of await dirsOf(key.slice(0, at))) {
       const [dir = "", only] = rule.split("=");
       if (!path.startsWith(dir)) continue;
-      if (only === undefined) return l;
+      // (A module's listener is Services', holding the socket for a service that says it provides the path: the desktop's X.)
+      if (only === undefined || l.pid === 0) return l;
       task ??= (await (await procs()).listAsync().catch(() => [])).find((p) => p.pid === l.pid)?.name ?? "";
       if (task === only) return l;
     }

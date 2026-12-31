@@ -35,7 +35,7 @@
                                           the desktop's background (ops.c): what it is, or set
        filer pin <path> [<x> <y>]         pinned on the pinboard (where a drop would put it, or there)
        filer unpin <path>                 every pin of it taken off
-       filer pins                         "<x>\t<y>\t<path>" to a line
+       filer pins                         "<x>\t<y>\t<path>" to a line ("\t(not found now)" after one kept, not shown)
        filer session rename <name> <new> a suspended session renamed, its frozen programs sealed again (session.c)
        filer session delete <name>       a suspended session deleted (and no longer the one the start resumes)
        filer session checkpoint [<name>] the session kept now, carrying on, if anything was done since the last
@@ -288,7 +288,14 @@ static const char HELP[] =
   "  filer backdrop --texture <name>     a texture of /sys/backdrops (Stone, ...)  ;  --none: the colour alone\n"
   "  filer pin <path> [<x> <y>]          pin a file, directory or application on the pinboard (at x, y)\n"
   "  filer unpin <path>                  take its pins off the pinboard\n"
-  "  filer pins                          list the pins: x, y and path, a tab between\n"
+  "  filer pins                          list the pins: x, y and path, a tab between (and \"(not found now)\")\n"
+  "  filer profile list                  list the profiles (sets of the settings of how things look): each one's directory\n"
+  "                                      in /home/!Boot/Profiles, name, kind of device made on, \"used\" if in use here, and\n"
+  "                                      \"run\" if it has a !Run of its own\n"
+  "  filer profile use <profile>         have this browser use it (its directory's name or its name; Main is the first)\n"
+  "  filer profile new <name>            make one, a copy of the one in use, and use it\n"
+  "  filer profile copy <profile> <name> make a copy, without using it\n"
+  "  filer profile rename <profile> <name>  ;  filer profile delete <profile>\n"
   "  filer served <mount> <title> <@socket>\n"
   "                                      a tree a program serves in /tmp/served: its viewers titled <title>, and the\n"
   "                                      program told on its socket when its first viewer opens and its last closes\n"
@@ -401,6 +408,7 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
   if (!strcmp(verb, "session") && n == 3 && !strcmp(words[1], "delete")) return session_delete(words[2]);
   /* (A checkpoint now, if anything has been done since the last: by hand, or from a scheduled task.) */
   if (!strcmp(verb, "session") && (n == 2 || n == 3) && !strcmp(words[1], "checkpoint")) return session_checkpoint(n == 3 ? words[2] : NULL);
+  if (!strcmp(verb, "profile")) return profile_command(words + 1, n - 1, out);
   if (!strcmp(verb, "backdrop")) return backdrop_command(words + 1, n - 1, out);
   if (!strcmp(verb, "pin") && (n == 2 || n == 4)) {
     char *end1 = NULL, *end2 = NULL;
@@ -524,8 +532,16 @@ static void boot_lines(const char *dir, char *script, struct line **lines, int *
    on, once for each connection (home.c; Configure's Storage section connects it). */
 void desk_home_changed(void) {
   static bool homed;
+  static char was[64];
   char provider[32] = "", state[32] = "";
-  if (sscanf(option("system.home"), "%31s %31s", provider, state) < 2 || !strcmp(provider, "memory") || !strcmp(state, "none")) {
+  int said = sscanf(option("system.home"), "%31s %31s", provider, state);
+  /* (Pins to files there are shown when they can be reached. Not looked for each time the count of what waits changes.) */
+  char *now = text("%s %s", provider, state);
+  if (strcmp(was, now)) {
+    snprintf(was, sizeof was, "%s", now);
+    if (strcmp(state, "connecting")) pins_look();
+  }
+  if (said < 2 || !strcmp(provider, "memory") || !strcmp(state, "none")) {
     if (homed) home_gone();
     homed = false;
     return;

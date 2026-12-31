@@ -260,7 +260,7 @@ void doc_save_now(struct doc *d) {
   doc_save_as(d, false);
 }
 
-bool doc_sent(struct doc *d, uint32_t number) {
+bool doc_sent(struct doc *d, uint32_t number, const char *path) {
   /* (A program that cannot be tokenised goes the other way, to be refused there, saying why.) */
   size_t n;
   uint8_t *made;
@@ -270,7 +270,17 @@ bool doc_sent(struct doc *d, uint32_t number) {
   free(refused);
   basic_free(saved);
   ossys_handle pipe;
-  if (!bytes || n > TRANSFER_MOST || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) { free(made); return false; }
+  if (bytes && n > TRANSFER_MOST) {
+    /* (Larger than a pipe holds: a copy at the path in /tmp, which the other program is given when it is there.) */
+    FILE *f = fopen(path, "w");
+    bool ok = f && fwrite(bytes, 1, n, f) == n;
+    if (f && fclose(f) != 0) ok = false;
+    if (!ok) say("The document could not be given to the other program: %s.", strerror(errno));
+    free(made);
+    d->close_after_save = false;
+    return true;
+  }
+  if (!bytes || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) { free(made); return false; }
   uint8_t *copy = made ? made : (uint8_t *)keep((const char *)bytes);
   for (size_t at = 0; at < n;) {
     uint32_t wrote = 0;
@@ -490,6 +500,7 @@ void doc_menu(struct doc *d) {
   free(type);
   /* Misc has New tab only where the desktop has tabs: the Res file has it both ways. */
   ossys_toolbox_entry(tb, "menu", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
+  ossys_toolbox_entry(tb, "menu-angus", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
   ossys_toolbox_entry(tb, "misc", "wrap", "ticked", on(d->wrap));
   ossys_toolbox_entry(tb, "misc-tabs", "wrap", "ticked", on(d->wrap));
   /* Save leads to the save field (the file's icon over its name): Return saves to what is typed. */
@@ -515,7 +526,8 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_entry(tb, "language", "auto", "ticked", on(!d->chosen));
   ossys_toolbox_entry(tb, "language", "none", "ticked", on(d->chosen && !*d->chosen));
   for (size_t i = 0; i < LANGUAGE_COUNT; i++) ossys_toolbox_entry(tb, "language", LANGUAGES[i].id, "ticked", on(d->chosen && !strcmp(d->chosen, LANGUAGES[i].id)));
-  ossys_toolbox_show_menu(tb, "menu", d->id);
+  /* (Ask Angus is there only while a model is chosen to answer, and there are words to give it.) */
+  ossys_toolbox_show_menu(tb, *text_now(d) && ossys_angus_answers() ? "menu-angus" : "menu", d->id);
 }
 
 /* Print: the text as it is in the window handed to lpr (which lays it out as a PDF for the browser's print), from a
@@ -551,12 +563,80 @@ static void print(struct doc *d) {
   if (r != 0) { unlink(path); say("The text could not be printed: lpr: %s.", strerror(r)); }
 }
 
+/* Ask Angus about this: what is selected, else the document as it is in the window, saved or not. Angus shows it, and sends it when the user says (ADR 0188). */
+/* What was given last, so that an answer can go where it came from (Put in Edit, ADR 0189): the document, the text, and where it was (in the desktop's units). */
+#define ASKS 16
+static struct ask { uint32_t number, doc, from; bool selected; char *text, *put; } asks[ASKS];     /* (`put`: what an answer put there since) */
+static uint32_t asked;
+
+static void ask_angus(struct doc *d) {
+  uint32_t start, end;
+  const char *text = doc_selection(d, &start, &end);
+  bool some = end > start;
+  size_t from = some ? byte_at(text, start) : 0, to = some ? byte_at(text, end) : strlen(text);
+  char *given = keepf("%.*s", (int)(to - from), text + from), *name = keepf("%s%s", doc_name(d), !some && d->modified ? ", not saved" : "");
+  char *reply = keepf("%u", (unsigned)++asked);
+  if (!ossys_ask_angus_for(some ? "selection" : "document", name, given, to - from, reply)) say("This could not be given to Angus.");
+  struct ask *a = &asks[asked % ASKS];
+  free(a->text);
+  free(a->put);
+  *a = (struct ask){ asked, d->id, start, some, given, NULL };
+  free(reply);
+  free(name);
+}
+
+/* Put in Edit, which the user pressed in Angus: in place of what was selected when it was given, or at the caret if nothing was. Typed in by the
+   desktop in one go, so that one Undo takes it out; then it is selected, and the window comes to the front. */
+void doc_answered(uint32_t number) {
+  ossys_desktop_handed_over_t h;
+  if (ossys_desktop_wimp_take_handed(ossys_wimp(), number, &h, NULL) != 0 || strcmp(h.about, "reply")) return;
+  uint32_t n = (uint32_t)strtoul(h.name, NULL, 10), start, end;
+  struct ask *a = &asks[n % ASKS];
+  char *came = grab(h.data.len + 2);
+  memcpy(came, h.data.data, h.data.len);
+  came[h.data.len] = 0;
+  struct doc *d = n && a->number == n ? doc_of(a->doc) : NULL;
+  if (!d) { free(came); say("The document is no longer open in Edit, so nothing was put in. Copy, in Angus, copies the answer."); return; }
+  const char *text = doc_selection(d, &start, &end);
+  if (a->selected || a->put) {
+    /* What an earlier answer put there, else (that undone, or none yet) what was given: where it was, or anywhere if it is in the document once. */
+    const char *there[2] = { a->put, a->selected ? a->text : NULL }, *in_place = NULL, *was = NULL;
+    size_t at = byte_at(text, a->from);
+    for (int i = 0; i < 2 && !in_place; i++) if (there[i] && *there[i] && !strncmp(text + at, there[i], strlen(there[i]))) in_place = text + at, was = there[i];
+    for (int i = 0; i < 2 && !in_place; i++) {
+      const char *found = there[i] && *there[i] ? strstr(text, there[i]) : NULL;
+      if (found && !strstr(found + 1, there[i])) in_place = found, was = there[i];
+    }
+    if (in_place) {
+      /* (Whole lines stay whole lines.) */
+      if (was[strlen(was) - 1] == '\n' && *came && came[strlen(came) - 1] != '\n') strcat(came, "\n");
+      char *before = keepf("%.*s", (int)(in_place - text), text);
+      start = units_of(before);
+      free(before);
+      end = start + units_of(was);
+    } else if (a->selected) {
+      free(came);
+      say("What you gave Angus has been changed in the document since, so nothing was put in. Copy, in Angus, copies the answer.");
+      return;
+    } else start = end;
+  } else start = end;
+  ossys_desktop_window_select(d->win, start, end);
+  ossys_desktop_window_insert(d->win, came);
+  ossys_desktop_window_select(d->win, start, start + units_of(came));
+  ossys_desktop_window_raise(d->win);
+  /* (Pressed again, or for a later answer: that goes in place of this.) */
+  a->from = start;
+  free(a->put);
+  a->put = came;
+}
+
 void doc_menu_choice(struct doc *d, const char *event, const char *entry, const char *typed) {
 #define IS(name) (!strcmp(event, name))
   if (IS("new-tab")) doc_open("", d->id);
   else if (IS("save-now")) doc_save_now(d);
   else if (IS("wrap")) doc_set_wrap(d, !d->wrap);
   else if (IS("print")) print(d);
+  else if (IS("ask-angus")) ask_angus(d);
   else if (IS("select-all")) doc_select_all(d);
   else if (IS("copy")) doc_copy(d);
   else if (IS("cut")) doc_cut(d);
