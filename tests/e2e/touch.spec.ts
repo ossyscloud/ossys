@@ -113,6 +113,19 @@ test("a phone: one window at a time, the switcher, the Terminal with its row of 
   await key("Control").tap();
   await compose(page, ["u"], false);
   await expect(textOf(term)).toHaveText(/\$ $/);
+  // The keys of a keyboard's second page come in the arrows' places, each wide enough for a finger, and go again.
+  const swap = page.locator("#keyrow [data-swap]"), widths = () => page.locator("#keyrow button:visible").evaluateAll((keys) => keys.map((k) => k.getBoundingClientRect().width));
+  expect(Math.min(...await widths())).toBeGreaterThanOrEqual(42);
+  await expect(key("|")).toBeHidden();
+  await swap.tap();
+  await expect(key("ArrowUp")).toBeHidden();
+  expect(await widths()).toHaveLength(7);
+  for (const name of ["-", "/", "|"]) await key(name).tap();
+  await expect(textOf(term)).toHaveText(/\$ -\/\|$/);
+  await key("Control").tap();
+  await compose(page, ["u"], false);
+  await swap.tap();
+  await expect(key("ArrowUp")).toBeVisible();
   // A finger scrolls it, and what is typed brings it back.
   await sh(page, term, "seq 200");
   const slider = term.locator(".vbar .slider");
@@ -152,9 +165,6 @@ test("a finger's holds and drags: files moved, text selected, menus, and what a 
   const term = page.locator('.window[data-kind="terminal"]:not([hidden])');
   await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
   await term.locator(".content").tap();
-  // (Room for no more keys at this width; the keys of a keyboard's second page come when the phone is turned.)
-  const bar = page.locator('#keyrow [data-key="|"]');
-  await expect(bar).toBeHidden();
   await sh(page, term, "mkdir -p ~/held/dir; cd ~/held; touch a; for i in $(seq 60); do echo > f$i; done; printf 'hello wide world\\nsecond line\\n' > words; echo ok");
   // (What Configure shows of the question before leaving, never set: it is asked, as a finger has pressed.)
   expect(await sh(page, term, "python3 -c 'import ossys.wimp as w; print(w.get_option(\"theme.ask-leaving\"))'")).toMatch(/^on\s*$/);
@@ -217,6 +227,85 @@ test("a finger's holds and drags: files moved, text selected, menus, and what a 
   await drag(page, along([200, 300], [200, 500]));
   await toTerminal();
   expect((await sh(page, term, "grep -A2 ^ButtonPress ~/heard | grep -o 'button .' | cut -c8 | tr -d '\\n' | tr -s 5; echo")).trim()).toBe("1351111");
+  // Direct touch is remembered by the program's name, for its next window; and so is its being turned off.
+  const kept = () => page.evaluate(() => localStorage.getItem("ossys-direct-touch"));
+  expect(await kept()).toBe('["xev"]');
+  await sh(page, term, "kill %1; wait; echo ok");
+  await page.keyboard.type("xev > /dev/null 2>&1 &");
+  await page.keyboard.press("Enter");
+  await expect(x.locator(".direct")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+  await x.locator(".direct").tap();
+  expect(await kept()).toBeNull();
+});
+
+test("a flick in a drawn window goes on after the finger, until it slows, a touch stops it, or the page is hidden", async ({ page }) => {
+  test.setTimeout(90_000);
+  await boot(page);
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').tap();
+  const term = page.locator('.window[data-kind="terminal"]:not([hidden])');
+  await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
+  await term.locator(".content").tap();
+  // (Its title: how far the wheel has gone, in notches, how many presses came, and where the pointer was at the last of the wheel. It draws a tenth of a second for each piece.)
+  const program = `import time, ossys.wimp as w
+win = w.create_canvas("0 0 0", 300, 300)
+win.set_input(True, True)
+s = w.Surface(win, 300, 300)
+far = presses = at = y = 0
+while True:
+    seen = w.poll_input()
+    for e in seen:
+        if e["kind"] == "pointer-move": at = e["y"]
+        if e["kind"] == "wheel": y = at
+    far -= sum(e["dy"] for e in seen if e["kind"] == "wheel")
+    presses += sum(e["kind"] == "pointer-down" for e in seen)
+    if any(e["kind"] == "wheel" for e in seen):
+        time.sleep(0.1)
+        s.fill((int(far * 9) % 255, 90, 90))
+        s.present()
+    win.set_title(f"{far:.2f} {presses} {y}")
+`;
+  await sh(page, term, `echo ${Buffer.from(program).toString("base64")} | base64 -d > ~/private.py; echo ok`);
+  await page.keyboard.type("python3 ~/private.py &");
+  await page.keyboard.press("Enter");
+  const win = page.locator('.window[data-kind="canvas"]');
+  await expect(win.locator(".direct")).toBeVisible({ timeout: 60_000 });
+  const said = async () => (await win.locator(".titlebar .title").textContent())!.split(" ").map(Number) as [far: number, presses: number, y: number];
+  /** What it says once it has said the same for a while. */
+  const rest = async () => { for (let was = await said(); ;) { await page.waitForTimeout(500); const now = await said(); if (`${now}` === `${was}`) return now; was = now; } };
+  /** Five hundred pixels up, more than one a millisecond, and the finger lifted after a rest. */
+  const flick = async (rests = 0) => {
+    const cdp = await page.context().newCDPSession(page), at = (y: number) => [{ x: 150, y }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(620) });
+    for (let y = 570; y >= 120; y -= 50) { await page.waitForTimeout(10); await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(y) }); }
+    if (rests) await page.waitForTimeout(rests);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  };
+  // Rested before it lifts, the finger has moved it so far and no further.
+  await flick(200);
+  const [still, , y] = await rest();
+  expect(still).toBeCloseTo(5, 1);
+  // (The pointer is where the finger was set down: WebDog scrolls what is under it.)
+  expect(y).toBeGreaterThan(500);
+  await flick();
+  const [far] = await rest();
+  expect(far - still).toBeGreaterThanOrEqual(6);
+  // A touch stops it, and is no click; the next is one.
+  await flick();
+  await page.touchscreen.tap(150, 300);
+  const [stopped, none] = await rest();
+  expect(none).toBe(0);
+  expect(stopped - far).toBeLessThan(far - still);
+  await page.touchscreen.tap(150, 300);
+  await expect.poll(async () => (await said())[1]).toBe(1);
+  // So does the page's being hidden.
+  await flick();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect((await rest())[0] - stopped).toBeLessThan(far - still);
+  // A script of the user's own is not remembered by its name.
+  await win.locator(".direct").tap();
+  await expect(win.locator(".direct")).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("ossys-direct-touch"))).toBeNull();
 });
 
 test("a phone that ended OSSys: the next start says so, and the page can go on the home screen", async ({ page }) => {

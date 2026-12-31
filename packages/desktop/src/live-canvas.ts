@@ -164,6 +164,12 @@ export class LiveCanvas {
   /** Where the keyboard goes in this window: the hidden text area while text is wanted, else the canvas. */
   get focusTarget(): HTMLElement { return this.raw && this.#wantsText && this.#area ? this.#area : this.canvas; }
 
+  /** How many times its owner has shown something new in its surface (null: it draws otherwise). */
+  get presents(): number | null {
+    const header = (this.#frames ?? this.#shown)?.header;
+    return header ? Atomics.load(header, SURFACE.SEQ) : null;
+  }
+
   // ---- The surface ------------------------------------------------------------------------------
 
   /** The process whose surface it shows, the surface's token, and the video layers behind it. */

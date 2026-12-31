@@ -25,8 +25,6 @@ const KEYBOARD_LEAST = 150;
 const SETTLED_MS = 150;
 /** The line being typed in has this much of a text under its top. */
 const LINE = 40;
-/** The keys a phone's keyboard has only on a second page (| / -) are on the row where each key of it is still this wide. */
-const KEY_LEAST = 42;
 /** What stands in a terminal's field, for Backspace to have something to take: with an empty one a keyboard says nothing. */
 const FILLED = " ".repeat(32);
 /** Fields the on-screen keyboard is for. */
@@ -55,6 +53,9 @@ export interface TouchHost {
   /** Whether a finger's drag scrolls in a canvas window (WebDog, X, SDL), not draws in it (Paint); and the menu shown, if any, put away. */
   scrolls(window: HTMLElement): boolean;
   closeMenu(): void;
+  /** How many times a drawn window's program has shown something new (null: not known); and its application's name asked for, which comes to `named`. */
+  presents(window: HTMLElement): number | null;
+  askApp(window: HTMLElement): void;
 }
 
 export class Touch {
@@ -123,7 +124,7 @@ export class Touch {
     window.visualViewport?.addEventListener("resize", settle);
     window.addEventListener("pointerdown", (event) => { if (event.isTrusted) this.#finger = event.pointerType !== "mouse"; }, true);
     this.#gestures = new Gestures({
-      root, scale: host.scale, small: () => this.small, coarse: () => this.coarse, scrolls: host.scrolls,
+      root, scale: host.scale, small: () => this.small, coarse: () => this.coarse, scrolls: host.scrolls, presents: host.presents, askApp: host.askApp,
       held: () => this.#scrolled?.(),
       // (The emulator puts its selection in the field for its menu: it is made as new.)
       asked: (window) => { const area = window.dataset.kind === "terminal" ? this.#fieldOf(window) : null; if (area) setTimeout(() => this.#fill(area)); },
@@ -166,6 +167,10 @@ export class Touch {
   /** Whether a press among a viewer's icons is to wait until it has been held (gestures.ts). */
   waits(event: PointerEvent): boolean { return this.#gestures.waits(event); }
 
+  /** A window's program has asked for raw input; and which application a window is. */
+  input(window: HTMLElement): void { this.#gestures.offer(window); }
+  named(window: HTMLElement, app: string): void { this.#gestures.named(window, app); }
+
   /** What kind of screen this is now, and whether the on-screen keyboard is up. */
   measure(): void {
     const { root } = this.#host, view = window.visualViewport;
@@ -179,7 +184,7 @@ export class Touch {
       if (turned) this.#turned();
       this.#wide = wide;
       this.#tall = 0;
-      this.#keys.more(wide >= KEY_LEAST * this.#keys.count);
+      this.#keys.fit(wide);
     }
     // (Its own height too: turned with the keyboard up, it has never been seen whole.)
     this.#tall = Math.max(this.#tall, high);

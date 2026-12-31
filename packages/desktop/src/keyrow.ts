@@ -1,6 +1,8 @@
 // The row of keys an on-screen keyboard lacks (Esc, Tab, Ctrl and the arrows), drawn by the page above it for the
 // Terminal and Edit where the main pointer is a finger (touch.ts, which loads this; ADR 0168). What the keys are, in
-// order, is KEYS: a key more is a line there.
+// order, is KEYS and MORE: a key more is a line there. Where they do not all fit, a key at the end has those of MORE
+// take the arrows' places and give them back. (Not a row that scrolls sideways: its keys act as they are pressed, and
+// repeat while held, which a finger that may be about to scroll could not have.)
 import { element } from "./dom.ts";
 
 /** A key of the row, by the name a KeyboardEvent has for it, and what is written on it. */
@@ -9,8 +11,17 @@ const KEYS: readonly [key: RowKey, text: string, label: string][] = [
   ["Escape", "Esc", "Escape"], ["Tab", "Tab", "Tab"], ["Control", "Ctrl", "Control"],
   ["ArrowLeft", "\u2190", "Left"], ["ArrowDown", "\u2193", "Down"], ["ArrowUp", "\u2191", "Up"], ["ArrowRight", "\u2192", "Right"],
 ];
-/** What a phone's keyboard has only on a second page, and a shell wants often: at the end of the row, where it is wide enough. */
+/** What a phone's keyboard has only on a second page, and a shell wants often: at the end of the row, or in the arrows' places. */
 const MORE: typeof KEYS = [["|", "|", "Bar"], ["/", "/", "Slash"], ["-", "-", "Minus"]];
+/** The key that changes them over, by what it brings. */
+const SWAP = [["| / -", "Bar, slash and minus"], ["\u2190 \u2192", "Arrows"]] as const;
+/** Every key is at least this wide, in pixels. */
+const KEY_LEAST = 42;
+
+/** How the row has its keys at a width: all beside each other, the second set by a key, or (under 336 pixels) without them. */
+export function rowAt(width: number): "all" | "swap" | "few" {
+  return width >= KEY_LEAST * (KEYS.length + MORE.length) ? "all" : width >= KEY_LEAST * (KEYS.length + 1) ? "swap" : "few";
+}
 /** A key held goes on after this long, and then this often, in milliseconds. */
 const REPEAT_AFTER_MS = 450, REPEAT_MS = 60;
 
@@ -54,6 +65,10 @@ export function typedKeys(before: string, after: string): string {
 export class KeyRow {
   readonly el: HTMLElement;
   readonly #ctrl: HTMLElement;
+  readonly #swap: HTMLElement;
+  #row: ReturnType<typeof rowAt> = "few";
+  /** The second set is in the arrows' places. */
+  #second = false;
   /** Ctrl: up, held for one key, or held until pressed again. */
   #held: "" | "once" | "locked" = "";
   #repeat: ReturnType<typeof setTimeout> | undefined;
@@ -64,11 +79,15 @@ export class KeyRow {
     this.#hear = hold;
     this.el = element("div", "", { id: "keyrow", role: "toolbar", "aria-label": "Keys" },
       ...[...KEYS, ...MORE].map(([key, text, label]) => element("button", "", { type: "button", "data-key": key, "aria-label": label, tabindex: "-1" }, text)));
+    this.#swap = element("button", "", { type: "button", "data-swap": "", tabindex: "-1" });
+    this.el.append(this.#swap);
+    this.#lay();
     this.#ctrl = this.el.querySelector<HTMLElement>('[data-key="Control"]')!;
     this.el.addEventListener("pointerdown", (event) => {
       // (The focus stays where it is, or the on-screen keyboard would go.)
       event.preventDefault();
       this.#stop();
+      if (event.target === this.#swap) { this.#second = !this.#second; return this.#lay(); }
       const key = (event.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key as RowKey | undefined;
       if (!key) return;
       if (key === "Control") return this.#hold(this.#held === "" ? "once" : this.#held === "once" ? "locked" : "");
@@ -82,9 +101,21 @@ export class KeyRow {
     for (const type of ["pointerup", "pointercancel", "pointerleave"]) this.el.addEventListener(type, () => this.#stop());
   }
 
-  /** How many keys there are, those of a second page too; and whether those are shown. */
-  readonly count = KEYS.length + MORE.length;
-  more(on: boolean): void { for (const [key] of MORE) this.el.querySelector<HTMLElement>(`[data-key="${key}"]`)!.hidden = !on; }
+  /** The row is this wide, in the page's pixels. */
+  fit(width: number): void { this.#row = rowAt(width); this.#lay(); }
+  /** Which keys are shown. */
+  #lay(): void {
+    const swap = this.#row === "swap", second = swap && this.#second;
+    for (const [key] of [...KEYS, ...MORE]) {
+      const more = key.length === 1;
+      this.el.querySelector<HTMLElement>(`[data-key="${key}"]`)!.hidden = more ? !second && this.#row !== "all" : second && key.startsWith("Arrow");
+    }
+    // (Three keys have the room of four: those beside them stay where they are.)
+    this.el.toggleAttribute("data-second", second);
+    this.#swap.hidden = !swap;
+    [this.#swap.textContent] = SWAP[second ? 1 : 0];
+    this.#swap.setAttribute("aria-label", SWAP[second ? 1 : 0][1]);
+  }
 
   /** Whether Ctrl is held for the next key. */
   get ctrl(): boolean { return this.#held !== ""; }

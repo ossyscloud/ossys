@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ctrlBytes, keyBytes, typedKeys } from "../src/keyrow.ts";
+import { ctrlBytes, keyBytes, rowAt, typedKeys } from "../src/keyrow.ts";
 
 // What a phone's row of keys sends a terminal (keyrow.ts, ADR 0168).
 
@@ -13,6 +13,9 @@ describe("the row of keys", () => {
     expect((["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"] as const).map((k) => keyBytes(k))).toEqual(["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"]);
     expect(keyBytes("ArrowUp", false, true)).toBe("\x1bOA");
     expect(keyBytes("ArrowLeft", true, true)).toBe("\x1b[1;5D");
+  });
+  it("has all its keys where each is 42 pixels wide, and a key for the second set where eight are", () => {
+    expect([320, 335, 336, 360, 419, 420, 740].map(rowAt)).toEqual(["few", "few", "swap", "swap", "swap", "all", "all"]);
   });
   it("makes the first letter typed after Ctrl its control code, and leaves what has none", () => {
     expect([typed("c"), typed("C"), typed("d"), typed("["), typed(" "), typed("?")]).toEqual(["\x03", "\x03", "\x04", "\x1b", "\0", "\x7f"]);

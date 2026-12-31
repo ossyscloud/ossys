@@ -1083,6 +1083,8 @@ export class Desktop {
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
         scrolls: (window) => { const live = this.#live.get(id(window)); return live?.raw === true && (this.#managed.has(id(window)) || live.focusTarget !== live.canvas); },
+        presents: (window) => this.#live.get(id(window))?.presents ?? null,
+        askApp: (window) => (this.#send as (event: ScreenEvent) => void)({ type: "window-app", id: id(window) }),
       });
       // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
       this.#themeChanged();
@@ -1755,7 +1757,17 @@ export class Desktop {
         if (win && command.buffer) { win.surfaced = true; if (canvas && fineOf(canvas) !== 1) unfine(canvas); }
         return this.#live.get(command.id)?.attach(command.buffer ?? null, command.owner, command.token);
       }
-      case "window-input": return this.#live.get(command.id)?.setInput(command.raw, command.text);
+      case "window-input": {
+        const live = this.#live.get(command.id);
+        live?.setInput(command.raw, command.text);
+        if (live && this.#touch) this.#touch.input(this.#open.get(command.id)!.el);
+        return;
+      }
+      case "window-app": {
+        const win = this.#open.get(command.id);
+        if (win) this.#touch?.named(win.el, command.app);
+        return;
+      }
       case "window-pointer": return this.#live.get(command.id)?.setPointer(command.shape);
       case "window-pointer-image": return this.#live.get(command.id)?.setPointerImage(command.width, command.height, command.rgba, command.hotX, command.hotY);
       case "pointer-lock": return this.#live.get(command.id)?.lock(command.on);

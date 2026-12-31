@@ -718,6 +718,9 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #keyrow-letters { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; }
 #keyrow button { flex: 1; min-width: 0; padding: 0; border: 0; border-right: 1px solid var(--edge-colour); background: none; color: var(--bar-text, var(--text-colour)); font: 15px/1 var(--font, var(--desktop-font)), sans-serif; box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); }
 #keyrow button:active, #keyrow button[data-held="once"], #keyrow button[data-held="locked"] { background: var(--menu-highlight-bg); color: var(--menu-highlight-colour); }
+/* (The second set in the arrows' places, three keys in the room of four; and the key that changes them over.) */
+#keyrow[data-second] button[data-key="|"], #keyrow[data-second] button[data-key="/"], #keyrow[data-second] button[data-key="-"] { flex-grow: 1.3333; }
+#keyrow button[data-swap] { font-size: 13px; white-space: nowrap; }
 #keyrow button[data-held="locked"] { text-decoration: underline; }
 /* A press that has been held (gestures.ts): a ring to be seen round a finger. */
 #finger-held { position: absolute; z-index: 100001; width: 88px; height: 88px; margin: -44px 0 0 -44px; box-sizing: border-box; border: 3px solid var(--selection-bg); border-radius: 50%; box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff; pointer-events: none; }

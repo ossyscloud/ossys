@@ -22,7 +22,9 @@ export type ScreenEvent =
   /** The room windows have (windows.wit, `room`), as asked by window-room. */
   | { type: "window-room"; ask: number; width: number; height: number; phone: boolean; seen: boolean }
   /** Whether what is in a field was put there otherwise than by typing (was-pasted). Sent before the form-changed it goes with. */
-  | { type: "field-pasted"; id: number; name: string; pasted: boolean };
+  | { type: "field-pasted"; id: number; name: string; pasted: boolean }
+  /** Which application a window is, asked where a finger may have its choice of it remembered (the page's gestures.ts): answered by window-app. */
+  | { type: "window-app"; id: number };
 
 type MenuShow = Extract<DisplayCommand, { type: "menu-show" }>;
 
@@ -64,6 +66,8 @@ export type ScreenCommand =
    * secret (a field that shows nothing of what is typed), and `who`, the Wimp's number for the owner (menu-from's).
    */
   | { type: "window-owner"; id: number; task: string; personality: string; confined: boolean; system: boolean; secret: boolean; who: number }
+  /** The application a window is, an X window's being its client's, as asked by window-app: "" for one that has no name but a file's. */
+  | { type: "window-app"; id: number; app: string }
   /** A row of controls along the bottom of a window (set-bottom-bar, desktop 0.45.0). */
   | { type: "window-bottom-bar"; id: number; controls: FormControl[] }
   /** The end of a terminal window's text is asked for, at most so many characters (shown-text, desktop 0.47.0). */

@@ -3,7 +3,7 @@
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, type BarPlace, type Caller, type DesktopChoosingImpl, type DesktopControl, type DesktopDetail, type DesktopError, type DesktopEvent, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopHandedOver, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopKeys, type DesktopKind, type DesktopPlacedControl, type DesktopPointingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopRow, type DesktopSight, type DesktopTerminalStyle, type DesktopTypingImpl, type DesktopWindow, type DesktopWindowImpl, type DesktopWindowText, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
-import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
+import { OSSYS_VERSION, programPath, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
@@ -99,7 +99,7 @@ const CONSENT_ID = "ossys:desktop/consent@0.10.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
-const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
+const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks", "window-app"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
 /**
@@ -119,6 +119,15 @@ const TRANSFER = "transfer ";
 const SESSION_PIPE = 1 << 20;
 /** How "seal" is answered with no key for suspended sessions, before why: the session is kept without its files. */
 const UNKEPT = "unkept ";
+/**
+ * The application a process is, for the page to remember a choice by: the directory it is in (!Edit's is Edit, and
+ * /usr/libexec/gimp's gimp), else its name, if it is the system's or a command. "" for a script of the user's, whose name is a file's.
+ */
+function appOf(p: { name: string; args: string[] } | undefined): string {
+  if (!p) return "";
+  const path = programPath(p.args), first = p.args[0] ?? "";
+  return /^\/(?:(?:[^/]+\/)*!|usr\/libexec\/)([^/]+)\//.exec(path)?.[1] ?? (SYSTEM_PROGRAM.test(path) || (!first.includes("/") && first === p.name) ? p.name : "");
+}
 /** Where the system's Filer service is declared from (the image's, read-only): only its process may ask FILES_OPTION. */
 const FILER_SERVICE = "/sys/services/filer.json";
 /** How the Filer asks for a session's files to be sealed or opened, and is answered (`sessionFiles`). */
@@ -185,7 +194,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.65.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.65.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1219,6 +1228,14 @@ export default {
         if (e.type === "terminal-text") return reading.get(e.request)?.(e.text);
         if (e.type === "consent-window") { if (asked?.id === e.id) asked.window?.(e.window); return; }
         if (e.type === "window-room") { roomHeard.get(e.ask)?.(e); return; }
+        if (e.type === "window-app") {
+          void procs.listAsync().catch(() => []).then((list) => {
+            const win = windows.get(e.id);
+            // (An X window is its client's, not the server's: one whose client is not known has no name.)
+            if (win?.open) screen({ type: "window-app", id: e.id, app: appOf(list.find((p) => p.pid === (win.managed ? win.client : win.owner))) });
+          });
+          return;
+        }
         if (e.type === "field-pasted") { const pasted = windows.get(e.id)?.pasted; if (e.pasted) pasted?.add(e.name); else pasted?.delete(e.name); return; }
         if (e.type === "bar-edit") {
           for (const editor of barEditors) post(editor.owner, event("bar-edit", 0, { text: e.layout }));
