@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isProfileOption, isStoredOption, openBlobCache, parseBarLayout, PROFILE_OPTION, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -380,7 +380,7 @@ function menuFits(inside: HTMLElement): void {
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
 const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act", "window-place", "window-room",
-  "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
+  "window-raise", "document-find", "terminal-text", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
 
 /** What says how a canvas is shown, which is one thing in its window and another filling the screen (full-screen.ts). */
 const CANVAS_SHAPE = new Set(["window-size", "window-fit", "window-fit-shape", "window-density"]);
@@ -470,6 +470,10 @@ const TRANSIENT = new Set(["box", "save", "form"]);
 const SWITCHABLE = new Set([...GROUPABLE, "form"]);
 /** How long the window switcher's key is held before its list shows (a quicker press and release only swaps to the window before). */
 const SWITCHER_SHOW_MS = 120;
+/** The Ask bar's key until windows.ask-key says another (ADR 0187). */
+const ASK_KEY = "ctrl-shift-space";
+/** What is typed after it is kept for the bar this long at most: its first opening starts a program. */
+const ASK_HOLD_MS = 15_000;
 /** The most workspaces there can be, and how long a drag's moves are gathered before the window list hears of them. */
 const MAX_WORKSPACES = 9;
 const MOVES_MS = 250;
@@ -772,6 +776,12 @@ export class Desktop {
   readonly #recent: number[] = [];
   #switch: { ids: number[]; at: number; el: HTMLElement | null; timer: ReturnType<typeof setTimeout> | null; tapped?: boolean } | null = null;
   #switchAlt = false;
+  /** The Ask bar's key, by its modifiers ("none": it has none), and whether it is down. */
+  #askKey = ASK_KEY;
+  #askUp = false;
+  /** What has been typed since that key, for the field that is on its way (null: nothing is waited for). */
+  #askHeld: string | null = null;
+  #askTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the switcher's key went down, so its key-up is the desktop's too. */
   #switchUp = false;
 
@@ -829,6 +839,53 @@ export class Desktop {
       if (s.el) this.#drawSwitcher();
     }
     return true;
+  }
+
+  /**
+   * The key that calls up the Ask bar (the option windows.ask-key; ADR 0187): the owner of the system's icon hears "ask". True
+   * if it was. A window that fills the screen keeps it, as the bar would open behind it. By where the key is, as what Space
+   * types with Shift is another character in some layouts; and never what an input method is in the middle of.
+   */
+  #askKeyDown(event: KeyboardEvent): boolean {
+    if (event.code !== "Space" || event.metaKey || event.isComposing || event.getModifierState("AltGraph")) return false;
+    if (`${event.ctrlKey ? "ctrl-" : ""}${event.altKey ? "alt-" : ""}${event.shiftKey ? "shift-" : ""}space` !== this.#askKey || this.#root.dataset.full !== undefined) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) return true;
+    this.#askUp = true;
+    if (this.#menu) this.#closeMenu();
+    // (Though it be open already: it may be on its way out, and what is typed next would go to the window behind it. Its owner knows, and makes its field anew.)
+    this.#send({ type: "hotkey", name: "ask" });
+    this.#askHeld = "";
+    clearTimeout(this.#askTimer);
+    this.#askTimer = setTimeout(() => { this.#askHeld = null; }, ASK_HOLD_MS);
+    return true;
+  }
+
+  /** Whether a window is the system's own Angus's, by the kernel's account of its owner: any program may make a field with `arrows`, and none but the bar may be given what was typed for it. */
+  #isAngus(id: number): boolean {
+    const o = this.#owners.get(id)?.owner;
+    return o?.system === true && !o.confined && o.task === "Angus";
+  }
+
+  /** While the bar is on its way, what is typed is for it, and not for the program that still has the keyboard: a Return least of all, which is let fall. */
+  #askHolds(event: KeyboardEvent): boolean {
+    if (this.#askHeld === null || ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const command = (event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph");
+    if (event.key === "Escape") this.#askHeld = null;
+    else if (event.key === "Backspace") this.#askHeld = [...this.#askHeld].slice(0, -1).join("");
+    else if ([...event.key].length === 1 && !command && !event.metaKey) this.#askHeld += event.key;
+    return true;
+  }
+
+  /** The Ask bar's key coming up is nobody else's either: not of the window with the keyboard by then. */
+  #askKeyUp(event: KeyboardEvent): void {
+    if (!this.#askUp || event.code !== "Space") return;
+    this.#askUp = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   /** A key coming up: the switcher's modifier let go chooses the window; the switcher's other keys are its own. */
@@ -981,7 +1038,7 @@ export class Desktop {
   #asks: Consent | null = null;
   #pointing: Pointing | null = null;
   #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" | "consent-point" }>): void {
-    const answer = (id: number, yes: boolean, also: boolean) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also });
+    const answer = (id: number, yes: boolean, also: boolean, chosen?: boolean[]) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also, chosen });
     this.#consent ??= import("./consent.ts").then((m) => (this.#asks = new m.Consent(answer)));
     const take = () => {
       const had = this.#focused;
@@ -993,7 +1050,9 @@ export class Desktop {
       // (The user is to point at a window: pointing.ts, loaded when that is first asked.)
       if (command.type === "consent-point") {
         const { Pointing } = await import("./pointing.ts");
-        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup"))
+        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup")
+          // (Not one never shown: the console of a program the Filer started that has printed nothing.)
+          && !(w.el.hidden && this.#open.get(w.group?.active ?? id)?.iconised !== true))
           .map(([id, w]) => ({ id, el: w.el, content: w.content, terminal: w.terminal, reader: w.doc?.reader ?? null, site: !!w.doc?.site, owner: this.#owners.get(id)?.owner ?? null })),
         (id, window) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-window", id, window }));
         return this.#pointing.ask(command, this.#scale, take);
@@ -1018,6 +1077,8 @@ export class Desktop {
         terminal: (window) => this.#open.get(id(window))?.terminal ?? null,
         windows: () => [...this.#open.values()].map((w) => w.el),
         resized: (window) => this.#resizers.get(id(window))?.(),
+        moved: (window, sized) => { if (sized) this.#resizers.get(id(window))?.(); this.#changed(id(window)); },
+        fitForm: (window) => this.#fitForm(window),
         switcher: () => this.#tapSwitcher(),
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
@@ -1026,6 +1087,18 @@ export class Desktop {
       // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
       this.#themeChanged();
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
+  }
+
+  /**
+   * Larger title bars, menus, tabs, scroll bars and rows (#desktop[data-large], page.css): the option desktop.large-furniture,
+   * "on" or "off", or unset as the device has it, which is so where the main pointer is a finger. (A phone has them always.)
+   */
+  #furniture(): void {
+    const said = this.#options.get("desktop.large-furniture"), large = said === "on" || (said !== "off" && matchMedia("(pointer: coarse)").matches);
+    if (large === this.#root.hasAttribute("data-large")) return;
+    this.#root.toggleAttribute("data-large", large);
+    for (const id of this.#open.keys()) this.#holdLeast(id);
+    this.#touch?.refit();
   }
 
   /** The window that fills the screen, if any (set-full-screen, desktop 0.43.0, ADR 0172). */
@@ -1087,11 +1160,13 @@ export class Desktop {
     window.addEventListener("pointermove", (e) => this.#pointerAt(e.clientX, e.clientY, false), { capture: true, passive: true });
     window.addEventListener("pointerdown", (e) => {
       this.#pointerAt(e.clientX, e.clientY, true);
+      this.#askHeld = null;
       if (e.pointerType === "touch" && !this.touched) this.#fingers();
     }, { capture: true, passive: true });
     const coarse = matchMedia("(pointer: coarse)");
     if (coarse.matches) this.#fingers();
-    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); });
+    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); this.#furniture(); });
+    this.#furniture();
     root.dataset.style = "classic";
     root.dataset.windowShadows = "off";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
@@ -1114,6 +1189,8 @@ export class Desktop {
       }
       // A window that takes the desktop's keys (set-capture-keys, ADR 0125) has the rest of them while it has the keyboard.
       if (keysTaken()) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       const focused = this.#focused === null ? undefined : this.#open.get(this.#focused);
       // Ctrl-S is the owner's to save with, and never the browser's "save page": a text window's or a viewer's owner hears it
       // (a text window's typing has been sent already); a terminal's and raw input's own keys stay theirs.
@@ -1138,6 +1215,12 @@ export class Desktop {
       if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) && event.target.closest(".toolbar") && !this.#menu) {
         event.preventDefault();
         return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
+      }
+      // (And the arrows up and down in a field with the option `arrows`, which choose from what the window lists: the Ask bar.)
+      if (focused?.el.dataset.kind === "document" && (event.key === "ArrowDown" || event.key === "ArrowUp") && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+        && event.target instanceof HTMLInputElement && event.target.dataset.arrows !== undefined && !this.#menu) {
+        event.preventDefault();
+        return this.#send({ type: "key", id: this.#focused!, key: event.key });
       }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
@@ -1197,7 +1280,7 @@ export class Desktop {
         this.#open.get(this.#focused)?.el.querySelector<HTMLElement>(".titlebar .close")?.click();
       }
     }, true);
-    window.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
+    window.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); }, true);
     // (The page losing the keyboard to another program of the computer: the modifier's release would never be seen.)
     window.addEventListener("blur", () => this.#endSwitch(false));
     // A press anywhere outside a menu puts it away (and outside the window switcher, that).
@@ -1268,7 +1351,7 @@ export class Desktop {
     // window took them, and Back (an entry of the page's own put under the history once the user has pressed
     // something: browsers pass over one put there before) are asked about with no question of the browser's.
     // (Unset, it is on once a finger has pressed: a phone's Back and its gestures leave a page too easily.)
-    const guarded = () => (this.#options.get("desktop.ask-leaving") ?? (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
+    const guarded = () => (this.#options.get("desktop.ask-leaving") || (this.touched ? "on" : "off")) === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
     const leaving = (how: string) => { this.#leaving = `${how} ${Date.now()}`; this.#send({ type: "hotkey", name: `leaving ${this.#leaving}` }); };
     window.addEventListener("beforeunload", (event) => { if (guarded()) { event.preventDefault(); setTimeout(() => leaving("close"), 300); } });
     window.addEventListener("keydown", (event) => {
@@ -1527,6 +1610,7 @@ export class Desktop {
     for (const [w] of this.#restacked) this.#open.get(w)!.el.style.zIndex = String(++this.#top);
     if (l.workspace > 0 && l.workspace !== Number(win.el.dataset.workspace ?? 0)) this.#moveToWorkspace(id, l.workspace);
     if (l.text) win.terminal?.write(new TextEncoder().encode(`${l.text.replace(/\n/g, "\r\n")}\r\n`));
+    this.#touch?.placed(win.el);
     // (Windows that were tabs of one frame share one again, as they were.)
     if (l.group > 0) this.#regroup(id, l);
     if (l.iconised) this.#iconise(id);
@@ -1609,6 +1693,7 @@ export class Desktop {
         try { found = view?.find?.(command.text, command.matchCase, command.backwards, true) ?? false; } catch { /* nothing to search */ }
         return this.#send({ type: "document-found", request: command.request, found });
       }
+      case "terminal-text": return (this.#send as (event: ScreenEvent) => void)({ type: "terminal-text", request: command.request, text: (this.#open.get(command.id)?.terminal?.text() ?? "").slice(-command.most).toWellFormed() });
       case "consent-ask": case "consent-withdraw": case "consent-point": return this.#consents(command);
       case "open-url": return this.#openUrl(command.url, command.gesture);
       case "host-choose": return this.#host.choose(command.owner, command.what, command.gesture);
@@ -1633,7 +1718,7 @@ export class Desktop {
         // (Nor this: whether a start the user waits for is under way.)
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
-        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.device" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
         // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
         if (command.name === "system.leave") {
           if (command.value !== this.#leaving || !command.value) return;
@@ -1697,6 +1782,7 @@ export class Desktop {
         return;
       }
       case "sprites": return this.#addSprites(command.sprites, command.system ? "system" : "applied");
+      case "profile": return this.#useProfile(command.profile, command.values);
       case "supply": {
         // Files a program hands over, a piece at a time (a call carries at most a mebibyte): taken when the last has come.
         const set = this.#supplying.get(command.what) ?? { files: new Map<string, Uint8Array[]>(), bytes: 0 };
@@ -2001,7 +2087,7 @@ export class Desktop {
         if (!target?.isConnected) return;
         // A terminal's keyboard is a hidden text area: what is typed goes to the terminal itself.
         const into = Number(target.closest<HTMLElement>(".window")?.dataset.window ?? -1), terminal = this.#open.get(into)?.terminal;
-        if (terminal) return terminal.type(command.text);
+        if (terminal) return terminal.type(command.text, "other");
         // (Never into the system's directory windows, the file chooser among them (ADR 0139): no program types a path there.)
         if (this.#owners.get(into)?.owner?.system && this.#open.get(into)?.el.dataset.kind === "icons") return;
         target.focus();
@@ -2286,6 +2372,29 @@ export class Desktop {
   /** The stored options changed since the Filer last wrote the Choices files, for the Wimp module to be told at the start (UNSAVED_OPTION). */
   unsavedOption(): [string, string] { return [UNSAVED_OPTION, [...this.#unsaved].join("\n")]; }
 
+  /**
+   * Another profile is in use (ADR 0182): its options and its name kept in one write, so that a tab lost at any moment has
+   * one profile or the other whole; then the look, once. (Nothing changed here in the profile left waits by now: the Wimp
+   * module sees to that, or the profile is gone and what waited goes with it.)
+   */
+  #useProfile(profile: string, values: [string, string][]): void {
+    const waited = [...this.#unsaved].filter(isProfileOption);
+    for (const name of waited) this.#unsaved.delete(name);
+    for (const [name, value] of values) if (value) this.#options.set(name, value); else this.#options.delete(name);
+    if (profile) this.#options.set(PROFILE_OPTION, profile); else this.#options.delete(PROFILE_OPTION);
+    try {
+      localStorage.setItem(OPTIONS_KEY, JSON.stringify([...this.#options]));
+      if (waited.length) localStorage.setItem(UNSAVED_KEY, JSON.stringify([...this.#unsaved]));
+    } catch { /* kept for this session only */ }
+    this.onOptionsStored?.([...this.#options]);
+    // (First what several of them go by together, so that no window leaves its frame or its workspace on the way.)
+    this.#modern = this.#options.get("desktop.style") === "Modern";
+    this.#tabsOption = this.#options.get("windows.tabs") ?? "";
+    this.#workspacesOption = this.#options.get("desktop.workspaces") ?? "";
+    for (const [name, value] of values) this.#applyOption(name, value);
+    void this.#look();
+  }
+
   /** The options kept from earlier sessions, for the Wimp module to be told at the start. */
   storedOptions(): [string, string][] {
     // (Not stored: what this browser can frame, for !Browse to choose how to show a page.)
@@ -2330,6 +2439,7 @@ export class Desktop {
         return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
       case "sound.beep": this.#beep = value === "on"; return;
+      case "desktop.large-furniture": return this.#furniture();
       case "windows.textures": root.classList.toggle("no-textures", value === "off"); return;
       // The desktop style: the one place on the page that style-dependent behaviour looks.
       case "desktop.style":
@@ -2349,6 +2459,7 @@ export class Desktop {
       case "desktop.kind-colours": root.toggleAttribute("data-kind-colours", value === "on" || (value !== "off" && this.#kindColours)); return;
       case "help.tools": this.#describeTools = value !== "off"; return;
       case "windows.switch-key": this.#switchAlt = value === "alt"; return;
+      case "windows.ask-key": this.#askKey = value || ASK_KEY; return;
       // Reduced motion: "on" or "off" overrides the browser's prefers-reduced-motion in the page's own style sheet (the splash, the busy dots); unset follows it.
       case "desktop.reduced-motion":
         if (value === "on" || value === "off") document.documentElement.dataset.reducedMotion = value;
@@ -2367,8 +2478,10 @@ export class Desktop {
       case "display.scale":
         this.#scale = Math.min(3, Math.max(0.5, (parseInt(value, 10) || 100) / 100));
         root.style.setProperty("zoom", String(this.#scale));
+        this.#touch?.measure();
         // Forms stay all on the screen at the new size, as when they opened (Configure's Zoom is in a tall pane).
         for (const { el } of this.#open.values()) if (el.dataset.kind === "form") { this.#fitForm(el); this.#keepInRoom(el); }
+        this.#touch?.refit();
         return this.#themeChanged();
     }
   }
@@ -2710,6 +2823,14 @@ export class Desktop {
     const first = controls.find((c) => c.kind === "field" && c.options[0] === "focus");
     const field = first && this.#focused === id ? [...bar.querySelectorAll("input")].find((i) => i.dataset.name === first.name) : undefined;
     if (field) { field.focus(); field.setSelectionRange(0, field.value.lastIndexOf(".") > 0 ? field.value.lastIndexOf(".") : field.value.length); }
+    // (The Ask bar's: what was typed while it was on its way goes in, as the typing it was.)
+    if (field?.dataset.arrows !== undefined && this.#askHeld !== null && this.#isAngus(id)) {
+      field.value = this.#askHeld;
+      this.#askHeld = null;
+      clearTimeout(this.#askTimer);
+      field.setSelectionRange(field.value.length, field.value.length);
+      if (field.value) this.#send({ type: "form-changed", id, name: field.dataset.name ?? "", value: field.value });
+    }
     // (Its rows wrap; a control wider than the window widens the window, once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
   }
@@ -2936,6 +3057,7 @@ export class Desktop {
     input.value = c.value;
     // (A field with the option `secret` shows nothing of what is typed: a password, which ssh-askpass asks for.)
     if (c.kind === "field" && c.options[0] === "secret") { input.type = "password"; input.autocomplete = "off"; }
+    if (inline && c.options.includes("arrows")) input.dataset.arrows = "";
     // (What may be typed, desktop 0.24.0: kept to before the owner hears of it.)
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
     // (Whether its text was typed: was-pasted. A toolbar set again with the text it had keeps what was said of it.)
@@ -3445,7 +3567,7 @@ export class Desktop {
     let scrolled = () => {};
     const view = terminal = new TerminalView(content, el.querySelector<HTMLElement>(".window-text")!, {
       cols, rows,
-      onInput: (bytes) => this.#send({ type: "terminal-input", id, bytes }),
+      onInput: (bytes, origin) => (this.#send as (event: ScreenEvent) => void)({ type: "terminal-input", id, bytes, origin }),
       onSize: (r, c) => this.#send({ type: "terminal-size", id, rows: r, cols: c }),
       onCopy: (text) => this.#copied(text),
       onKey: (key) => this.#send({ type: "key", id, key }),
@@ -4348,6 +4470,8 @@ export class Desktop {
     d.addEventListener("keydown", (event) => {
       if (event.isTrusted) this.#gestureAt = performance.now();
       if ((this.#switch || event.code === "Backquote") && this.#switchKeyDown(event)) return;
+      if (event.code === "Space" && this.#askKeyDown(event)) return;
+      if (this.#askHolds(event)) return;
       if (event.key === "Escape" && this.#menu) return this.#closeMenu();
       if (event.key === "Enter" && linkOf(event.target)) { event.preventDefault(); return (linkOf(event.target) as HTMLElement).click(); }
       // (In its editor, Ctrl with X, V, Z or Y edits, as in a text window.)
@@ -4358,7 +4482,7 @@ export class Desktop {
       event.preventDefault();
       this.#send({ type: "key", id, key: `${event.ctrlKey ? "Ctrl+" : ""}${event.shiftKey && !ctrl ? "Shift+" : ""}${ctrl ? event.key.toLowerCase() : event.key}` });
     });
-    d.addEventListener("keyup", (event) => { if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
+    d.addEventListener("keyup", (event) => { this.#askKeyUp(event); if (this.#switch || this.#switchUp) this.#switchKeyUp(event); });
     // What is selected is the owner's to know; copying puts it on the clipboard every program shares.
     let picked = "";
     d.addEventListener("selectionchange", () => {
@@ -5015,8 +5139,8 @@ export class Desktop {
           // opened on the other side if it would run off the left or the right.
           const place = () => {
             const led = el.querySelector<HTMLElement>(":scope > .menu-panel, :scope > .menu-info");
-            // (On a phone a submenu opens within its menu, page.css, which is moved up to hold it.)
-            if (this.#touch?.small) { menuFits(menu); return; }
+            // (On a phone, and in a menu a tablet has no room for, a submenu opens within its menu, page.css, which is moved up to hold it.)
+            if (this.#menu?.hasAttribute("data-within")) { menuFits(menu); return; }
             if (!led || led.offsetParent === null) return;
             Object.assign(led.style, { top: "", left: "", right: "" });
             const edge = this.#root.getBoundingClientRect();
@@ -5050,6 +5174,9 @@ export class Desktop {
     // a choice is not the window losing the keyboard, and typing goes on there after it.)
     menu.addEventListener("mousedown", (event) => { if (!(event.target as HTMLElement).closest("input")) event.preventDefault(); });
     this.#root.append(menu);
+    // (A phone's menu is no taller than the screen and holds its submenus: page.css. So is a tablet's that would not fit.)
+    const row = menu.querySelector<HTMLElement>(".entry")?.offsetHeight ?? 0, high = this.#root.clientHeight;
+    menu.toggleAttribute("data-within", !!this.#touch?.coarse && (this.#touch.small || menu.offsetHeight > high || [...menu.querySelectorAll(".menu-panel")].some((p) => p.childElementCount * row > high)));
     // Where the button was pressed, moved in if it would run off the screen. Near the right
     // edge, submenus open to the left.
     // A menu from the icon bar sits above the bar, as on RISC OS.
@@ -5070,6 +5197,7 @@ export class Desktop {
     if (again) return;
     const menu = document.createElement("div");
     menu.className = "menu-panel menu";
+    menu.toggleAttribute("data-within", this.#touch?.small === true);
     menu.setAttribute("role", "menu");
     menu.dataset.for = select.dataset.name ?? "";
     const heading = document.createElement("div");

@@ -120,6 +120,38 @@ test.describe("the compiler in the browser", () => {
   // -pthread (the threaded C library and libc++, chosen by the linker clang runs, ossys-ld) and C++ exceptions
   // (-fexceptions -fwasm-exceptions); then MLIR: a function lowered by mlir-opt, translated by mlir-translate,
   // compiled by clang with a C main.
+  test("flang -foffload=webgpu: marked loops on the graphics card and on the processor, the same bit for bit; what cannot go there is refused", async ({ browserName, playwright, baseURL }, info) => {
+    test.skip(browserName !== "chromium", "Playwright's Firefox has no graphics card here, and no flag for one in software");
+    test.setTimeout(400_000);
+    const browser = await playwright.chromium.launch({ channel: "chromium", args: ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--enable-unsafe-webgpu"] });
+    try {
+      const page = await (await browser.newContext({ baseURL: baseURL!, storageState: info.project.use.storageState! })).newPage();
+      await boot(page);
+      test.skip(!(await page.evaluate(async () => !!(await (navigator as Partial<Navigator>).gpu?.requestAdapter()))), "this Chromium has no WebGPU adapter even in software");
+      test.skip((await sh(page, "test -x /usr/libexec/flang-offload && echo yes")) !== "yes\n", "the image has no flang");
+      for (const f of ["offload.f90", "offload-refused.f90"]) await put(page, f, readFileSync(new URL(`../../toolchains/ports/llvm/test/${f}`, import.meta.url), "utf8"));
+      const refused = await sh(page, "flang -fopenmp -foffload=webgpu -c offload-refused.f90 2>&1; ls offload-refused.o");
+      expect(refused).toMatch(/offload-refused\.f90:7: error: .* an atomic update of a 64-bit number/);
+      expect(refused).toMatch(/offload-refused\.f90:12: error: .* s is set in the loop, but all its iterations share it/);
+      expect(refused).toMatch(/offload-refused\.f90:17: error: .* a call of other/);
+      expect(refused).toContain("No such file");
+      for (const how of ["-fopenmp", "-fopenacc"]) expect(await sh(page, `flang -O2 -cpp ${how} -foffload=webgpu offload.f90 -o offload${how} 2>&1`)).toBe("");
+      // The tick is off as shipped: the processor, saying so.
+      const alone = await sh(page, "./offload-fopenmp 2>&1");
+      expect(alone).toMatch(/^offload: the marked loops run on the processor: programs may not use the graphics card/);
+      await sh(page, `python -c "from ossys import wimp; wimp.set_option('compute.graphics-card', 'on')"; export OSSYS_WEBGPU_SOFTWARE=1`);
+      for (const how of ["-fopenmp", "-fopenacc"]) {
+        const said = await sh(page, `OSSYS_OFFLOAD=compare ./offload${how} 2>&1`);
+        expect(said).toMatch(/: r is the same on both, bit for bit \(50688 numbers\)/);
+        expect(said).toMatch(/: the reduction is the same on both/);
+      }
+      const card = await sh(page, "OSSYS_OFFLOAD=card,info ./offload-fopenmp 2>&1");
+      expect(card).toMatch(/on the graphics card \(.*imitated in software\), once/);
+      const done = (t: string) => /done.*/.exec(t)?.[0];
+      expect(done(card)).toBe(done(alone));
+    } finally { await browser.close(); }
+  });
+
   test("clang -pthread builds programs with threads; exceptions; mlir-opt and mlir-translate", async ({ page }, info) => {
     test.setTimeout(900_000);
     await boot(page);

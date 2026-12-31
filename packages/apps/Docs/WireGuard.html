@@ -92,25 +92,66 @@ addresses as well as IPv4 ones (see <a href="#ipv6">IPv6</a>). Anything else (Li
 Table, unknown keys, search domains) is listed after the import as not used.</p>
 
 <h2 id="import">Importing the configuration</h2>
+<p>You can keep several tunnels, one of them in use: what follows is about the first; see <a href="#several">Several
+tunnels</a> for more.</p>
 <p>First put the file in OSSys: for instance in a directory viewer of <code>/home</code>, choose
 <b>Upload &#9656; Files...</b> on the menu and pick the file on your computer.</p>
 <p>In Configure:</p>
 <ol>
 <li>Open Configure, then <b>Network</b>.</li>
 <li>Type the whole path of the file in <b>Configuration file</b>, such as <code>/home/wg-vpn.conf</code>.</li>
-<li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it.</i> (or, if the tunnel it
-replaces was on, <i>Imported, and on, as the tunnel it replaces was.</i>), and lists, each after <i>Note:</i>,
+<li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it. It is called ...</i> (the file's name,
+which you can change), and lists, each after <i>Note:</i>,
 what of the file OSSys did not use, and what the file means for looking up names where that may not be what you
 expect.</li>
 </ol>
 <p>In a Terminal: <code>tunnel import /home/wg-vpn.conf</code>. It prints <i>Note:</i> lines for what was not used,
 then <i>Imported. The tunnel is off: tunnel up turns it on.</i> (or <i>Imported. The tunnel is on, as the one it
 replaces was.</i>)</p>
-<p>Importing a file replaces the tunnel set before, and is on or off as that one was: the first tunnel you import is
-off until you turn it on, and a file imported while the tunnel is on takes its place at once, so nothing either of
-them carries is sent outside the tunnel in between. The new tunnel's handshake is made when a program first uses it.
+<p>The first tunnel you import is off until you turn it on. In Configure, a file imported after that is kept as one more
+tunnel, and changes nothing until you choose it; <code>tunnel import</code> puts the file in place of the tunnel in use
+instead, on or off as that was, and at once, so nothing either of them carries is sent outside the tunnel in between.
 <b>Then delete the file</b>: once imported, OSSys keeps the configuration itself, and the file still holds your
 private key (if it had one) wherever <code>/home</code> is kept.</p>
+
+<h2 id="several">Several tunnels</h2>
+<p>Keep as many as 16, each under a name of its own: the office's and one at home, say, or a provider's in two countries.
+One is <b>in use</b>, and only that one can be on. The others are only kept: nothing goes through them.</p>
+<ul>
+<li><b>Add one</b> from its file with <b>Import</b>, as the first. Or press <b>Type one in...</b> and fill in its
+address, the server's public key, the endpoint and AllowedIPs (and DNS, MTU and keepalive if it has them), then <b>Add
+it</b>: a key is made for it here, and <b>Your public key</b> shows what to give the server. A private key or a preshared
+key cannot be typed: a tunnel with one is imported from a file.</li>
+<li><b>The server wants your key first?</b> Press <b>Key for a new tunnel</b> and give it the public key shown. The next
+tunnel you add that has no PrivateKey uses it. (<b>New key</b> is another thing: it changes the key of the tunnel in
+use.)</li>
+<li><b>Choose</b> the one to use in <b>Tunnel in use</b>. It acts at once: if the tunnel was on it stays on, now
+through the one you chose; if it was off it stays off.</li>
+<li><b>Look at</b> chooses which one the name, the public key and the buttons below it are about, without using it.
+<b>Rename</b> gives it the name typed. <b>Change...</b> shows its configuration to be typed over, but for its keys, which
+it keeps; <b>Give ... this file</b> puts a file's configuration in its place. <b>Forget this tunnel</b> forgets it and
+its key. If it was the one in use, the first of the others is in use then, <b>off</b>, so programs' connections go as
+without a tunnel until you turn it on.</li>
+</ul>
+<p>In a Terminal: <code>tunnel list</code> (the one in use has a <code>*</code>), <code>tunnel use office</code>,
+<code>tunnel add office /home/office.conf</code>, <code>tunnel show office</code>, <code>tunnel change office
+/home/new.conf</code>, <code>tunnel rename office work</code>, <code>tunnel key new</code> and <code>tunnel forget
+office</code>.</p>
+<p><b>Going from one to another while it is on.</b> The one takes the other's place in one step. Nothing you had open
+moves across:</p>
+<ul>
+<li>connections through the old tunnel end, as if the network had dropped them (<i>Connection reset</i>): an ssh session,
+say, has to be started again;</li>
+<li>so do connections, WebSockets and downloads that were open outside the old tunnel, if the new one carries their
+addresses;</li>
+<li>a program's web request under way fails, and a name being looked up is not found: try again;</li>
+<li>until the new tunnel is up, what it carries waits or is refused, never sent outside it. If it cannot start, it stays
+in use and on, refusing, until you turn it off or choose another.</li>
+</ul>
+<p>A connection outside both goes on. While an application's tunnel is on (<a href="PIA.html">PIA</a>'s), you can add
+tunnels and change them but not choose another; when it ends, the one you had in use is back, on or off as it was.</p>
+<p>The tunnels are this browser's, not your home folder's: another browser has its own, and a <i>profile</i> does not
+change them. The tunnel you had before OSSys could keep several is the first of the list, called after its server.</p>
 
 <h2>Turning it on and off</h2>
 <ul>
@@ -136,7 +177,7 @@ handshake cannot be started, <i>tunnel:</i> and why.</li>
 <li><b>Not working</b>: followed by why (see <a href="#trouble">When it does not work</a>).</li>
 </ul>
 <p><code>tunnel status</code> (or <code>tunnel</code> alone) prints the same in lines: <i>State</i> (none, off,
-idle, connecting, up or failed), <i>Endpoint</i>, <i>Last handshake</i>, <i>Sent, received</i>, <i>AllowedIPs</i>,
+idle, connecting, up or failed), <i>Tunnel</i> (its name, when several are kept), <i>Endpoint</i>, <i>Last handshake</i>, <i>Sent, received</i>, <i>AllowedIPs</i>,
 <i>DNS</i>, <i>Public key</i>, and the reason if there is one. The bytes are the encrypted bytes each way. To try it,
 ping an address inside the tunnel: <code>ping 10.66.0.1</code>.</p>
 
@@ -270,14 +311,15 @@ the tunnel, and software that runs as you on this computer could read the browse
 your own, on a computer you trust, for a tunnel that matters.</li>
 <li>The private key is never shown: not in Configure, not by <code>tunnel</code>. Only <b>Your public key</b> is
 shown, which is safe to give out.</li>
-<li><b>Log out</b> forgets the tunnel and its key (its question says so when a tunnel is set), and so does another
+<li><b>Log out</b> forgets every tunnel and its key (its question says so when a tunnel is kept), and so does another
 account signing in on this browser. To use the tunnel again afterwards, import the configuration again.</li>
 <li><b>Forget the tunnel</b> (or <code>tunnel forget</code>) forgets it at once: <i>The tunnel and its key are
 forgotten.</i></li>
 <li>Another browser has no tunnel until you import the configuration there too. A key made by New key cannot be moved
 to another browser: make one there and add its public key to the server as another peer.</li>
-<li>Any program you run can run <code>tunnel</code>, so it can turn the tunnel on or off, import a file or make a new
-key, but no program can read the private key.</li>
+<li>Any program you run can run <code>tunnel</code>, so it can turn the tunnel on or off, import a file, choose
+another tunnel or make a new key, but no program can read a private key. OSSys says so in a notification when the tunnel in
+use is changed.</li>
 </ul>
 
 <h2 id="trouble">When it does not work</h2>
@@ -334,8 +376,8 @@ does not say where to, and might follow it to an address the tunnel carries, so 
 <dd>OSSys could not open what it kept of the tunnel, so it does not know which addresses the tunnel carried. Rather
 than let them go outside it, it refuses every connection, ping and name that a tunnel could carry (your own machine's
 addresses still work), and says so in a notification when the desktop starts. The status is <i>Not working</i> with
-this reason. Press <b>Forget the tunnel</b> (or <code>tunnel forget</code>) to go on without a tunnel, or import its
-configuration file again: the imported tunnel is on, as the one held shut was. Turning it on or off and New key are
+this reason. Press <b>Forget the tunnel</b> (or <code>tunnel forget</code>) to go on without a tunnel, choose
+another if you keep several, or import its configuration file again: the imported tunnel is on, as the one held shut was. Turning it on or off and New key are
 refused until then. The same happens, with the reason in brackets, if what was kept was read but could not be set
 again.</dd>
 </dl>
@@ -357,7 +399,7 @@ first</i>.</p>
 
 <h2>What is not supported</h2>
 <ul>
-<li>One tunnel, with one peer (one <code>[Peer]</code> in the file).</li>
+<li>More than one tunnel on at once, or a tunnel with more than one peer (one <code>[Peer]</code> in the file).</li>
 <li>An endpoint whose name has both kinds of address is reached by IPv4 alone: IPv6 is not tried when IPv4 does not
 answer (see <a href="#ipv6">IPv6</a>).</li>
 <li>Nothing can connect in to OSSys through a tunnel of your own: programs cannot listen for connections there. (The

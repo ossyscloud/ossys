@@ -684,17 +684,30 @@ static bool read_files(FILE *in, uint64_t size, const uint64_t *at, struct resto
 /* ---- The configuration ------------------------------------------------------------------------------------ */
 
 /* The system as boot and /home/!Boot left it (taken once !Run has been acted on, before a resume changes it). */
-struct config { struct list modules, services, mounts, env; };
+struct config { struct list modules, services, applets, mounts, env; };
 static struct config base;
 static bool based;
+
+static bool applet(const ossys_system_service_info_t *s) {
+  for (uint32_t k = 0; k < s->provides.len; k++) if (!strncmp(s->provides.items[k], "applet:", 7)) return true;
+  return false;
+}
+/* (For a session kept before 1.7, which may name them.) */
+static bool applet_named(const char *name) {
+  ossys_system_service_info_list_t svs = { NULL, 0 };
+  if (ossys_system_services_list(services, &svs) != 0) return false;
+  for (uint32_t i = 0; i < svs.len; i++) if (!strcmp(svs.items[i].name, name)) return applet(&svs.items[i]);
+  return false;
+}
 
 static void config_now(struct config *c) {
   ossys_kernel_module_info_list_t mods = { NULL, 0 };
   if (ossys_kernel_modules_enumerate(modules, &mods) == 0)
     for (uint32_t i = 0; i < mods.len; i++) list_add(&c->modules, text("%s %s", mods.items[i].title, mods.items[i].version));
   ossys_system_service_info_list_t svs = { NULL, 0 };
+  /* (Not the applets, which the icon bar's layout starts and stops, that of the profile in use where the session is resumed.) */
   if (ossys_system_services_list(services, &svs) == 0)
-    for (uint32_t i = 0; i < svs.len; i++) if (svs.items[i].pid) list_add(&c->services, svs.items[i].name);
+    for (uint32_t i = 0; i < svs.len; i++) if (svs.items[i].pid) list_add(applet(&svs.items[i]) ? &c->applets : &c->services, svs.items[i].name);
   ossys_fs_mount_info_list_t ms = { NULL, 0 };
   if (ossys_fs_fileswitch_mounts(fs, &ms) == 0)
     for (uint32_t i = 0; i < ms.len; i++) {
@@ -706,7 +719,7 @@ static void config_now(struct config *c) {
   ossys_string_string_tuple_list_t all = { NULL, 0 };
   if (ossys_system_env_all(env, &all) == 0) for (uint32_t i = 0; i < all.len; i++) list_add(&c->env, text("%s=%s", all.items[i].f0, all.items[i].f1));
 }
-static void config_free(struct config *c) { list_free(&c->modules); list_free(&c->services); list_free(&c->mounts); list_free(&c->env); }
+static void config_free(struct config *c) { list_free(&c->modules); list_free(&c->services); list_free(&c->applets); list_free(&c->mounts); list_free(&c->env); }
 
 /* A module's title, from "Title version". */
 static const char *title_of(const char *entry) { return text("%.*s", (int)strcspn(entry, " "), entry); }
@@ -776,7 +789,7 @@ static bool config_apply(const char *config, struct list *not) {
   list_free(&l);
   strings_of(member(config, "services"), &l);
   for (int i = 0; i < l.n; i++)
-    if (!list_has(&now.services, l.items[i]) && ossys_system_service_admin_start(admin, l.items[i], NULL) != 0) { list_add(not, text("the service %s (it could not be started)", l.items[i])); missing++; }
+    if (!list_has(&now.services, l.items[i]) && !applet_named(l.items[i]) && ossys_system_service_admin_start(admin, l.items[i], NULL) != 0) { list_add(not, text("the service %s (it could not be started)", l.items[i])); missing++; }
   list_free(&l);
   strings_of(member(config, "stopped-services"), &l);
   for (int i = 0; i < l.n; i++)
@@ -1443,6 +1456,7 @@ static void start_again(const struct list *lines, const struct list *thawed) {
     const char *cwd = HOME;
     for (uint32_t i = 1; i < n; i++)
       if (args[i][0] == '/' && stat(args[i], &st) == 0) { cwd = S_ISDIR(st.st_mode) ? args[i] : parent(args[i]); break; }
+    lend_again(args, n);
     start_program(args, n, cwd);
   }
   if (ndirs == 1) terminal_here(dirs[0]);

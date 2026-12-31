@@ -8,6 +8,29 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
+- Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
+- A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
+- The Ask bar: press Ctrl-Shift-Space anywhere and type. It opens applications and files, changes settings and does sums at once, with no model needed; a question goes on to Angus. Choose another key, or none, in Configure ▸ Windows.
+- Ask Angus about this, in the menus of Edit, folder windows, the Terminal and the windows programs print in, once a model is chosen. The Ask bar shows what would be sent, and nothing goes until you press Return. A program's save icon can be dragged onto Angus too.
+- Show Angus a window that has no text of its own, such as a web page in WebDog, a drawing or a game: point at it, and OSSys shows you the picture before it is sent. It needs an online model that takes pictures.
+- Use Angus's answers: save one, or a block of code in it, by dragging an icon; put new words back into Edit where the old ones were, with one Undo to take them out; and press the files, folders and applications it names to open them.
+- With two of the models inside OSSys (Granite 4.1 3B and Qwen3.5 4B), Angus can now look in folders, read files and open things when you ask, and nothing leaves your computer. They can do nothing else to your files; to have them only talk, untick it in Configure ▸ Angus.
+- Several changes Angus wants to make to files or settings come as one question, each shown whole, and you can take any out before Yes.
+- On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
+- Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
+- Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
+- A session you suspend comes back whole in another browser even if you opened a Terminal the moment its icon appeared.
+- Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.
+- WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
+- WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
+- WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
+- WebDog: pages with an empty style element no longer lose the scripts after it.
+- Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
+- Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
+- npm asks before a package runs commands as it is installed. It shows the packages and the very commands, and remembers your answer; a no installs them without running anything (see Apps ▸ Docs ▸ Node.js programs).
+- If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
+
 ## 1.6 (30 to 31 December 2026)
 
 ### 1.6.1 (31 December 2026)

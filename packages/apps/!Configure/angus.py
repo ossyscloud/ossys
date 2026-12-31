@@ -20,7 +20,7 @@ sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
 import record  # noqa: E402
 
-TITLES, CONFINE = "window-titles", "confine-commands"
+TITLES, CONFINE, INSIDE = "window-titles", "confine-commands", "inside-acts"
 # What it may do: each kind of action, and what a yes covers under "Ask once", or what "Don't ask" risks. As shipped: SHIPPED (net-model.ts, ADR 0179).
 ASKING = [("never", "Don't ask"), ("once", "Ask once"), ("always", "Ask every time")]
 RIGHTS = [
@@ -45,6 +45,15 @@ RIGHTS = [
      "passwords, change or delete any file, use the network. Each is then asked about."),
     "Settings",
     ("ask-settings", "Change a setting (theme, zoom, backdrop, tabs, workspaces, sound)", "A yes is for that one setting. You can put it back."),
+]
+# What a model inside OSSys may do of it (within.py of Angus, ADR 0194), and what it risks there, where nothing is sent.
+INSIDE_RIGHTS = [
+    ("ask-read", "Read files and folders you did not show it", "A yes is for that folder and those in it, never for keys."),
+    ("ask-look", "Look at the list of your windows", "Their titles too, unless you turn them off below."),
+    ("ask-open-reviewed", "Open OSSys's simple applications (Edit, Clock, Paint...)", "They only open."),
+    ("ask-open-others", "Open any other application", "A yes is for that one."),
+    ("ask-open-documents", "Open plain documents (text, pictures, sound, PDF)", "They only open."),
+    ("ask-open-files", "Open any other file", "A yes is for that one. With Don't ask, a file that acts when it is opened may do so without your knowing."),
 ]
 SHIPPED = {TITLES: True, CONFINE: True, "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once",
            "ask-open-addresses": "always", "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once",
@@ -94,22 +103,28 @@ class Form:
         self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
                     "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
         self.set = dict(self.now)
+        on = "" if s["provider"] == "none" else "on"     # (Other programs' menus have "Ask Angus about this" only with a model to answer.)
+        if (wimp.get_option("angus.model") or "") != on:
+            wimp.set_option("angus.model", on)
         self.kept_choices()
 
     def kept_choices(self):
         # (One this pane does not know of, or that is not told of, is not shown.)
-        self.choices = {**{c["name"]: c["on"] for c in self.keeper.choices() if c["name"] in (TITLES, CONFINE)},
+        self.choices = {**{c["name"]: c["on"] for c in self.keeper.choices() if c["name"] in (TITLES, CONFINE, INSIDE)},
                         **{r["name"]: r["asking"] for r in self.keeper.rules() if r["name"] in SHIPPED}}
+        self.inside = self.choices.pop(INSIDE, False)     # (on the first page, and kept at once)
         self.ticks = dict(self.choices)
 
     def rights_controls(self):
         """The second page: what Angus may do."""
+        inside = self.now["provider"] == "inside"
         out = lines("heading", ["When Angus is about to do one of these things, does OSSys ask you first?",
                                 "Ask once: your first yes counts until Angus quits or you log out. The question says for what.",
+                                "The model inside OSSys can do these and nothing else, five in one answer at most. The choices are the same ones an online model goes by." if inside else
                                 "Always asked: a command that may change files or is not confined, and a file that something may run later."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
-        for row in RIGHTS:
+        for row in INSIDE_RIGHTS if inside else RIGHTS:
             if isinstance(row, str):
                 out.append({"kind": "heading", "name": "about-" + row.lower().replace(" ", "-"), "label": row})
                 continue
@@ -118,9 +133,9 @@ class Form:
                 out.append({"kind": "tick", "name": name, "label": what, "value": "on" if self.ticks[name] else "off"} if name == CONFINE else
                            {"kind": "choice", "name": name, "label": what, "value": dict(ASKING).get(self.ticks[name], "Ask every time"), "options": [w for _, w in ASKING]})
                 out += lines(name + "-note", [risk])
-        out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
-        out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
-        out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is sent only if you point at it and say yes."])
+        out.append({"kind": "heading", "name": "sent", "label": "What it is told" if inside else "What is sent"})
+        out.append({"kind": "tick", "name": TITLES, "label": "Angus may see the titles of your windows, when it looks at them for you" if inside else "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
+        out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is never given to a model inside OSSys unless you show it." if inside else "A title may hold a document's name or a web page's. What is in a window is sent only if you point at it and say yes."])
         out += lines("never", ["Whatever you choose: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation, and in a record that no program can change."])
         return wrapped(out) + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "record", "label": "Record of actions..."}, {"kind": "button", "name": "shipped", "label": "As shipped"},
                       {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
@@ -176,6 +191,12 @@ class Form:
             out += lines("local-note", [it.line, f"It is {it.by}, under the licence Apache-2.0: anyone may use it.", f"It needs {it.memory} of free memory while it answers.",
                                         "It is here." if it.here() else f"Angus asks before it downloads it: {it.gb}, once, kept in this browser until you delete it or log out.",
                                         *textwrap.wrap(why and f"It cannot be downloaded: {why}.", 95)])
+            if it.acts:
+                out += [{"kind": "tick", "name": INSIDE, "label": "When you ask, Angus may look in folders, read files and open things with it", "value": "on" if self.inside else "off"}]
+                out += lines("acts-note", ["It never changes, moves or deletes a file, runs a command or reads the web. Untick this to have it only talk:",
+                                           "the first answer then comes sooner, as it need not read what it may do."])
+            else:
+                out += lines("acts-note", ["With this model Angus only talks. Those that can look in folders, read files and open things:", ", ".join(m.title for m in localmodel.OFFERED if m.acts) + "."])
             out += [{"kind": "heading", "name": "speed", "label": "Its speed here"},
                     {"kind": "choice", "name": "by", "label": "Answers by", "value": dict(BY).get(by, "Automatic"), "options": [w for _, w in BY]}]
             out += lines("speed-note", [line for t in localmodel.described(tested, by) for line in textwrap.wrap(anguslib.show(t), 95)])
@@ -193,6 +214,8 @@ class Form:
             out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"},
                     {"kind": "button", "name": "rights", "label": "What it may do..."}]
         if provider == "inside":
+            if localmodel.chosen().acts and self.inside:
+                out.append({"kind": "button", "name": "rights", "label": "What it may do..."})
             out.append({"kind": "button", "name": "speed-test", "label": "Test the speed"})
             if any(m.here() for m in localmodel.OFFERED):
                 out.append({"kind": "button", "name": "remove", "label": "Delete downloads"})
@@ -324,6 +347,13 @@ class Form:
             # (Kept at once, as `by` is: Angus reads it at the next question.)
             now = dict(self.pane.get_values()).get("local", "")
             wimp.set_option(localmodel.CHOSEN, next((m.choice for m in localmodel.OFFERED if local(m) == now), ""))
+            self.say("")
+        elif kind == "form-changed" and text == INSIDE:
+            try:
+                self.keeper.set_choice(INSIDE, dict(self.pane.get_values()).get(INSIDE) == "on")
+            except ossys.Error as e:
+                return self.say(str(e.code)) or True
+            self.kept_choices()
             self.say("")
         elif kind == "form-button" and text == "remove":
             try:

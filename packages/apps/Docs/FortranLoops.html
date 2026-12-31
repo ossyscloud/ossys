@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fortran loops on the graphics card</title></head>
+<body>
+<h1>Fortran loops on the graphics card</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>OpenMP and OpenACC are ways of marking, in an ordinary Fortran program, the loops that a graphics card is to do. The
+Fortran compiler here, <code>flang</code>, builds such programs and runs their loops on your computer's own card, through
+the browser. It is for learning and for trying out code that will run in earnest elsewhere: <b>many loops are slower
+this way</b>, as <a href="#speed">below</a>.</p>
+
+<h2 id="first">A first program</h2>
+<pre>program first
+  integer, parameter :: n = 2000
+  real(8) :: x(n), f(n)
+  integer :: i, j
+  do i = 1, n
+    x(i) = i * 0.01d0
+  end do
+  !$omp target teams distribute parallel do map(to: x) map(from: f)
+  do i = 1, n
+    f(i) = 0
+    do j = 1, n
+      f(i) = f(i) + exp(-(x(i) - x(j))**2)
+    end do
+  end do
+  print *, f(1), f(n/2)
+end program</pre>
+<p>Save it as <code>first.f90</code>, and in a Terminal:</p>
+<pre>flang -O2 -fopenmp -foffload=webgpu first.f90 -o first
+OSSYS_OFFLOAD=info ./first</pre>
+<p>For OpenACC, write <code>!$acc parallel loop copyin(x) copyout(f)</code> in place of the <code>!$omp</code> line and
+<code>-fopenacc</code> in place of <code>-fopenmp</code>.</p>
+<p>Programs may use the graphics card once you tick "Let programs use the graphics card for computing" in Configure ▸
+System ▸ Graphics card. Without the tick, or where the browser offers no card, the same program does its loops on the
+processor, and says so.</p>
+
+<h2 id="ask">Asking the program</h2>
+<p><code>OSSYS_OFFLOAD</code>, set before the program's name as above, takes one or more of these, joined by commas:</p>
+<ul>
+<li><code>info</code>: as the program ends, say of each marked loop where it ran, how often, how long it took and how much was
+sent to the card and back.</li>
+<li><code>processor</code>: do every loop on the processor.</li>
+<li><code>card</code>: stop with a message if the card cannot be used, instead of turning to the processor.</li>
+<li><code>compare</code>: do every loop on both, and say where the results differ. It finds a forgotten <code>map</code> or
+<code>copyin</code>, and loops whose iterations depend on one another. The program goes on with the processor's results.</li>
+<li><code>single</code>, <code>exact</code>: how 64-bit numbers are worked (next).</li>
+</ul>
+
+<h2 id="numbers">Numbers</h2>
+<p>Browsers give programs no 64-bit arithmetic on the card, so <code>real(8)</code> is worked out there from whole numbers. The
+results are <b>exact</b>: the same as the processor's to the last bit, with <code>sqrt</code>, <code>exp</code>, <code>log</code>,
+<code>sin</code>, <code>cos</code> and powers among them. It takes many steps for each sum.</p>
+<p><code>-foffload=webgpu-single</code> (or <code>OSSYS_OFFLOAD=single</code>) works them in 32 bits instead: much faster, but
+with about 7 digits, not 16. The program says so each time it runs. A calculation that goes on until the change is very small may
+stop early and be wrong, so compare its answers with an exact run.</p>
+<p>The first time a loop runs, the browser makes it ready for the card. With exact <code>sin</code>, <code>cos</code> or powers in it
+that can take from a few seconds to half a minute; later runs start at once. <code>info</code> shows the time.</p>
+<p>32-bit numbers (<code>real</code>) are the card's own. The last digit may differ from the processor's. The sum of a loop
+(<code>reduction</code>) is added up in another order than the processor's, so its last digits may differ too.</p>
+
+<h2 id="speed">Which loops lose</h2>
+<p>With exact 64-bit numbers, a loop needs to do some 100 sums or more for each number it is sent before the card is faster than one
+thread of the processor. Loops that do lose:</p>
+<ul>
+<li>adding or scaling arrays (<code>a(i) = b(i) + s*c(i)</code>);</li>
+<li>one step of a grid from its neighbours (Jacobi, stencils);</li>
+<li>a sparse matrix times a vector.</li>
+</ul>
+<p>Those that may win are matrix times matrix, forces between all pairs of bodies, and long calculations for each element. If
+several loops use the same arrays, keep them on the card between loops with <code>!$omp target data</code> or <code>!$acc
+data</code>.</p>
+
+<h2 id="refused">What is refused</h2>
+<p>If a marked loop cannot go to the card, the compiler says which line and why, and makes no program. It does not quietly leave the
+loop on the processor. Among what it refuses:</p>
+<ul>
+<li>calls of your own procedures, printing, <code>stop</code>, and leaving a loop early (<code>exit</code>, <code>do while</code>);</li>
+<li>a number set in the loop that is not named in <code>private</code> or <code>reduction</code>;</li>
+<li><code>!$omp atomic</code> or <code>!$acc atomic</code> on a 64-bit number (32-bit ones work);</li>
+<li>64-bit whole numbers, complex numbers, characters and derived types;</li>
+<li>OpenACC's <code>kernels</code>, unless the loop says <code>independent</code>: write <code>parallel loop</code>;</li>
+<li>functions other than <code>sqrt</code>, <code>exp</code>, <code>log</code>, <code>sin</code>, <code>cos</code>, <code>abs</code>,
+<code>min</code>, <code>max</code>, <code>mod</code> of whole numbers, <code>sign</code>, <code>int</code>, <code>aint</code> and powers.</li>
+</ul>
+<p>C programs cannot do this yet.</p>
+</body>
+</html>

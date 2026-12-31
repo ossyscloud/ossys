@@ -79,6 +79,7 @@ VERSION = 4             # of llama.cpp here and of the test, as far as speed goe
 KEEP_DAYS = 30          # a result is good for
 TYPICAL = (600, 200)    # tokens read and written, in the question the choice is made for where none is given
 MAINS, BATTERY = 1 / 0.9, 2.0   # so many times as fast the card must be: on battery only if it is done in half the time
+HOLDS, HOLDS_ACTING = 4096, 8192     # tokens held: in a conversation, and where the model may read files (ADR 0194)
 SLOW = 90               # seconds for the typical question past which another model is worth pointing to
 SECONDS = 6             # the processor may read for, in the test (the card gets the same text, and twice as long)
 TICK, CHOICE = "compute.graphics-card", "angus.computes-by"     # CHOICE: "" (the faster), "processor" or "card"
@@ -198,11 +199,11 @@ def decide(tested, want="", tokens=TYPICAL[0], held=True):
 class Talk:
     """/usr/bin/llama-talk (its protocol is at the top of talk.cpp), with the model in its memory."""
 
-    def __init__(self, path, card=False, power="", n=0):
-        self.card, self.power, self.errors = card, power, tempfile.TemporaryFile()
+    def __init__(self, path, card=False, power="", n=0, holds=HOLDS):
+        self.card, self.power, self.holds, self.errors = card, power, holds, tempfile.TemporaryFile()
         more = ["-b", "512"] if card else []
         try:
-            self.process = subprocess.Popen(["/usr/bin/llama-talk", "-m", path, "-t", str(n or threads()), *more], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.process = subprocess.Popen(["/usr/bin/llama-talk", "-m", path, "-t", str(n or threads()), *(["-c", str(holds)] if holds != HOLDS else []), *more], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=self.errors, env=environment(card, power))
         except OSError as e:
             self.errors.close()
@@ -240,7 +241,7 @@ class Talk:
                 pass
 
 
-def test(path, on, say, stopped, begun):
+def test(path, on, say, stopped, begun, holds=HOLDS):
     """Times the model by the processor and, where programs have one, by the graphics card, and keeps what it finds: under half
     a minute on most computers. `say` is told what goes on; `begun` is given each program as it starts, and closes the one
     before (they would not both fit in memory): the last is left running. None if it was stopped. Raises Broken if the
@@ -255,7 +256,7 @@ def test(path, on, say, stopped, begun):
     def by(card, tokens, seconds, follow=()):
         say(f"Testing how fast the model is here, by the {'graphics card' if card else 'processor'}: under a minute in all, once...")
         from_ = time.monotonic()
-        talk = Talk(path, card, on["power"], on["threads"])
+        talk = Talk(path, card, on["power"], on["threads"], holds)
         begun(talk)
         if stopped():
             raise Broken

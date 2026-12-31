@@ -162,7 +162,15 @@ export class WebSocket implements NetWebsocketImpl {
   };
 
   /** Given its transport's end (null: it could not be opened, and `failed` says why). */
-  attach(conn: WsConn): void { this.#conn = conn; }
+  attach(conn: WsConn): void { this.#conn = conn; if (this.#state === "closed") conn.abort(); }
+
+  /** Told once, when it has closed. */
+  onEnd: () => void = () => {};
+  /** Ended from here (a tunnel now carries its address, and it is outside): as a connection lost. */
+  cut(): void {
+    this.events.closed(1006, "", false, "network-unreachable");
+    this.#conn?.abort();
+  }
 
   #ended(code: number, reason: string, clean: boolean): void {
     if (this.#state === "closed") return;
@@ -173,6 +181,7 @@ export class WebSocket implements NetWebsocketImpl {
     this.#outgoing = null;
     this.#stopDrain();
     if (this.#counted) { this.#counted = false; open--; }
+    this.onEnd();
     this.#wake();
   }
 

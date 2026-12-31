@@ -50,6 +50,10 @@ if [ "${OSSYS_LLVM:-}" != 0 ] && [ ! -f "$work/.built" ] \
   # (The flang runtime, plain and threaded, is made below, where it is wanted.)
   mkdir -p "$work" && : > "$work/.built"
 fi
+# (A build made before flang -foffload=webgpu, 31 Dec 2026: its one patched file and flang's link, some minutes.)
+if [ "${OSSYS_LLVM:-}" != 0 ] && [ -f "$bin/flang-23" ] && [ -f "$work/wasm/build.ninja" ] && ! grep -q ossys-offload "$work/src/flang/tools/flang-driver/driver.cpp"; then
+  LLVM_PROJECTS="clang;lld;mlir;flang" LLVM_TARGETS=flang "$here/build.sh"
+fi
 if [ ! -f "$bin/llvm" ]; then
   echo "llvm: no build of LLVM in $work, and OSSYS_LLVM=0 (or the build made none): the image will have no compiler (toolchains/ports/llvm/NOTES.md)"
   rm -rf "$stage/root"

@@ -114,6 +114,8 @@ struct personality { char *name, *label, *app, *sprites, *start, *lead, **boot, 
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
+/* Lends a program of a personality's, about to be started again by a resumed session, what it was opened with (ops.c). */
+void lend_again(const char *const argv[], uint32_t argc);
 /* A name in a directory as it is spelt there, whatever its case (ops.c), or NULL. */
 const char *named_any_case(const char *dir, const char *name);
 /* The personality whose application `path` is, if the Filer has seen it as one (desk.c), or NULL. */
@@ -189,6 +191,8 @@ void pins_list(struct buf *out);
 const char *backdrop_command(char *const words[], int n, struct buf *out);
 /* A picture handed to the page as the backdrop under its path (NULL: the one the options name, if it is outside the image). */
 const char *backdrop_supply(const char *path);
+/* Whether a backdrop chosen is a picture of the user's: a file outside the image, which the page is to be handed. */
+bool picture_outside(const char *backdrop, const char *path);
 /* A theme ("theme") or an icon set ("iconset") of the user's own handed to the page, if `dir` is a directory outside the image. */
 void look_supply(const char *what, const char *dir);
 void free_space(void);
@@ -261,9 +265,12 @@ double home_due(void);
 void home_tick(void);
 /* The stage after !Boot (!Run, then Desktop.json), once the sessions offered have been answered. */
 void home_carry_on(void);
+/* `filer profile` (words after the verb): NULL, or what was wrong. */
+const char *profile_command(char *const words[], int n, struct buf *out);
 /* What a start offers once, when the set-up is done and /home has settled (home.c): the Welcome window, at the first start
    (until the option welcome.seen is "on"), and a message that Edit kept recovery copies of documents not saved. */
 void home_comforts(void);
+bool home_handle(const event_t *e);
 void desk_serve(void);
 bool desk_handle(const event_t *e);
 void desk_closed(uint32_t id);
@@ -303,6 +310,8 @@ enum what {
   /* The item's or the selection's. */
   COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION, OPEN_WITH, OPEN_ALT,
   DOWNLOAD, UPLOAD, MOUNT, DISCONNECT,
+  /* Ask Angus: about the files chosen, and about what the program of a console printed (`a`, its window). */
+  ASK_FILES, ASK_OUTPUT,
 };
 /* `a`, `b` and `s` are whatever the action needs (a layout, a mask, a path). */
 struct choice { enum what what; int a, b; char *s; };

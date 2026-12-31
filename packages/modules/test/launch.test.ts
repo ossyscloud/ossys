@@ -26,7 +26,7 @@ describe("the personalities' manifests and recognition table", () => {
     const dir = new URL("../../image/root/usr/lib/personalities/", import.meta.url);
     const read = (url: URL, name: string) => parseManifest(readFileSync(url, "utf8"), name) as Manifest;
     const all = readdirSync(dir).map((n) => read(new URL(n, dir), n));
-    expect(all.map((m) => [m.name, m.kind, !!m.fixed, !!m.always])).toEqual([["angus-command", "confined", false, true], ["node", "in-worker", false, false], ["posix", "in-worker", true, false], ["wasi", "in-worker", false, false]]);
+    expect(all.map((m) => [m.name, m.kind, !!m.fixed, !!m.always])).toEqual([["angus-command", "confined", false, true], ["angus-read", "confined", false, true], ["node", "in-worker", false, false], ["posix", "in-worker", true, false], ["wasi", "in-worker", false, false]]);
     // A confined personality's, as a component brings one (each component's tests read its own manifest so).
     const emu = parseManifest(JSON.stringify({ name: "emu", title: "Emulated programs", version: "0.1.0", kind: "confined", program: "/usr/bin/emu",
       launch: ["/usr/bin/emu", "-run"], recognise: [{ suffix: [",ab1", ",ab2"] }, { extensions: ["emu"] }] }), "emu.json") as Manifest;
@@ -47,6 +47,7 @@ describe("the personalities' manifests and recognition table", () => {
     expect(typeof bad(ok)).toBe("object");
     expect([bad(ok, "y.json"), bad({ ...ok, launch: ["x"] }), bad({ ...ok, recognise: [{}] }), bad({ ...ok, recognise: [{ magic: "zz" }] }), bad({ ...ok, fixed: true }), bad({ ...ok, kind: "other" })].every((r) => typeof r === "string")).toBe(true);
     expect(bad({ ...ok, reach: { sockets: ["tmp/x"] } })).toMatch(/whole absolute paths/);
+    expect([typeof bad({ ...ok, reach: { settings: { "personalities.x.roms": "ro" } } }), bad({ ...ok, reach: { settings: { "personalities.y.roms": "ro" } } })]).toEqual(["object", expect.stringMatching(/settings are its own/)]);
     // Blink's (the base's): confined, its program anyone's, the X display's sockets reached, only Xossys's listening there
     // (/home/!Boot is read-only for every confined personality, by FileSwitch, not by its manifest).
     const linux = read(new URL("../../../toolchains/ports/blink/personality.json", import.meta.url), "linux-x86_64.json");

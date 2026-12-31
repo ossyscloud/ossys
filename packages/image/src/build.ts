@@ -267,11 +267,11 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   const files: Record<string, ImageFile> = {};
   const links: Record<string, string> = {};
   const blobs = join(outDir, "blobs");
-  // (The blobs of the last build stay, and those not wanted now are removed at the end; unless they
+  // (The last build's manifest and blobs stay until this one's manifest takes the place of its, so that a page
+  // served meanwhile, or after a build that failed, finds a whole image; then the blobs not wanted go. Unless they
   // were written by a builder that kept every blob as it is, before blobs/FORMAT: then all go.)
   const mark = join(blobs, "FORMAT");
   if (!existsSync(mark) || readFileSync(mark, "utf8") !== "3\n") rmSync(outDir, { recursive: true, force: true });
-  rmSync(join(outDir, "manifest.json"), { force: true });
   mkdirSync(blobs, { recursive: true });
   writeFileSync(mark, "3\n");
   const written = new Map<string, number | undefined>();
@@ -334,8 +334,6 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
     if (!written.has(hash)) written.set(hash, writeBlob(blobs, hash, data, false));
     return hash;
   });
-  const wanted = new Set(["FORMAT", ...[...written].map(([hash, packed]) => (packed === undefined ? hash : `${hash}.gzip`))]);
-  for (const name of readdirSync(blobs)) if (!wanted.has(name)) unlinkSync(join(blobs, name));
   // Every link must lead to a file or directory in the image: not into /home, /tmp, /dev or /proc,
   // which other filing systems hold, and not to nothing.
   const names = new Set(Object.keys(files));
@@ -353,7 +351,10 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   const top = lists.get("")!;
   const later = { ...(extras.built !== undefined ? { built: extras.built } : {}), ...(Object.keys(along).length ? { along: sortedKeys(along) } : {}) };
   const manifest: ImageManifest = { format: 5, whole, ...top, pieces: sortedKeys(top.pieces), ...later };
-  writeFileSync(join(outDir, "manifest.json"), `${JSON.stringify(manifest)}\n`);
+  writeFileSync(join(outDir, "manifest.json.part"), `${JSON.stringify(manifest)}\n`);
+  renameSync(join(outDir, "manifest.json.part"), join(outDir, "manifest.json"));
+  const wanted = new Set(["FORMAT", ...[...written].map(([hash, packed]) => (packed === undefined ? hash : `${hash}.gzip`))]);
+  for (const name of readdirSync(blobs)) if (!wanted.has(name)) unlinkSync(join(blobs, name));
   return { format: 5, whole, files, links, bundles: bundled, pieces: sortedKeys(pieces), ...later, groupMap };
 }
 

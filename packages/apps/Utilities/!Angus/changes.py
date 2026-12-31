@@ -33,7 +33,7 @@ KEEP_MOST = 100_000_000     # bytes of old contents
 HOME = "/home/"
 # The home folder's own places that are never written: the desktop's settings (among them what programs are confined),
 # and sessions and documents kept.
-OURS = ("!boot/choices", "!boot/snapshots", "!boot/recovery", ".local/share/angus")
+OURS = ("!boot/choices", "!boot/profiles", "!boot/snapshots", "!boot/recovery", ".local/share/angus")
 # Kinds of file that nothing runs and no program is told what to do by. Any other is asked about, whatever was chosen.
 PLAIN = ("txt", "text", "md", "markdown", "csv", "tsv", "log", "rst", "srt")
 ACTS = ("cmakelists.txt", "requirements*.txt", "constraints*.txt")

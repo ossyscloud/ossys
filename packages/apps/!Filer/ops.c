@@ -456,14 +456,20 @@ const char *trusted(const char *dir) {
 }
 
 /* Consoles of programs started from here: each waits out of sight unless its program writes to it. */
-struct console { struct console *next; ossys_handle win, child; uint32_t id, pid; char *name; };
+struct console { struct console *next; ossys_handle win, child; uint32_t id, pid; char *name, *ended; };
 static struct console *consoles;
+
+static struct console *console_of(uint32_t id) {
+  for (struct console *c = consoles; c; c = c->next) if (c->id == id) return c;
+  return NULL;
+}
 
 static void console_free(struct console *gone) {
   for (struct console **at = &consoles; *at; at = &(*at)->next) if (*at == gone) { *at = gone->next; break; }
   ossys_drop(gone->child);
   ossys_drop(gone->win);
   free(gone->name);
+  free(gone->ended);
   free(gone);
 }
 
@@ -638,11 +644,31 @@ void reap(void) {
       ossys_drop(c->child);
       c->child = 0;
       c->pid = 0;
+      c->ended = keep(ended.signal_ ? text("ended by signal %d", (int)ended.signal_) : text("ended with status %d", (int)ended.code));
       if (ossys_desktop_window_close_if_unused(c->win, &unused) == 0 && unused) console_free(c);
       else ossys_desktop_window_set_title(c->win, text("%s (finished)", c->name));
       break;
     }
   }
+}
+
+/* Ask Angus about what a program printed: the end of its console's text, with how it ended. Angus shows it, and sends it when the user says (ADR 0188). */
+#define OUTPUT_MOST 20000
+static void ask_output(uint32_t id) {
+  for (struct console *c = consoles; c; c = c->next) {
+    const char *said = NULL;
+    if (c->id != id || ossys_desktop_window_shown_text(c->win, OUTPUT_MOST, &said, NULL) != 0 || !said) continue;
+    if (!ossys_ask_angus("output", text("%s, %s", c->name, c->ended ? c->ended : "still running"), said, strlen(said))) message("This could not be given to Angus.");
+    return;
+  }
+}
+
+/* The same about files chosen in a viewer: their paths, which Angus reads as files dropped on it. */
+static void ask_files(const char *dir, const struct entries *chosen) {
+  struct buf b = { 0 };
+  for (int i = 0; i < chosen->len; i++) if (!chosen->items[i].directory) { buf_add(&b, join(dir, chosen->items[i].name)); buf_addn(&b, "", 1); }
+  if (b.len && !ossys_ask_angus("files", "", b.data, b.len)) message("The files could not be given to Angus.");
+  free(b.data);
 }
 
 /* Tells the Wimp what a program was started as, for a suspend: started again, it is started so, through its application's
@@ -762,6 +788,14 @@ static void open_with(int which, const char *path) {
   argv[p->nlaunch] = path;
   lend_next = lent_for(path);
   run_program(argv, (uint32_t)p->nlaunch + 1, leaf(path), parent(path));
+}
+
+/* A resumed session starting a personality's program again on what it was opened with (the last of its words): lent again. */
+void lend_again(const char *const argv[], uint32_t argc) {
+  int np;
+  const struct personality *ps = personalities_desk(&np);
+  if (argc < 2 || argv[argc - 1][0] != '/' || access(argv[argc - 1], F_OK) != 0) return;
+  for (int i = 0; i < np; i++) if (ps[i].nlaunch && !strcmp(ps[i].launch[0], argv[0])) lend_next = lent_for(argv[argc - 1]);
 }
 
 /* Opens a file by the k'th second way its type has (the menu's entry of `filer openwith`): the program, its arguments and the file. */
@@ -1849,6 +1883,10 @@ void item_menu(int under, struct menu_for *subject) {
   menu_add(under, "Count", COUNT_ALL, 0, NULL);
   /* To the user's own computer, as a download (a directory as a zip). */
   menu_add(under, "Download", DOWNLOAD, 0, NULL);
+  /* (Only for files, and while a model is chosen to answer.) */
+  bool files = false;
+  for (int i = 0; i < subject->chosen.len; i++) files = files || !subject->chosen.items[i].directory;
+  if (files && ossys_angus_answers()) menu_add(under, "Ask Angus about this", ASK_FILES, 0, NULL);
   bool archives = several ? all_archives(&subject->chosen) : is_archive(&subject->entry);
   if (several) {
     if (archives) menu_add(under, "Extract", EXTRACT, 0, NULL);
@@ -2041,6 +2079,8 @@ static void choose(int index, const char *typed_) {
       break;
     }
     case DOWNLOAD: download(dir, &subject.chosen); break;
+    case ASK_FILES: ask_files(dir, &subject.chosen); break;
+    case ASK_OUTPUT: ask_output((uint32_t)c.a); break;
     case EXTRACT:
       if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name, NULL);
       else if (subject.has_entry) extract(dir, entry->name, NULL);
@@ -2386,12 +2426,13 @@ void look_supply(const char *what, const char *dir) {
 
 /* Reads a picture whole and hands it to the page under its path. NULL, or what was wrong. With `path` NULL, the one the
    options name, if it is a file outside the image (the start of a session, or /home come back): nothing said. */
-const char *backdrop_supply(const char *path) {
+bool picture_outside(const char *backdrop, const char *path) {
   struct stat st, image;
-  if (!path) {
-    path = option("pinboard.picture");
-    if (strcmp(option("pinboard.backdrop"), "Picture file") || *path != '/' || stat(path, &st) != 0 || stat("/", &image) != 0 || st.st_dev == image.st_dev) return NULL;
-  }
+  return !strcmp(backdrop, "Picture file") && *path == '/' && stat(path, &st) == 0 && stat("/", &image) == 0 && st.st_dev != image.st_dev;
+}
+const char *backdrop_supply(const char *path) {
+  struct stat st;
+  if (!path && !picture_outside(option("pinboard.backdrop"), path = option("pinboard.picture"))) return NULL;
   char ext[16];
   ext_of(leaf(path), ext);
   if (strcmp(ext, "png") && strcmp(ext, "jpg") && strcmp(ext, "jpeg") && strcmp(ext, "gif") && strcmp(ext, "webp") && strcmp(ext, "svg"))
@@ -2660,6 +2701,13 @@ bool ops_handle(const event_t *e) {
       char *path = keep(pin->path);
       open_path(path, pin->directory, e->shift, 0);
       free(path);
+    }
+  } else if (e->kind == EVENT(WINDOW_MENU) && console_of(e->target)) {
+    /* A program's console has a menu only for this. */
+    if (ossys_angus_answers()) {
+      menu_begin();
+      menu_add(-1, "Ask Angus about this", ASK_OUTPUT, (int)e->target, NULL);
+      menu_show(console_of(e->target)->name, NULL);
     }
   } else if (e->kind == EVENT(WINDOW_MENU) && pinboard && e->target == pinboard_id) {
     const struct pin *pin = e->index >= 0 ? pin_shown(e->index) : NULL;

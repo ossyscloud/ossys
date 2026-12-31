@@ -386,7 +386,7 @@ static void show_preferences(void) {
 /* ---- Menus ------------------------------------------------------------------------------------- */
 
 /* What each entry of the menu that is up does, and the window it was shown for. */
-enum action { NOTHING, NEW_WINDOW, NEW_TAB, NAME, COPY, PASTE, SELECT_ALL, CLEAR, ZOOM_IN, ZOOM_OUT, ZOOM_RESET, PREFERENCES_BOX, CLOSE };
+enum action { NOTHING, NEW_WINDOW, NEW_TAB, NAME, COPY, PASTE, SELECT_ALL, CLEAR, ZOOM_IN, ZOOM_OUT, ZOOM_RESET, PREFERENCES_BOX, ASK_ANGUS, CLOSE };
 static enum action menu[16];
 static uint32_t menu_len, menu_for;
 /* What was selected in that window when its menu went up (Copy copies it). */
@@ -423,6 +423,8 @@ static void window_menu(struct session *s) {
   entry(e, "Zoom in", ZOOM_IN, "^⇑+");
   entry(e, "Zoom out", ZOOM_OUT, "^⇑-");
   entry(e, "Zoom reset", ZOOM_RESET, "^⇑0")->separator = true;
+  /* (Only while a model is chosen to answer.) */
+  if (ossys_angus_answers()) entry(e, "Ask Angus about this", ASK_ANGUS, "");
   entry(e, "Preferences...", PREFERENCES_BOX, "");
   entry(e, "Close window", CLOSE, "^F2");
   ossys_desktop_wimp_show_menu(ossys_wimp(), "Terminal", (ossys_desktop_menu_entry_list_t){ e, menu_len }, NULL);
@@ -435,6 +437,17 @@ static void icon_menu(void) {
   entry(e, "New window", NEW_WINDOW, "");
   entry(e, "Preferences...", PREFERENCES_BOX, "");
   ossys_desktop_wimp_show_menu(ossys_wimp(), "Terminal", (ossys_desktop_menu_entry_list_t){ e, menu_len }, NULL);
+}
+
+/* What Angus is given of a window with nothing selected: the end of its text, at most so many characters. */
+#define SCREEN_MOST 8000
+
+/* Ask Angus about this: what is selected, else the end of what the window shows. Angus shows it, and sends it when the user says (ADR 0188). */
+static void ask_angus(struct session *s) {
+  bool some = picked && *picked;
+  const char *text = picked;
+  if (!some && (ossys_desktop_window_shown_text(s->win, SCREEN_MOST, &text, NULL) != 0 || !text)) return;
+  if (!ossys_ask_angus(some ? "selection" : "screen", "", text, strlen(text))) fprintf(stderr, "Terminal: this could not be given to Angus.\n");
 }
 
 static void act(uint32_t index, const char *typed) {
@@ -456,6 +469,7 @@ static void act(uint32_t index, const char *typed) {
     case ZOOM_IN: zoom(s, 1); break;
     case ZOOM_OUT: zoom(s, -1); break;
     case ZOOM_RESET: zoom(s, 0); break;
+    case ASK_ANGUS: ask_angus(s); break;
     case CLOSE: ossys_desktop_window_close(s->win); hang_up(s); break;
     default: break;
   }

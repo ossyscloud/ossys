@@ -3,7 +3,7 @@ import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub, type TunnelTunnel, type TunnelTunnels } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -12,7 +12,7 @@ import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
 import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
-import { control, keptOf, parseConf, publicKeyOf, newKeyPair, recordOf, Tunnel, type Kept } from "../src/net-tunnel.ts";
+import { control, keptOf, listOf, listRecordOf, parseConf, publicKeyOf, newKeyPair, recordOf, Tunnel, type Kept } from "../src/net-tunnel.ts";
 import { clearKept, findKept, keepResponse } from "../src/net-keep.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
 import { startWsServer, type WsServer } from "../src/node/ws-server.ts";
@@ -305,6 +305,72 @@ ${extra}`;
     expect([net.tunnel!.blocked, net.tunnel!.on, kept.length]).toEqual(["", true, 2]);
     await c.clear();
     expect([net.tunnel, kept.at(-1)]).toEqual([null, null]);
+  });
+
+  it("keeps several tunnels, one in use: a record an older OSSys reads and one of the others, no key shown, a session returning to the one chosen (ADR 0191)", async () => {
+    const caller = { id: 5, kind: "process", name: "tunnel" } as never;
+    const b64 = (n: number) => Buffer.alloc(32, n).toString("base64"), text = conf().replace("vpn.example", "192.0.2.1");
+    // As loadKept gives it, through the bytes: the first record as an older OSSys would write it, and the second.
+    let disk: { one: Uint8Array; list: Uint8Array | null } | null = null;
+    const make = () => {
+      const net = { tunnel: null as Tunnel | null, both: [] as boolean[], forgetNames: () => {}, transport: async () => ({ ok: false as const, error: "network-down" as const }), log: (m: string) => logs.push(m) };
+      const store = { load: async () => disk && { ...keptOf(disk.one), ...(disk.list ? { list: listOf(disk.list) } : {}) }, keep: async (x: Kept | null) => { disk = x && { one: recordOf(x), list: x.list ? listRecordOf(x.list) : null }; } };
+      return { net, c: control({ ...net, get tunnel() { return net.tunnel; }, set tunnel(t) { net.tunnel = t; }, replaced: (_w, both) => { net.both.push(both); } }, {} as never, store, (summary) => told.push(summary)) };
+    };
+    const logs: string[] = [], told: string[] = [];
+    let { net, c } = make();
+    // The one kept until now is the first of the list by itself, on as it was, with nothing written for it.
+    const r = parseConf(text, null);
+    if (typeof r === "string") throw new Error(r);
+    disk = { one: recordOf({ config: r.config, on: true, key: null }), list: null };
+    expect(await c.restore()).toBe("");
+    expect(await c.kept()).toEqual([{ id: 1, name: "192.0.2.1", endpoint: "192.0.2.1:51820", chosen: true }]);
+    expect(net.tunnel!.on).toBe(true);
+    // One more: nothing in force changes. Names are one line, one tunnel's each; a text with no key has one made.
+    const was = net.tunnel;
+    const second = await c.add("Office", text.replace("192.0.2.1", "198.51.100.1").replace(/PrivateKey.*\n/, ""), caller), third = await c.add("office", text, caller);
+    if (!second.ok || !third.ok) throw new Error(JSON.stringify([second, third]));
+    expect([second.value.name, third.value.name, net.tunnel === was, second.value.notes.some((n) => n.includes("a new key pair was made"))]).toEqual(["Office", "office 2", true, true]);
+    expect([(await c.add("two\nlines", text, caller)).ok, (await c.rename(third.value.id, "OFFICE")).ok, (await c.rename(third.value.id, "Home")).ok]).toEqual([false, false, true]);
+    // What is shown of one has no key in it, and given back changes nothing: both keys are kept, and said to be.
+    const shown = await c.text(third.value.id);
+    if (!shown.ok) throw new Error(shown.error);
+    expect([shown.value.includes("PrivateKey"), shown.value.includes("PresharedKey"), shown.value.includes(b64(1))]).toEqual([false, false, false]);
+    const key = await c.publicKeyOf(third.value.id);
+    expect(await c.change(third.value.id, shown.value.replace("192.0.2.1", "192.0.2.3"), caller)).toMatchObject({ ok: true, value: expect.arrayContaining([expect.stringContaining("keeps the key it has")]) });
+    expect([await c.publicKeyOf(third.value.id), (await c.kept())[2]!.endpoint]).toEqual([key, "192.0.2.3:51820"]);
+    // Chosen: on, as the one before was; the one before closed, its keys kept in the list.
+    expect(await c.choose(second.value.id, caller)).toMatchObject({ ok: false, error: expect.stringContaining("needs the ossys-netd helper") }); // (no relay here: in use, on, and refusing)
+    expect([net.tunnel!.config.endpoint, net.tunnel!.on, was!.on, net.both.at(-1), told.at(-1)]).toEqual(["198.51.100.1:51820", true, false, true, "Another tunnel is in use"]);
+    // An older OSSys finds the one in use in the record it knows, and what it writes there leaves the others be.
+    expect(keptOf(disk!.one)).toMatchObject({ on: true, config: { endpoint: "198.51.100.1:51820" } });
+    expect(listOf(disk!.list!).slots.map((x) => [x.name, x.config?.endpoint, x.config && b64(1) === Buffer.from(x.config.privateKey).toString("base64")]))
+      .toEqual([["192.0.2.1", "192.0.2.1:51820", true], ["Office", undefined, null], ["Home", "192.0.2.3:51820", true]]);
+    const older = keptOf(disk!.one);
+    disk = { one: recordOf({ config: { ...older.config!, mtu: 1290 }, on: false, key: null }), list: disk!.list };
+    net.tunnel!.close();
+    ({ net, c } = make());
+    expect(await c.restore()).toBe("");
+    expect([(await c.kept()).map((t) => [t.name, t.chosen]), net.tunnel!.config.mtu, net.tunnel!.on]).toEqual([[["192.0.2.1", false], ["Office", true], ["Home", false]], 1290, false]);
+    // A session over it: another cannot be chosen meanwhile, nor the one put aside forgotten; then the one chosen is back.
+    await c.sessionKey();
+    await c.setSession({ ...r.config, privateKey: new Uint8Array(0), presharedKey: new Uint8Array(0), endpoint: "203.0.113.4:1337" }, caller);
+    expect([(await c.choose(1, caller)).ok, (await c.remove(second.value.id, caller)).ok, (await c.kept())[1]]).toEqual([false, false, { id: second.value.id, name: "Office", endpoint: "198.51.100.1:51820", chosen: true }]);
+    await c.endSession(caller);
+    expect([net.tunnel!.config.endpoint, net.tunnel!.on]).toEqual(["198.51.100.1:51820", false]);
+    // Held shut: another may be chosen, and is on; the one that could not be read goes.
+    net.tunnel!.close();
+    net.tunnel = null;
+    const shut = control(net, {} as never, { load: async () => ({ config: null, on: true, key: null, old: false, shut: true, list: listOf(disk!.list!) }), keep: async () => {} });
+    expect(await shut.restore()).toMatch(/could not be read/);
+    expect([(await shut.add("x", text, caller)).ok, (await shut.choose(1, caller)).ok, net.tunnel!.on, net.tunnel!.blocked, (await shut.kept()).map((t) => t.name)]).toEqual([false, false, true, "", ["192.0.2.1", "Home"]]);
+    // The one in use forgotten: the first left is in use, off. The last: nothing is kept.
+    await shut.clear();
+    expect([(await shut.kept()).map((t) => [t.name, t.chosen]), net.tunnel!.on]).toEqual([[["Home", true]], false]);
+    await shut.clear();
+    expect([await shut.kept(), net.tunnel]).toEqual([[], null]);
+    // No key in what was logged.
+    expect(logs.join("\n")).not.toMatch(/[A-Za-z0-9+/]{43}=/);
   });
 
   it("a session: an application's tunnel set in one step, the user's own put aside, kept with it and put back; the ticket kept apart", async () => {
@@ -700,8 +766,8 @@ describe("Net over a relay", () => {
     await boot();
     const said: { summary: string; body: string; from: string }[] = [];
     await kernel!.install({
-      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.45.0"], imports: [] },
-      init: () => ({ exports: { "ossys:desktop/wimp@0.45.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
+      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.48.0"], imports: [] },
+      init: () => ({ exports: { "ossys:desktop/wimp@0.48.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
     });
     let tunnel!: { importConfigAsync(text: string): Promise<{ ok: boolean }>; clearAsync(): Promise<void> };
     await kernel!.install({
@@ -715,6 +781,35 @@ describe("Net over a relay", () => {
     await expect.poll(() => said.length).toBe(2);
     expect(said.map((n) => [n.from, n.summary, n.body.includes("192.0.2.1:51820")])).toEqual([["Net", "The tunnel's configuration was set", true], ["Net", "The tunnel's configuration was cleared", true]]);
     expect(host.logs.join("\n")).toMatch(/tunnel: the tunnel's configuration was set\. Traffic to the tunnel's addresses now goes to 192\.0\.2\.1:51820/);
+  });
+
+  it("a lookup and a request of the browser's under way as another tunnel takes one's place end at once, and are not asked of the other (ADR 0191)", async () => {
+    let started!: () => void;
+    const asked: string[] = [], began = new Promise<void>((r) => { started = r; });
+    // (A relay slow to answer a lookup, and a browser's fetch that never does.)
+    await boot(undefined, (r) => { r.resolveDelayMs = 60_000; });
+    relay.fetch = (url, init) => { asked.push(String(url)); started(); return new Promise((_r, no) => { init?.signal?.addEventListener("abort", () => no(new Error("ended"))); }); };
+    let tunnel!: TunnelTunnel, tunnels!: TunnelTunnels;
+    await kernel!.install({
+      manifest: { title: "Keeper", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.4", "ossys:tunnel/tunnels@0.4"] },
+      init: async (ctx) => { tunnel = await ctx.lookup("ossys:tunnel/tunnel@0.4") as never; tunnels = await ctx.lookup("ossys:tunnel/tunnels@0.4") as never; return {}; },
+    });
+    const k = (n: number) => Buffer.alloc(32, n).toString("base64");
+    const text = (net: string) => `[Interface]\nPrivateKey = ${k(1)}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = ${k(2)}\nEndpoint = 192.0.2.1:51820\nAllowedIPs = ${net}\n`;
+    await tunnels.addAsync("a", text("10.0.0.0/8"));
+    const other = await tunnels.addAsync("b", text("0.0.0.0/0"));
+    if (!other.ok) throw new Error(other.error);
+    void tunnel.setOnAsync(true).catch(() => {}); // (no service here: it waits for one, and stays on)
+    await expect.poll(async () => (await tunnel.statusAsync()).state).not.toBe("off");
+    const request = api.httpRequestAsync({ method: "GET", url: "http://203.0.113.5/", headers: [], body: new Uint8Array(0), timeoutMs: 0 });
+    const lookup = api.resolveAsync("slow.example", 4);
+    await began;
+    await expect.poll(() => relay.received.filter((f) => f.op === 0x08).length).toBe(1);
+    void tunnels.chooseAsync(other.value.id).catch(() => {});
+    expect(await Promise.all([request, lookup])).toEqual([{ ok: false, error: "network-unreachable" }, { ok: false, error: "name-unavailable" }]);
+    expect([asked, relay.received.filter((f) => f.op === 0x08).length]).toEqual([["http://203.0.113.5/"], 1]);
+    await tunnel.clearAsync();
+    await tunnel.clearAsync();
   });
 
   it("is off when it is told to be", async () => {

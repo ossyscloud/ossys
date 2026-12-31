@@ -38,5 +38,14 @@ ossys_desktop_row_t ossys_heading(const char *label, const char *extra);
    its index how many (0: cancelled). The request is open while its handle is held (drop it with ossys_drop once the
    answer has come; dropping it sooner withdraws it). 0 if there is no chooser, or this program has one open already. */
 ossys_handle ossys_choose_file(const char *title, const char *start, const char *types, bool several, bool directory, uint32_t *id);
+/* Ask Angus (ADR 0188). Whether a model is chosen, so that an "Ask Angus" entry can do something: with none, a menu is without it. */
+bool ossys_angus_answers(void);
+/* Gives Angus something for the user's next question, starting it if need be: `about` is "selection", "document", "output", "screen" or
+   "files" (paths, each ended by a NUL), `name` what it is of. Only for what the user has just pressed. Angus shows it, and sends it
+   only when the user presses Return there. Of more than 256 KB the beginning goes. False if it could not be given. */
+bool ossys_ask_angus(const char *about, const char *name, const char *data, size_t len);
+/* The same, where the program would take an answer back (ADR 0189): `reply` is its own word for where that goes. When the user presses Put in, a
+   handed event comes, and ossys_desktop_wimp_take_handed gives the text, with "reply" as its about and that word as its name. NULL: it takes none. */
+bool ossys_ask_angus_for(const char *about, const char *name, const char *data, size_t len, const char *reply);
 
 #endif

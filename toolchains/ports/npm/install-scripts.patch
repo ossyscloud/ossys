@@ -1,0 +1,197 @@
+--- a/lib/commands/rebuild.js
++++ b/lib/commands/rebuild.js
+@@ -31,6 +31,8 @@
+     const arb = new Arborist({
+       ...this.npm.flatOptions,
+       path: where,
++      // (OSSys: --yes as typed, not from an .npmrc or the environment, approves the scripts without asking)
++      ossysYes: this.npm.config.find('yes') === 'cli' && this.npm.config.get('yes'),
+       // TODO when extending ReifyCmd
+       // workspaces: this.workspaceNames,
+     })
+--- a/node_modules/@npmcli/arborist/lib/arborist/rebuild.js
++++ b/node_modules/@npmcli/arborist/lib/arborist/rebuild.js
+@@ -11,6 +11,7 @@
+ const { isNodeGypPackage, defaultGypInstallScript } = require('@npmcli/node-gyp')
+ const { log, time } = require('proc-log')
+ const { resolve } = require('node:path')
++const { GYP, refusedNodes } = require('ossys-scripts')
+ 
+ const boolEnv = b => b ? '1' : ''
+ const sortNodes = (a, b) => (a.depth - b.depth) || localeCompare(a.path, b.path)
+@@ -25,6 +26,8 @@
+   #doHandleOptionalFailure
+   #oldMeta = null
+   #queues
++  // (OSSys: the packages whose scripts the user has not approved)
++  #refused = new Set()
+ 
+   constructor (options) {
+     super(options)
+@@ -57,13 +60,39 @@
+       linkNodes,
+     } = this.#retrieveNodesByType(nodes)
+ 
++    // (OSSys: both queues are made first, so that the user is asked once, before any script runs)
++    await this.#buildQueues(depNodes)
++    const deps = this.#queues
++    this.#resetQueues()
++    if (linkNodes.size) {
++      await this.#buildQueues(linkNodes)
++    }
++    const links = this.#queues
++    if (!this.options.ignoreScripts) {
++      const events = new Map()
++      for (const [queues, names] of [
++        [deps, ['preinstall', 'install', 'postinstall']],
++        [links, ['preinstall', 'prepare', 'install', 'postinstall']],
++      ]) {
++        for (const event of names) {
++          for (const node of queues[event]) {
++            if (!node.isStoreLink && !node.target.isStoreLink && !this[_trashList].has(node.target.path)) {
++              events.set(node, (events.get(node) || new Set()).add(event))
++            }
++          }
++        }
++      }
++      this.#refused = await refusedNodes(events, this.options, !handleOptionalFailure)
++    }
++
+     // build regular deps
+-    await this.#build(depNodes, {})
++    this.#queues = deps
++    await this.#build({})
+ 
+     // build link deps
+     if (linkNodes.size) {
+-      this.#resetQueues()
+-      await this.#build(linkNodes, { type: 'links' })
++      this.#queues = links
++      await this.#build({ type: 'links' })
+     }
+ 
+     timeEnd()
+@@ -142,11 +171,9 @@
+     }
+   }
+ 
+-  async #build (nodes, { type = 'deps' }) {
++  async #build ({ type = 'deps' }) {
+     const timeEnd = time.start(`build:${type}`)
+ 
+-    await this.#buildQueues(nodes)
+-
+     if (!this.options.ignoreScripts) {
+       await this.#runScripts('preinstall')
+     }
+@@ -308,6 +335,11 @@
+       if (this[_trashList].has(path) || isStoreLink) {
+         return
+       }
++      // (OSSys: `node-gyp rebuild` alone needs no answer: it is done by OSSys's node-gyp, which only says it cannot)
++      const gyp = event === 'install' && pkg.scripts[event] === GYP && !node.target.isProjectRoot
++      if (!gyp && this.#refused.has(node.target)) {
++        return
++      }
+ 
+       const timeEndLocation = time.start(`build:run:${event}:${location}`)
+       log.info('run', pkg._id, event, location, pkg.scripts[event])
+@@ -327,7 +359,8 @@
+         pkg,
+         stdio,
+         env,
+-        scriptShell: this.options.scriptShell,
++        scriptShell: gyp ? undefined : this.options.scriptShell,
++        ...(gyp ? { cmd: `"${process.execPath}" "${require.resolve('node-gyp/bin/node-gyp.js')}" rebuild` } : {}),
+       }
+       const p = runScript(runOpts).catch(er => {
+         const { code, signal } = er
+--- a/node_modules/@npmcli/arborist/lib/arborist/reify.js
++++ b/node_modules/@npmcli/arborist/lib/arborist/reify.js
+@@ -727,6 +727,7 @@
+         ...this.options,
+         resolved: node.resolved,
+         integrity: node.integrity,
++        ossysInstall: true, // (OSSys: a folder's `prepare` is asked about, as `npm pack` of one's own is not)
+       })
+       // store nodes don't use Node class so node.package doesn't get updated
+       if (node.isInStore) {
+--- a/node_modules/pacote/lib/dir.js
++++ b/node_modules/pacote/lib/dir.js
+@@ -28,13 +28,16 @@
+   }
+ 
+   #prepareDir () {
+-    return this.manifest().then(mani => {
++    return this.manifest().then(async mani => {
+       if (!mani.scripts || !mani.scripts.prepare) {
+         return
+       }
+       if (this.opts.ignoreScripts) {
+         return
+       }
++      if (this.opts.ossysInstall && !await require('ossys-scripts').mayPrepare(mani, `folder ${this.resolved}`, this.opts.scriptShell, ['prepare'])) {
++        return
++      }
+ 
+       // we *only* run prepare.
+       // pre/post-pack is run by the npm CLI for publish and pack,
+--- a/node_modules/pacote/lib/git.js
++++ b/node_modules/pacote/lib/git.js
+@@ -11,6 +11,7 @@
+ const _ = require('./util/protected.js')
+ const addGitSha = require('./util/add-git-sha.js')
+ const npm = require('./util/npm.js')
++const { mayPrepare, passOn } = require('ossys-scripts')
+ 
+ const hashre = /^[a-f0-9]{40}$/
+ 
+@@ -150,7 +151,7 @@
+   }
+ 
+   #prepareDir (dir) {
+-    return this[_.readPackageJson](dir).then(mani => {
++    return this[_.readPackageJson](dir).then(async mani => {
+       // no need if we aren't going to do any preparation.
+       const scripts = mani.scripts
+       if (!mani.workspaces && (!scripts || !(
+@@ -178,15 +179,20 @@
+       }
+       noPrepare.push(this.resolved)
+ 
++      // (OSSys: only if the user approves its scripts; else it is packed as it is in the repository)
++      if (this.opts.ignoreScripts || !await mayPrepare(mani, this.resolved, this.opts.scriptShell)) {
++        return false
++      }
++
+       // the DirFetcher will do its own preparation to run the prepare scripts
+       // All we have to do is put the deps in place so that it can succeed.
+       return npm(
+         this.npmBin,
+         [].concat(this.npmInstallCmd).concat(this.npmCliConfig),
+         dir,
+-        { ...process.env, _PACOTE_NO_PREPARE_: noPrepare.join('\n') },
++        { ...process.env, _PACOTE_NO_PREPARE_: noPrepare.join('\n'), _OSSYS_GIT_DEP: '1' },
+         { message: 'git dep preparation failed' }
+-      )
++      ).then(({ stderr }) => passOn(stderr))
+     })
+   }
+ 
+@@ -197,13 +203,15 @@
+ 
+     // check it out and then shell out to the DirFetcher tarball packer
+     this.#clone(dir => this.#prepareDir(dir)
+-      .then(() => new Promise((res, rej) => {
++      .then(prepared => new Promise((res, rej) => {
+         if (!this.Arborist) {
+           throw new Error('GitFetcher requires an Arborist constructor to pack a tarball')
+         }
+         const df = new DirFetcher(`file:${dir}`, {
+           ...this.opts,
++          ...(prepared === false ? { ignoreScripts: true } : {}),
+           Arborist: this.Arborist,
++          ossysInstall: false, // (OSSys: judged above)
+           resolved: null,
+           integrity: null,
+         })

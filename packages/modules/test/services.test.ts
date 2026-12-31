@@ -74,6 +74,7 @@ function fakeTable(icon?: Parameters<typeof createTable>[0]["icon"]) {
     ungrant: (program, iface) => grants.delete(`${program} ${iface}`),
     changed: () => {},
     log: () => {},
+    numbers: async () => { nextPid = Math.max(nextPid, 10_000); },
     ...(icon ? { icon } : {}),
   });
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -241,6 +242,8 @@ describe("the table of services", () => {
     declare(t, { start: "manual" });
     expect(await t.table.startWith("echo", ["/home/docs"])).toEqual({ ok: true, value: undefined });
     expect(t.runs[0]!.args).toEqual(["/home/docs"]);
+    // (For the user: the run's own numbers are set before it, those before being boot's.)
+    expect(t.runs[0]!.pid).toBe(10_000);
     expect(await t.table.startWith("echo", ["/tmp"])).toEqual({ ok: false, error: "failed" });
     expect(await t.table.startWith("nobody", [])).toEqual({ ok: false, error: "not-found" });
     expect(t.runs).toHaveLength(1);
@@ -341,7 +344,7 @@ describe("the Services module", () => {
       return [code.ok ? code.value : code.error, out.join("")];
     };
     // *grant and *grants, as the Grants module had them. (The Net module's own come first: its tunnel, Configure's and tunnel's, and Angus's model.)
-    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/apps/!Configure  ossys:model/keeper\n/bin/tunnel  ossys:tunnel/tunnel\n/apps/Internet/!PIA  ossys:tunnel/tunnel\n/apps/Utilities/!Angus  ossys:model/asker\n";
+    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/apps/!Configure  ossys:tunnel/tunnels\n/apps/!Configure  ossys:model/keeper\n/bin/tunnel  ossys:tunnel/tunnel\n/bin/tunnel  ossys:tunnel/tunnels\n/apps/Internet/!PIA  ossys:tunnel/tunnel\n/apps/Utilities/!Angus  ossys:model/asker\n";
     expect(await run("grants")).toEqual([0, net]);
     expect(await run("grant /apps/Utilities/!TaskList ossys:desktop/windows@0.1")).toEqual([0, ""]);
     expect((await run("grant !TaskList ossys:desktop/windows@0.1"))[0]).toBe(1);

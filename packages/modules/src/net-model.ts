@@ -16,10 +16,10 @@
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
-import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
+import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelAsking, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelRequestImpl, type ModelRule, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
-import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
+import { either, parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
 export const KEPT_DB = "ossys-model";
@@ -32,6 +32,8 @@ const ANTHROPIC_VERSION = "2026-10-21";
 const HEAD_MS = 120_000;
 const READ_MOST = 256 * 1024;
 const KEY_MOST = 4096;
+/** Bytes of a request, pictures and all: more than one call holds, so a long one comes in parts (`begin`, ADR 0185). */
+const BODY_MOST = 6_000_000;
 
 /** What is kept: the settings as they are, and the key sealed for the address. */
 export interface Kept {
@@ -54,7 +56,7 @@ const RECORD_GIVEN = 200, WHAT_MOST = 1200, SENT_MOST = 200;
 const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0, key: null };
 
 /** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
-const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-titles": { shipped: true, safe: false }, "confine-commands": { shipped: true, safe: true } };
+const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-titles": { shipped: true, safe: false }, "confine-commands": { shipped: true, safe: true }, "inside-acts": { shipped: true, safe: false } };
 /** When each kind of action asks first, as shipped (ADR 0179 has the reasons). What cannot be read is `always`. */
 const RULES: Record<string, ModelAsking> = {
   "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once", "ask-open-addresses": "always",
@@ -309,6 +311,8 @@ export interface ModelNet {
   refresh(): void;
   transport(): Promise<Result<Transport, NetError>>;
   resolve(name: string, family: number): Promise<Result<Uint8Array[], NetError>>;
+  readonly changing: AbortSignal | null;
+  road(url: string): Promise<{ road: "browser" | "service" | "refused"; change: AbortSignal | null }>;
 }
 
 /** `sure`: has the page ask the user whether the record is to be cleared (an error, in words, where it cannot). */
@@ -330,7 +334,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     net.refresh();
     if (!port || net.config.mode === "Off") return err("network-off");
     const body = bodyFor(k);
-    if (body.length > 1 << 20) return err("too-large");
+    if (body.length > BODY_MOST) return err("too-large");
     let secret: Uint8Array | null;
     try { secret = await open(k); } catch { return err("unreadable"); }
     const url = new URL(k.address + path(k));
@@ -367,7 +371,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
 
   /** https:, by the browser, or by the service Carrier where the tunnel carries the address. */
   const far = async (url: URL, method: string, headers: [string, string][], body: Uint8Array, abort: AbortController, caller: Caller): Promise<Response0 | ModelFailure> => {
-    const road = net.tunnel?.on ? await net.tunnel.road(url.href, (h) => net.resolve(h, 0)) : "browser";
+    const { road, change } = net.tunnel ? await net.road(url.href) : { road: "browser", change: null };
     if (road === "refused") return "unreachable";
     if (road === "service") {
       const c = await net.tunnel!.carry({ method, url: url.href, headers: headers.map(([name, value]): NetHttpHeader => ({ name, value })), body: new Uint8Array(0), timeoutMs: HEAD_MS }, body, caller, false);
@@ -376,7 +380,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
       return { status, header: (n) => h.find((x) => x.name === n)?.value ?? null, pieces: reader as unknown as Pieces };
     }
     const r = await port!.fetch(url.href, {
-      method, headers, body: method === "GET" ? undefined : new Uint8Array(body), signal: abort.signal,
+      method, headers, body: method === "GET" ? undefined : new Uint8Array(body), signal: either(abort.signal, change),
       redirect: "manual", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
     });
     const reader = r.body?.getReader();
@@ -391,10 +395,10 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     if (!by) {
       const t = await net.transport();
       if (!t.ok || t.value.kind !== "relay" || net.relay?.site) return "needs-helper";
-      by = t.value;
+      by = net.tunnel?.routes(ip) ? net.tunnel : t.value; // (a tunnel may have come to carry it meanwhile)
     }
     const head = `${method} ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\nAccept: */*\r\n${headers.map(([n, v]) => `${n}: ${v}\r\n`).join("")}${method === "GET" ? "" : `Content-Length: ${body.length}\r\n`}\r\n`;
-    return plainHttp((to, events) => by.openStream(to, events), { ip, port: Number(url.port) || 80 }, head, method === "GET" ? new Uint8Array(0) : body, signal);
+    return plainHttp((to, events) => by.openStream(to, events), { ip, port: Number(url.port) || 80 }, head, method === "GET" ? new Uint8Array(0) : body, either(signal, net.changing));
   };
 
   const status = async (): Promise<ModelSettings> => {
@@ -493,6 +497,25 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     models: (caller: Caller) => request("GET", (k) => (k.provider === "anthropic" ? "/models?limit=1000" : "/models"), () => new Uint8Array(0), caller),
     test: (caller: Caller) => request("POST", asking, (k) => utf8.encode(JSON.stringify({ model: k.model, messages: [{ role: "user", content: "Say OK." }], ...(k.provider === "anthropic" ? { max_tokens: 64 } : {}), ...(k.provider === "openai" ? { store: false } : {}) })), caller),
     ask: (body: Uint8Array, caller: Caller) => request("POST", asking, () => body, caller),
+    begin: (): ModelRequestImpl => {
+      let parts: Uint8Array[] = [], size = 0;
+      return {
+        async add(part: Uint8Array): Promise<Result<void, ModelFailure>> {
+          if ((size += part.length) > BODY_MOST) { parts = []; return err("too-large"); }
+          parts.push(part.slice());
+          return ok(undefined);
+        },
+        async ask(caller: Caller) {
+          if (size > BODY_MOST) return err("too-large");
+          const body = new Uint8Array(size);
+          parts.reduce((at, p) => { body.set(p, at); return at + p.length; }, 0);
+          parts = [];
+          size = 0;
+          return body.length ? request("POST", asking, () => body, caller) : err("too-large");
+        },
+        drop() { parts = []; },
+      };
+    },
   };
 }
 

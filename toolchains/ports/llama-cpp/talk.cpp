@@ -13,10 +13,18 @@
 // card) it is given those tokens in place of its own, and says of each by how much another had the better score with it.
 // {"times": {"text", "read", "write"}}: where the time goes by the card, for a program started with OSSYS_WEBGPU_TIMES=1 (docs/ref/graphics.md): so many
 // tokens of the text read, so many written after them, and some of both again with each shader timed by itself.
-// The conversation is put as the model's own template has it, told not to think first. Standard output, a line of JSON each:
+// The conversation is put as the model's own template has it, told not to think first.
+// With "tools": [{"name", "description", "parameters": a JSON Schema}, ...] (ADR 0194) the model may ask for one of them, by its own template,
+// llama.cpp's grammar for it and llama.cpp's reader of what it writes; the messages may then hold what it asked for before, {"role":
+// "assistant", "content", "calls": [{"id", "name", "arguments": "..."}]}, and what came of it, {"role": "tool", "id", "name", "content"}. No text of a
+// message is then taken for one of the template's marks. Without "tools" all is as if there were no such thing.
+// {"fit": "...", "tokens": n}: how much of a text is n tokens. Standard output, a line of JSON each:
 //   {"ready": true, "context": n}             once the model is in memory
 //   {"text": "..."}                           a piece of the answer
 //   {"done": "stop" | "length" | "stopped", "in": n, "out": n}   the end: its own, no more room, or a line came
+//   {"done": "calls", "calls": [{"name", "arguments": "..."}], "in": n, "out": n}   the end: it asks for these. (Nothing is done here.)
+//   {"done": "unread", "in": n, "out": n}     the end: it asked for something in a way that could not be read
+//   {"fits": characters, "tokens": n}         how many of the text's first characters are no more than was said, and how many tokens all of it is
 //   {"error": "too-long", "tokens": n, "context": n}             the conversation leaves no room for an answer
 //   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "...",
 //                 "wrote": [token, ...], "gaps": [score, ...]}}   ("first": the first piece, read once before, uncounted: a card's programs are
@@ -29,6 +37,7 @@
 #include "ggml-cpu.h"
 #include "llama.h"
 #include "nlohmann/json.hpp"
+#include "sampling.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -174,6 +183,65 @@ int main(int argc, char ** argv) {
         char buf[256];
         int got = llama_token_to_piece(vocab, t, buf, sizeof buf, 0, false);
         return std::string(buf, (size_t) std::max(got, 0));
+    };
+
+    // The state of a model that cannot go back to an earlier token (its memory is no list of tokens), as it was after so many: what the tools take
+    // to read is kept so between questions, and a question's between its actions. Empty for any other model.
+    struct Mark { std::vector<llama_token> tokens; std::vector<uint8_t> state; };
+    Mark marks[2];
+    const bool marked = llama_model_is_recurrent(model) || llama_model_is_hybrid(model);
+    auto keep_mark = [&](Mark & m) {
+        m.state.resize(llama_state_seq_get_size_ext(ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
+        if (llama_state_seq_get_data_ext(ctx, m.state.data(), m.state.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == m.state.size()) m.tokens = held;
+        else m = {};
+    };
+    auto common = [](const std::vector<llama_token> & a, const std::vector<llama_token> & b) {
+        return (size_t) (std::mismatch(a.begin(), a.begin() + (long) std::min(a.size(), b.size()), b.begin()).first - a.begin());
+    };
+
+    // A conversation in which the model may ask for tools. What it is to read, and `read` of what it writes.
+    struct Offer { std::unique_ptr<common_chat_session> session; common_sampler_ptr choose; std::vector<llama_token> tokens; size_t first = 0; };
+    auto offer_of = [&](const json & j) {
+        common_chat_templates_inputs in;
+        in.enable_thinking = false;
+        in.reasoning_format = COMMON_REASONING_FORMAT_DEEPSEEK;     // (what it thinks all the same is told from what it says)
+        for (const auto & t : j.at("tools")) in.tools.push_back({ t.at("name").get<std::string>(), t.at("description").get<std::string>(), t.at("parameters").dump() });
+        for (const auto & m : j.at("messages")) {
+            common_chat_msg one;
+            one.role = m.at("role").get<std::string>();
+            one.content = m.value("content", "");
+            for (const auto & c : m.value("calls", json::array())) one.tool_calls.push_back({ c.at("name").get<std::string>(), c.at("arguments").get<std::string>(), c.at("id").get<std::string>() });
+            if (one.role == "tool") { one.tool_call_id = m.at("id").get<std::string>(); one.tool_name = m.at("name").get<std::string>(); }
+            in.messages.push_back(one);
+        }
+        auto put = [&](const common_chat_prompt & prompt) {
+            std::vector<llama_token> tokens;
+            if (llama_vocab_get_add_bos(vocab)) tokens.push_back(llama_vocab_bos(vocab));
+            for (const auto & part : prompt.parts) {
+                auto some = common_tokenize(vocab, part.text, false, !part.is_input());
+                tokens.insert(tokens.end(), some.begin(), some.end());
+            }
+            return tokens;
+        };
+        Offer o;
+        o.session = std::make_unique<common_chat_session>(templates.get(), vocab, in);
+        o.tokens = put(o.session->prompt());
+        common_params_sampling how;
+        how.samplers = { COMMON_SAMPLER_TYPE_PENALTIES, COMMON_SAMPLER_TYPE_TEMPERATURE };
+        how.temp = 0.0f;
+        how.penalty_last_n = 128;
+        how.penalty_repeat = 1.05f;
+        o.session->apply_sampling(how);
+        o.choose.reset(common_sampler_init(model, how));
+        if (marked && in.messages.size() > 1) {
+            // (How much is the same whatever is asked: the instructions and the tools.)
+            in.messages.resize(2);
+            in.messages[1] = {};
+            in.messages[1].role = "user";
+            in.messages[1].content = "?";
+            o.first = common(o.tokens, put(common_chat_session(templates.get(), vocab, in).prompt()));
+        }
+        return o;
     };
 
     std::vector<llama_token_data> choices;
@@ -322,20 +390,35 @@ int main(int argc, char ** argv) {
     while (std::getline(std::cin, line)) {
         Said said;
         std::string begun;
+        Offer offer;
         try {
             json j = json::parse(line);
             if (j.contains("measure")) { measure(j["measure"]); continue; }
             if (j.contains("times")) { times(j["times"]); continue; }
+            if (j.contains("fit")) {
+                const std::string text = j["fit"].get<std::string>();
+                const std::vector<llama_token> tokens = tokens_of(text, false);
+                const size_t most = (size_t) std::max(0, j.at("tokens").get<int>());
+                std::string some = tokens.size() <= most ? text : "";
+                if (some.empty()) for (size_t i = 0; i < std::min(most, tokens.size()); i++) some += piece_of(tokens[i]);
+                some.resize(whole(some));
+                say({{"fits", std::count_if(some.begin(), some.end(), [](char c) { return ((unsigned char) c & 0xc0) != 0x80; })}, {"tokens", tokens.size()}});
+                continue;
+            }
             if (!j.contains("messages")) continue;
             begun = j.value("begun", "");
-            for (const auto & m : j["messages"]) said.emplace_back(m.at("role").get<std::string>(), m.at("content").get<std::string>());
-        } catch (const std::exception &) {
+            if (j.contains("tools")) offer = offer_of(j);
+            else for (const auto & m : j["messages"]) said.emplace_back(m.at("role").get<std::string>(), m.at("content").get<std::string>());
+        } catch (const std::exception & e) {
+            if (json::accept(line)) fprintf(stderr, "a question: %s\n", e.what());
             say({{"error", "not a question"}});
             continue;
         }
-        const std::string prompt = prompt_of(said);
-        std::vector<llama_token> tokens;
-        if (!prompt.empty()) tokens = tokens_of(prompt, true);
+        std::vector<llama_token> tokens = offer.tokens;
+        if (!offer.session) {
+            const std::string prompt = prompt_of(said);
+            if (!prompt.empty()) tokens = tokens_of(prompt, true);
+        }
         if (tokens.empty()) { say({{"error", "not a question"}}); continue; }
         const std::vector<llama_token> before = begun.empty() ? std::vector<llama_token>() : tokens_of(begun, false);
         tokens.insert(tokens.end(), before.begin(), before.end());
@@ -345,6 +428,13 @@ int main(int argc, char ** argv) {
         // What is held already is kept as far as it is the same (but the last token, whose answer is wanted).
         size_t same = 0;
         while (same < held.size() && same + 1 < tokens.size() && held[same] == tokens[same]) same++;
+        if (marked && offer.session && same < held.size()) {
+            // (It can only go back to where its state was kept: the furthest that still fits.)
+            Mark * best = nullptr;
+            for (Mark & m : marks)
+                if (!m.tokens.empty() && m.tokens.size() < tokens.size() && common(m.tokens, tokens) == m.tokens.size() && common(m.tokens, held) == m.tokens.size() && (!best || m.tokens.size() > best->tokens.size())) best = &m;
+            if (best && llama_state_seq_set_data_ext(ctx, best->state.data(), best->state.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == best->state.size()) same = best->tokens.size();
+        }
         if (!llama_memory_seq_rm(llama_get_memory(ctx), 0, (llama_pos) same, -1)) {
             llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1);
             same = 0;
@@ -354,7 +444,72 @@ int main(int argc, char ** argv) {
         bool failed = false;
         while (held.size() < tokens.size() && !end && !failed) {
             if (line_waits()) end = "stopped";
-            else failed = !feed(tokens.data() + held.size(), std::min<int>(step, (int) (tokens.size() - held.size())));
+            else {
+                size_t to = std::min(tokens.size(), held.size() + (size_t) step);
+                if (marked && offer.session) {
+                    for (size_t stop : { offer.first, (size_t) n - 1 }) if (held.size() < stop && stop < to) to = stop;
+                }
+                failed = !feed(tokens.data() + held.size(), (int) (to - held.size()));
+                if (!failed && marked && offer.session) {
+                    if (held.size() == offer.first && offer.first) keep_mark(marks[0]);
+                    if (held.size() == (size_t) n - 1) keep_mark(marks[1]);
+                }
+            }
+        }
+        if (offer.session) {
+            // As below, but that what it writes is read as it comes: what it says is given, and what it asks for once it is whole.
+            std::string given;
+            json calls = json::array();
+            int out = 0;
+            bool unread = false;
+            auto heard = [&](const common_chat_msg & m, bool last) {
+                const size_t w = last ? m.content.size() : whole(m.content);
+                if (w > given.size() && !m.content.compare(0, given.size(), given)) {
+                    if (out > 0) say({{"text", m.content.substr(given.size(), w - given.size())}});
+                    given = m.content.substr(0, w);
+                }
+            };
+            common_chat_input some;
+            auto last = std::chrono::steady_clock::now();
+            try {
+                if (!begun.empty()) {
+                    for (llama_token t : before) { common_sampler_accept(offer.choose.get(), t, true); some.append(common_token_to_piece(vocab, t), t); }
+                    heard(offer.session->feed(some), false);
+                    some = {};
+                }
+                while (!end && !failed) {
+                    llama_token t = common_sampler_sample(offer.choose.get(), ctx, -1);
+                    common_sampler_accept(offer.choose.get(), t, true);
+                    if (llama_vocab_is_eog(vocab, t)) { end = "stop"; break; }
+                    some.append(common_token_to_piece(vocab, t), t);
+                    out++;
+                    // (All of it is read again each time, so not at every token.)
+                    if (std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) {
+                        heard(offer.session->feed(some), false);
+                        some = {};
+                        last = std::chrono::steady_clock::now();
+                    }
+                    if ((int) held.size() + 1 >= n_ctx) end = "length";
+                    else if (line_waits()) end = "stopped";
+                    else failed = !feed(&t, 1);
+                }
+                if (end && !strcmp(end, "stop")) {
+                    const common_chat_msg & m = offer.session->finish(some);
+                    heard(m, true);
+                    for (const auto & c : m.tool_calls) calls.push_back({{"name", c.name}, {"arguments", c.arguments}});
+                } else if (end) {
+                    heard(offer.session->feed(some), false);
+                }
+            } catch (const std::exception & e) {
+                // (What it wrote is neither words nor something asked for as its template has it.)
+                fprintf(stderr, "what the model wrote: %s\n", e.what());
+                unread = true;
+            }
+            if (failed) say({{"error", "the model stopped working"}});
+            else if (unread) say({{"done", "unread"}, {"in", n}, {"out", out}});
+            else if (!calls.empty()) say({{"done", "calls"}, {"calls", calls}, {"in", n}, {"out", out}});
+            else say({{"done", end}, {"in", n}, {"out", out}});
+            continue;
         }
         llama_sampler_reset(sampler);
         for (llama_token t : before) llama_sampler_accept(sampler, t);

@@ -1,4 +1,4 @@
-package ossys:desktop@0.6.0;
+package ossys:desktop@0.10.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -60,6 +60,9 @@ interface consent {
     /// `address`, `to`: the text of a web page is fetched, and `to` is given it (0.5). http or https, whole; the address is shown as
     /// the page reads it, and a yes to one that it reads otherwise than as it was given is not to be had.
     read-page,
+    /// `question`, `text` ("none": nothing), `to`: a question given to the command angus, which any program can start, and what came with it
+    /// through a pipe; all of it goes to `to` (0.7, ADR 0183). After a no, another is refused for ten seconds.
+    ask-model,
   }
 
   record detail { name: string, value: string }
@@ -95,6 +98,26 @@ interface consent {
   /// No other kind may be asked so. The asker keeps to what was said, in memory alone.
   ask-lasting: func(kind: kind, details: list<detail>, covers: string) -> result<question, string>;
 
+  /// Asks whether these pictures may be sent, which the page draws in the box (0.8, ADR 0185): one to four JPEGs, the very bytes that would be
+  /// sent, 250,000 at most each. The details are `path`, the file they were made of; `size`, in words; `to`, who is sent them. `covers`: as ask-lasting has
+  /// it for read-file; or empty, for a yes that counts this once. One that cannot be drawn is a no.
+  show-picture: func(details: list<detail>, covers: string, pictures: list<list<u8>>) -> result<question, string>;
+
+  /// One of several changes asked about together.
+  record listed-change { kind: kind, details: list<detail> }
+
+  /// Several changes asked about at once. Dropped before it is answered, it is taken from the screen.
+  resource choosing {
+    /// Waits for the user: for each item, in order, whether it may be done. All no for a No, or a question taken back.
+    answer: func() -> list<bool>;
+    withdraw: func();
+  }
+
+  /// Asks once about two to twelve changes (0.9, ADR 0189). The page shows each whole, one below the other, and the user may take any out before Yes, which
+  /// cannot be pressed until all of them have been in view. Only change-file and make-file whose `later` is "no", and change-setting; each file and
+  /// setting once; the changes 20,000 characters together. A list with anything else in it is not shown, and is a no. A yes counts this once.
+  ask-several: func(items: list<listed-change>) -> result<choosing, string>;
+
   /// The text of a window, as the user has seen it in the page's question and let it be given.
   record window-text {
     title: string,
@@ -110,11 +133,42 @@ interface consent {
     /// Waits for the user. None: they pointed at none, or said no, or it was taken back.
     answer: func() -> option<window-text>;
     withdraw: func();
+    /// Once answered, of a window its program draws itself (0.10, ADR 0190): the picture of it, a JPEG of 200,000 bytes at most and nothing in it but what
+    /// draws it, the very bytes the user was shown; the text is then empty. None of any other, and before the answer.
+    picture: func() -> option<list<u8>>;
   }
+
+  /// Whether who is to be given a window can be given a picture of it, or why not, which the page tells the user in its own words.
+  enum sight { takes, takes-none, unknown, no-room, over-limit }
 
   /// Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most).
   /// The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the
   /// page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows
   /// the whole text that would be given and asks. One question at a time, `ask`'s among them.
   point: func(to: string, most: u32) -> result<pointing, string>;
+
+  /// As point, and of a window whose program draws it itself (a canvas), a picture (0.10, ADR 0190): what is seen of its contents, taken once, at the
+  /// press, from the window's own drawing, with nothing that lies over it. The page draws the picture in its question. With any `sight` but
+  /// takes, such a window is refused before anything is taken. A window whose text OSSys holds is given as text, whatever `sight` says.
+  point-with-picture: func(to: string, most: u32, sight: sight) -> result<pointing, string>;
+
+  /// Where a piece of a terminal window's input came from (0.7): typed by the user, pasted by the user, or neither, as far as the
+  /// page knows: what a program typed (`type-text`), what the terminal itself answers to codes written to it.
+  enum origin { typed, pasted, other }
+
+  record keys { data: list<u8>, origin: origin }
+
+  /// Hearing a terminal window's input in the terminal's place, for as long as this is held and the caller's process group is
+  /// the terminal's foreground one. At any other time the input is the terminal's, as ever, and so are the pieces not taken when it ends.
+  resource typing {
+    /// The window's number, as `ossys:desktop/windows` has it.
+    window: func() -> u32;
+    /// The next piece, waiting `timeout-ms` for it at most (-1: for ever). None: the time is up, a signal came or the window has another size.
+    next: func(timeout-ms: s32) -> option<keys>;
+  }
+
+  /// Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that
+  /// OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into
+  /// any other terminal and have it pass for the user.
+  hear-keys: func(terminal: u64) -> result<typing, string>;
 }

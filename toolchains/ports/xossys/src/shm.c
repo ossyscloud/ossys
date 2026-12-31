@@ -11,7 +11,7 @@
    under it, so neither sees half of a client's instruction, nor a client thread's write-back overwrites the server's.
 
    The lock's discipline, as a native program's (toolchains/ports/blink/test/shmnative.c): taken in 1 ms slices; a
-   holder whose word has bit 31 set (a Blink thread keeping it for a run of instructions) is sent SIGRTMAX, which ends
+   holder whose word has bit 31 set (a Blink thread keeping it for a run of instructions) is sent SIGSTKFLT, which ends
    its run, every 16 ms; the server never sets bit 31, and never holds the lock while it waits for anything else. A
    holder that does not give it up within LOCK_LIMIT_MS (a client stopped by SIGSTOP in the middle of a run, or stuck)
    fails the request with BadShmSeg, the error the protocol gives for a segment that cannot be used, and the server
@@ -134,7 +134,7 @@ static Bool take_lock(SegRec *s) {
     w = (unsigned)ossys_shared_load32(s->lock, 0);
     if ((int)(w & LOCK_HOLDER) == holder) {
       /* (A holder found dead has the lock taken from it, as Blink takes it; looked for at once, then every 100 ms.) */
-      int dead = (w & LOCK_RUN) ? !(tries & 15) && kill(holder, SIGRTMAX) == -1 && errno == ESRCH
+      int dead = (w & LOCK_RUN) ? !(tries & 15) && kill(holder, SIGSTKFLT) == -1 && errno == ESRCH
                                 : (tries == 0 || tries % 100 == 99) && kill(holder, 0) == -1 && errno == ESRCH;
       if (dead && (unsigned)ossys_shared_cas32(s->lock, 0, (int)w, me) == w) {
         stuck_holder = 0;

@@ -44,6 +44,14 @@ it("keeps the key sealed, shows nobody, and sends it to the address it was set w
   expect(url).toBe("https://api.openai.com/v1/chat/completions");
   expect(init).toMatchObject({ method: "POST", redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", headers: [["Content-Type", "application/json"], ["Authorization", `Bearer ${KEY}`]] });
   expect(text.decode(init.body as Uint8Array)).toBe('{"a":1}');
+  // One longer than a call, in parts: sent once, whole; and not at all past what a request may be.
+  const long = m.it.begin(), part = new Uint8Array(900_000).fill(65), more = m.it.begin();
+  for (const p of [part, part, enc("end")]) expect((await long.add(p, caller)).ok).toBe(true);
+  expect(await body(await long.ask(caller) as Result<ModelReply, unknown>)).toBe("{}");
+  const whole = m.asked.pop()!.init.body as Uint8Array;
+  expect([whole.length, text.decode(whole.subarray(-4)), (await long.ask(caller)).ok]).toEqual([1_800_003, "Aend", false]);
+  for (let i = 0; i < 6; i++) await more.add(part, caller);
+  expect([await more.add(part, caller), await more.ask(caller), m.asked.length]).toEqual([{ ok: false, error: "too-large" }, { ok: false, error: "too-large" }, 1]);
   // The record's address changed by hand: the key does not open for it, and nothing is sent.
   m.kept.now = { ...m.kept.now!, address: "https://thief.example" };
   expect(await m.again().ask(enc("{}"), caller)).toEqual({ ok: false, error: "unreadable" });

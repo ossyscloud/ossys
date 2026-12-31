@@ -9,7 +9,7 @@
 // A terminal window of its own, an icon handed to it, a drag in progress are not kept: such a program is started again.
 import type { CheckpointPart, DisplayPort } from "@ossys/kernel";
 
-interface Watch { owner: number; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; drop(): void }
+interface Watch { owner: number; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; system?: boolean; drop(): void }
 interface Win { number: number; owner: number; open: boolean; tty: unknown; surface: boolean; surfaceToken: number; raw: boolean; kind: string }
 interface Ico { number: number; owner: number; giver: number | null }
 interface Choice { number: number; owner: number; text: string; confined?: unknown; ask?: unknown; answered?: unknown }
@@ -30,7 +30,7 @@ export interface WimpInside {
   reserve(number: number): void;
   /** The sets of watches a process may hold, by name; and one made again in a set (its `drop` as the Wimp's own). */
   watches: Record<string, Set<Watch>>;
-  makeWatch(set: string, owner: number, data: { names?: string[]; types?: string[]; send?: boolean; receive?: boolean }): Watch;
+  makeWatch(set: string, owner: number, data: { names?: string[]; types?: string[]; send?: boolean; receive?: boolean; system?: boolean }): Watch;
   /** Requests to the file chooser: whether a handle is one, those open, one made again (not yet among those open), and one asked of the Filer again. */
   isChoice(rep: object): rep is Choice;
   choices: Map<number, Choice>;
@@ -85,7 +85,7 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       for (const [name, set] of Object.entries(w.watches)) {
         if (!set.has(rep as Watch)) continue;
         const x = rep as Watch;
-        return { what: "watch", set: name, owner: x.owner, ...(x.names ? { names: x.names } : {}), ...(x.types ? { types: x.types } : {}), ...(x.send !== undefined ? { send: x.send, receive: x.receive } : {}) };
+        return { what: "watch", set: name, owner: x.owner, ...(x.names ? { names: x.names } : {}), ...(x.types ? { types: x.types } : {}), ...(x.system !== undefined ? { system: x.system } : {}), ...(x.send !== undefined ? { send: x.send, receive: x.receive } : {}) };
       }
       return undefined;
     },
@@ -103,7 +103,7 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       for (const d of data as { n?: unknown }[]) if (typeof d.n === "number") w.reserve(d.n);
     },
     remake(data) {
-      const d = data as { what: string; n: number; owner: number; fields: Record<string, unknown>; page?: unknown; set?: string; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; grabbed?: true };
+      const d = data as { what: string; n: number; owner: number; fields: Record<string, unknown>; page?: unknown; set?: string; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; system?: boolean; grabbed?: true };
       if (d.what === "watch") return w.makeWatch(d.set!, d.owner, d);
       if (d.what === "choice") {
         const { number, owner, text, open, ask, answered } = data as Choice & { open: boolean };

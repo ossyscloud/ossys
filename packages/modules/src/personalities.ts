@@ -33,8 +33,9 @@
 //   reach      (confined) what its programs may reach when the user confines it (enforced then): `interfaces`
 //              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
 //              (programs it may start; a directory, every program in it), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
-//              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), and
-//              `network`, `clipboard`, `print`.
+//              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), `settings`
+//              (a setting of its own, "personalities.<name>.…", that names a folder, to "ro" or "rw": the folder it names when a
+//              program starts is in the reach too, ADR 0193), and `network`, `clipboard`, `print`.
 //   always     (confined) true: its programs are held to the reach whatever the user has chosen, and it is no choice in
 //              Configure (`list` leaves it out). For a program whose confinement something else relies on (Angus's commands,
 //              ADR 0171): no stored option, which any program may set, takes it away. It may recognise nothing
@@ -64,7 +65,7 @@ export interface Manifest {
   "program-for-all"?: boolean;
   /** Held to the reach whatever `personalities.confined` says. */
   always?: boolean;
-  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
+  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; settings?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
 }
 
 /**
@@ -127,6 +128,7 @@ export function parseManifest(text: string, file: string): Manifest | string {
     || (reach.commands !== undefined && !strings(reach.commands)) || (reach.sockets !== undefined && !absolute(reach.sockets)) || (reach.files !== undefined && (!absolute(Object.keys(reach.files)) || !Object.values(reach.files).every((v) => v === "ro" || v === "rw")))) {
     return `${file}: its reach names interfaces a confined program may have (${Object.keys(CONFINABLE).join(", ")}), and whole absolute paths`;
   }
+  if (reach.settings !== undefined && !Object.entries(reach.settings).every(([k, v]) => k.startsWith(`personalities.${m.name}.`) && (v === "ro" || v === "rw"))) return `${file}: its reach's settings are its own (personalities.${m.name}.…), each "ro" or "rw"`;
   for (const r of m.recognise!) {
     if (!r || typeof r !== "object" || (r.suffix !== undefined && !strings(r.suffix)) || (r.extensions !== undefined && !strings(r.extensions))) return `${file}: a rule's suffix and extensions are lists of text`;
     const magic = r.magic === undefined ? null : hex(r.magic);
@@ -172,7 +174,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.4.1", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.4.2", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.4.0"], imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
@@ -210,6 +212,12 @@ export default {
     const shown = (m: Manifest, now: Set<string>): SystemPersonality => ({
       name: m.name, title: m.title, version: m.version === "system" ? OSSYS_BASE_VERSION : m.version, kind: m.kind,
       on: !isOff(m, now), mayBeOff: !m.fixed, recognises: recognises(m),
+    });
+
+    /** The folders a personality's settings name now (`reach.settings`): whole absolute paths; anything else names none. (A confined program cannot change a setting.) */
+    const named = (m: Manifest) => Object.entries(m.reach?.settings ?? {}).map(([key, how]): [string, boolean, string] => {
+      const path = (ctx.host.display?.options?.find(([n]) => n === key)?.[1] ?? "").trim().replace(/\/+$/, "");
+      return /^\/[^\0]+$/.test(path) && !path.split("/").some((c) => c === "." || c === "..") ? [path, how === "rw", key] : ["", false, key];
     });
 
     // A confined personality's reach as the kernel holds its programs to it: worked out once, its programs found by what they are.
@@ -268,7 +276,9 @@ export default {
         // (Not chosen to be confined: its program runs as any other of the user's, ADR 0138. Whose it is was asked first.)
         if (m && !m.always && !confined().has(m.name)) return err("unconfined");
         const c = m ? await confinement(m) : null;
-        return c ? ok(c) : err("not-found");
+        // (A path the manifest names is as the manifest says, whatever a setting says of it.)
+        const more = c ? named(m!).filter(([path]) => path && !c.files.some(([p]) => p === path)) : [];
+        return c ? ok(more.length ? { ...c, files: [...c.files, ...more.map(([path, rw]): [string, boolean] => [path, rw])] } : c) : err("not-found");
       },
       lend(path, writable, caller: Caller) {
         const at = splitAbsolute(path);
@@ -327,6 +337,7 @@ export default {
             : "Not confined: its programs reach what yours do. Confined (Configure ▸ System), they would be held to its reach:",
             `  interfaces: ${(r.interfaces ?? []).join(", ") || "none"}`,
             `  files: ${Object.entries(r.files ?? {}).map(([path, how]) => `${path} (${how})`).join(", ") || "none"}; and ${DEVICES.join(", ")}`,
+            ...named(m).map(([path, rw, key]) => `  the folder its setting ${key} names (${rw ? "rw" : "ro"}): ${path || "none now"}`),
             `  starts: ${(r.starts ?? []).join(", ") || "nothing"}`, `  commands: ${(r.commands ?? []).join(", ") || "none"}`,
             ...(r.sockets?.length ? [`  sockets of OSSys's programs in: ${r.sockets.join(", ")}`] : []),
             `  network: ${r.network ? "yes" : "no"}, clipboard: ${r.clipboard ? "yes" : "no"}, printing: ${r.print ? "yes" : "no"}`);

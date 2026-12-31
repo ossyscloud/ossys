@@ -61,7 +61,7 @@ A section file holds:
             that does something (Checkpointing's Delete and Rename) does it at once;
   form      (optional) a pane that is a form of a module's own, for a section whose buttons do
             things rather than set options: the name of a Python module beside this program
-            (storage: where /home is kept; cron: the scheduled tasks). Its Form class gives the controls (controls()), is
+            (storage: where /home is kept; cron: the scheduled tasks; profiles: the sets of settings of how things look). Its Form class gives the controls (controls()), is
             told the window (attach(pane)), takes what comes for it (handle(event): True if it
             did, option changes and files offered of a type it claimed included), shows things again (refresh()) and is told when the
             pane closes (close()). Such a pane has no Default, Cancel or Set: its buttons act at once;
@@ -102,6 +102,7 @@ import filer
 import json
 import os
 import personalities
+import profiles
 import re
 import sys
 import zlib
@@ -535,6 +536,8 @@ def controls(section, defaults=False, over=None):
         # (The suspended sessions are the Checkpointing section's: checkpointing.py.)
     if section["part"]:
         out += part_of(section).controls(defaults)
+    if said := profiles.note([c[1] for c in options_of(section)]):
+        out.append({"kind": "label", "label": said})
     out += [{"kind": "button", "name": "default", "label": "Default"}, {"kind": "button", "name": "cancel", "label": "Cancel"},
             {"kind": "button", "name": "set", "label": "Set"}]
     return wrapped(out)
@@ -659,6 +662,7 @@ def main(argv):
     boxes = {}          # window id -> a message box that is open
     # Other programs open a section by offering it as a "configure" file.
     claim = wimp.claim_files(["configure"])
+    watch = wimp.watch_options([profiles.PROFILE])
 
     def list_sections():
         if window is not None:
@@ -873,6 +877,14 @@ def main(argv):
             pane.close()
         else:
             # Whatever else comes is for a section's own window, if one takes it; an option a part watches, for its pane.
+            if kind == "option-changed" and event["text"] == profiles.PROFILE:
+                # Another profile is in use: every pane shows its settings, and Cancel puts back those, not the last one's.
+                for t, (section, _pane) in panes.items():
+                    if t in before:
+                        before[t] = stored(section)
+                    if t not in forms:
+                        set_out(t)
+                restyle()
             if kind == "option-changed":
                 for section, pane in list(panes.values()):
                     if section["part"] and part_of(section).handle(kind, event["text"], pane.get_values()):
