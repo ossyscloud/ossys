@@ -23,7 +23,7 @@ const (
 	opOpenTCP, opOpenUDP, opData, opClose, opShutdown, opCredit      = 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
 	opResolve, opEcho, opOpenWS, opWSClose                           = 0x08, 0x09, 0x0a, 0x0b
 	opWelcome, opOpened, opRData, opClosed, opEOF, opRCredit         = 0x81, 0x82, 0x84, 0x85, 0x86, 0x87
-	opResolved, opEchoed, opWSOpened, opWSClosed                     = 0x88, 0x89, 0x8a, 0x8b
+	opResolved, opEchoed, opWSOpened, opWSClosed, opList             = 0x88, 0x89, 0x8a, 0x8b, 0x8d
 	wsBinary, wsMore                                            byte = 0x01, 0x02
 )
 
@@ -137,7 +137,7 @@ func (s *session) run() {
 			t.stop()
 		}
 	}()
-	hello, _ := json.Marshal(map[string]any{"version": 1, "name": helper.Name + " " + s.job.version, "features": features()})
+	hello, _ := json.Marshal(map[string]any{"version": 1, "name": helper.Name + " " + s.job.version, "features": features(), "list": s.job.list.on()})
 	if s.send(opWelcome, 0, hello) != nil {
 		return
 	}
@@ -271,10 +271,19 @@ func (s *session) failOpen(t *stream, err error) {
 	s.fail(t.id, err)
 }
 
+const pinged = " (ping)"
+
 // noted keeps a destination the policy refused, for the tab. (One that could not be reached is the network's business.)
 func (s *session) noted(to string, err error) {
 	if code, why := told(err); code == denied {
-		s.job.refuse(to, why)
+		host := ""
+		if errors.Is(err, notListed) {
+			host = strings.TrimSuffix(to, pinged)
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+		}
+		s.job.refuse(to, why, host)
 	}
 }
 
@@ -282,6 +291,10 @@ func (s *session) noted(to string, err error) {
 func (s *session) targets(ctx context.Context, a address, network string, port int) ([]netip.Addr, error) {
 	found := []netip.Addr{a.ip}
 	if a.name != "" {
+		// (Before it is looked up: the question itself would tell the name to whoever answers for it.)
+		if err := s.job.list.name(a.name, port); err != nil {
+			return nil, err
+		}
 		ctx, done := context.WithTimeout(ctx, resolveTimeout)
 		defer done()
 		all, err := net.DefaultResolver.LookupNetIP(ctx, network, a.name)
@@ -300,7 +313,7 @@ func (s *session) targets(ctx context.Context, a address, network string, port i
 	var out []netip.Addr
 	var no error
 	for _, ip := range found {
-		if err := s.policy.check(ip, port); err != nil {
+		if err := s.check(ip, port, a.name); err != nil {
 			no = err
 		} else {
 			out = append(out, ip)
@@ -313,6 +326,7 @@ func (s *session) targets(ctx context.Context, a address, network string, port i
 		return nil, no
 	}
 	if a.name != "" {
+		s.job.list.found(a.name, out)
 		s.mu.Lock()
 		if len(s.names)+len(out) > namesKept {
 			clear(s.names)
@@ -323,6 +337,14 @@ func (s *session) targets(ctx context.Context, a address, network string, port i
 		s.mu.Unlock()
 	}
 	return out, nil
+}
+
+// check is the policy's word and the list's on one address, for a connection asked for by `name` if by one.
+func (s *session) check(ip netip.Addr, port int, name string) error {
+	if err := s.policy.check(ip, port); err != nil {
+		return err
+	}
+	return s.job.list.number(ip, port, name)
 }
 
 // dial connects to the first address that answers, 15 seconds each.
@@ -407,7 +429,7 @@ func (s *session) echo(id uint32, p []byte) error {
 	return s.request(id, func() error {
 		all, err := s.targets(s.ctx, a, "ip", 0)
 		if err != nil {
-			s.noted(a.String()+" (ping)", err)
+			s.noted(a.String()+pinged, err)
 			return err
 		}
 		for _, ip := range all {
@@ -443,13 +465,13 @@ func (s *session) connections() (out []connection) {
 	return
 }
 
-// endRefused ends what is open to where the policy no longer lets it go: something has just been unticked.
+// endRefused ends what is open to where the policy no longer lets it go: something has just been unticked, or the list changed.
 func (s *session) endRefused() {
 	s.mu.Lock()
 	var gone []*stream
 	for _, t := range s.streams {
 		t.look.Lock()
-		if t.at.IsValid() && s.policy.check(t.at.Addr(), int(t.at.Port())) != nil {
+		if t.at.IsValid() && s.check(t.at.Addr(), int(t.at.Port()), t.name) != nil {
 			gone = append(gone, t)
 		}
 		t.look.Unlock()

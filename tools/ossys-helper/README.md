@@ -20,7 +20,7 @@ libraries `go.sum` pins. No C compiler is used. `go.sh` runs that Go for anythin
 - `main.go` puts the parts together.
 - `internal/helper`: the app. Settings, pairing, the port, what the window shows and may ask (`window.go`, `window.html`),
   and the two interfaces: `Job` and `System`.
-- `internal/network`: the job Network.
+- `internal/network`: the job Network. `policy.go` is what it always refuses, `list.go` the user's list of allowed addresses.
 - `internal/models`: the job Models. `pins.go` and `pinned/` say which Ollama and which models, to the byte: to change one, take the release's
   SHA-256, or the manifest from `registry.ollama.ai/v2/library/<name>/manifests/<tag>`, whole, and its hash. `fetch.go`, `unpack.go`,
   `engine.go` (Ollama as a child process; `child_*.go` is how it ends with the app) and `session.go` (the protocol).
@@ -33,11 +33,11 @@ leave it has checked. No job runs programs for OSSys, and nothing here is made f
 ## On Linux
 
 There is no window yet. The program runs in a terminal: it prints a site's question and takes `yes` or `no`, `quit`, or a line of
-what the window would send, such as `{"do":"state"}`, `{"do":"press","job":"models","name":"get","id":"ollama"}` (or `delete`, `stop`; or a model's name) or `{"do":"tick","job":"network","name":"computer","on":true}`.
+what the window would send, such as `{"do":"state"}`, `{"do":"press","job":"models","name":"get","id":"ollama"}` (or `delete`, `stop`; or a model's name) or `{"do":"tick","job":"network","name":"computer","on":true}`, `{"do":"only","job":"network","on":true}`, `{"do":"list-add","job":"network","id":"*.example.org"}` (or `list-remove`).
 
 ## Settings
 
-`%APPDATA%\OSSys Helper\settings.json` on Windows, `~/.config/ossys-helper/settings.json` on Linux: the jobs' switches and ticks, and the paired
+`%APPDATA%\OSSys Helper\settings.json` on Windows, `~/.config/ossys-helper/settings.json` on Linux: the jobs' switches, ticks and list of allowed addresses, and the paired
 sites with a hash of each one's token. WebView2 keeps its own files in `%LOCALAPPDATA%\OSSys Helper`. "Start when I sign in" is a value in the
 user's own `Run` key in the registry. Ollama and the models are in `%LOCALAPPDATA%\OSSys Helper\Models` (`~/.local/share/ossys-helper` on Linux). Nothing else is written, and deleting these removes all of it.
 

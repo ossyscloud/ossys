@@ -9,7 +9,7 @@
 @media (prefers-color-scheme: dark) { :root { --ink: #e8eaed; --dim: #a2abb6; --back: #1d2024; --card: #282c31; --line: #3d434b; --mark: #6aa9f5; --bad: #ff9b8d; } }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--back); user-select: none; }
-nav { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
+nav { position: sticky; top: 0; z-index: 1; background: var(--back); display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
 nav button { border: 1px solid transparent; border-bottom: 0; background: none; padding: 7px 16px; border-radius: 6px 6px 0 0; color: var(--dim); }
 nav button[aria-selected=true] { background: var(--card); border-color: var(--line); color: var(--ink); font-weight: 600; margin-bottom: -1px; }
 main { padding: 14px; }
@@ -22,6 +22,7 @@ button:disabled { opacity: .45; }
 label { display: flex; gap: 8px; align-items: baseline; }
 .figures { display: flex; gap: 28px; margin-top: 10px; } .figures b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; } td, th { text-align: left; padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; } th { color: var(--dim); font-weight: 400; border: 0; } td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+input[type=text] { font: inherit; color: inherit; flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--back); user-select: text; }
 .scroll { max-height: 230px; overflow-y: auto; }
 #question { border: 2px solid var(--mark); } #number { font-size: 32px; font-weight: 600; letter-spacing: 2px; margin: 6px 0; } #origin { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
 pre { font-size: 11px; white-space: pre-wrap; user-select: text; }
@@ -48,11 +49,11 @@ pre { font-size: 11px; white-space: pre-wrap; user-select: text; }
 // The app's window. It says what the user did (`send`) and shows the state it is given back (`got`). Text from outside
 // (sites' and hosts' names) is only ever put in as text.
 const secret = "@SECRET@";
-const send = (m) => window.chrome.webview.postMessage(secret + JSON.stringify(m));
+const send = (m) => { if (m.do !== "state") lasting = ""; window.chrome.webview.postMessage(secret + JSON.stringify(m)); };
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const size = (n) => { for (const u of ["bytes", "KB", "MB", "GB"]) { if (n < 1000 || u === "GB") return `${u === "bytes" ? n : n.toFixed(1)} ${u}`; n /= 1000; } };
-let chosen = "", last = null, before = null, drawn = "";
+let chosen = "", last = null, before = null, lasting = "", adding = null;
 const speed = {};
 function tick(label, on, change) { const i = el("input", { type: "checkbox", checked: on }); i.onchange = () => change(i.checked); return el("label", {}, i, el("span", { textContent: label })); }
 function rows(heads, list, empty) {
@@ -67,17 +68,35 @@ function jobPage(j) {
     el("p", { className: "dim", textContent: !j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys's programs connect to the internet from this computer." }),
     el("div", { className: "figures" }, ...[["Received", s.down], ["Sent", s.up]].map(([n, b]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: size(b) }), el("span", { textContent: `${size(n === "Sent" ? v.up : v.down)} a second` })))))];
   out.push(el("section", {}, ...j.ticks.flatMap((t) => [tick(t.label, j.set[t.name], (on) => send({ do: "tick", job: j.name, name: t.name, on })), el("p", { className: "dim", textContent: t.note })])));
+  out.push(allowed(j));
   out.push(el("section", {}, el("h2", { textContent: `Open connections (${s.open.length})` }), rows(["To", "Received", "Sent"], s.open.map((c) => [c.to, size(c.down), size(c.up)]), "None.")));
-  out.push(el("section", {}, el("h2", { textContent: "Refused" }), rows(["To", "Why", "Times"], s.refused.map((r) => [r.to, el("span", { textContent: r.why }), String(r.times)]), "None.")));
+  out.push(el("section", {}, el("h2", { textContent: "Refused" }), rows(["To", "Why", "Times"], s.refused.map((r) => [r.to, el("span", {}, el("span", { textContent: r.why }), ...(r.host ? [" ", el("button", { key: r.host, textContent: `Allow ${r.host}`, onclick: () => send({ do: "list-add", job: j.name, id: r.host }) })] : [])), String(r.times)]), "None.")));
   out.push(el("p", { className: "dim", textContent: "This list is in memory only. It is never written to the disc, and goes when Network is turned off or the app is closed." }));
   return out;
+}
+function allowed(j) {
+  const s = j.state, dim = (t) => el("p", { className: "dim", textContent: t });
+  const typed = el("input", { type: "text", key: "typed", placeholder: "www.example.com, *.example.org, 192.0.2.0/24" });
+  typed.setAttribute("aria-label", "An address to allow");
+  // (The box on the page is the first one made: an update never puts another in its place.)
+  const add = (e) => { const box = e.target.closest("form").querySelector("input"); e.preventDefault(); if (box.value.trim()) { send({ do: "list-add", job: j.name, id: box.value }); adding = box; } };
+  return el("section", {}, el("h2", { textContent: "Allowed addresses" }), tick("Only these addresses", s.only, (on) => send({ do: "only", job: j.name, on })),
+    dim(!s.only ? "Off: every address on the internet is allowed." : s.list.length ? "Every other address is refused, and its name is not looked up." : "The list is empty, so nothing is allowed."),
+    ...(s.list.length ? [rows(["Address", ""], s.list.map((e) => [el("div", { key: e.text }, e.text, ...e.notes.map(dim)), el("div", { className: "row" }, ...(e.also ? [el("button", { key: e.also, textContent: `Add ${e.also} too`, onclick: () => send({ do: "list-add", job: j.name, id: e.also }) })] : []), el("button", { key: e.text, textContent: "Remove", onclick: () => send({ do: "list-remove", job: j.name, id: e.text }) }))]), "")] : [el("div")]),
+    el("form", { className: "row", onsubmit: add }, typed, el("button", { textContent: "Add" })),
+    dim("A name, with * for any letters; an address in numbers; or a range of them. Add :443 for one port alone. An address pasted whole, as https://www.example.com/news, counts as its host: this app sees which computer a connection goes to, not which page. The home network and this computer stay closed unless you open them above, whatever is on the list."),
+    dim("A name's address in numbers often serves other sites too. A program that knows this could reach those."),
+    dim("The list holds what programs send through this app: connections, names, pings and WebSockets. While it is on, this browser's OSSys does not use the site's relay instead, even when this app is closed. It does not hold what the browser fetches itself for OSSys: pages in Browse (those in WebDog are held), npm's downloads, Mail and Chat, and Angus's model on the internet. A WireGuard tunnel is one address here, its server's: what goes through it is not seen."));
 }
 function modelsPage(j) {
   const s = j.state, o = s.ollama, v = speed[j.name] ?? { down: 0, up: 0 }, busy = !!s.task;
   const press = (name, id) => () => send({ do: "press", job: j.name, name, id });
-  const button = (text, name, id, off) => el("button", { textContent: text, disabled: !!off, onclick: press(name, id) });
+  const button = (text, name, id, off) => el("button", { key: `${name} ${id}`, textContent: text, disabled: !!off, onclick: press(name, id) });
   const dim = (text) => el("p", { className: "dim", textContent: text });
   const doing = (what) => (s.task?.what !== what ? [] : [el("p", { textContent: `${s.task.doing || "Beginning"}${s.task.of ? `: ${size(s.task.done)} of ${size(s.task.of)} (${Math.floor(s.task.done * 100 / s.task.of)}%)` : ""}...` }), el("div", { className: "row" }, button("Stop", "stop", what, s.task.doing === "Deleting"))]);
+  const lacks = (need) => (s.free >= need ? [] : [el("p", { className: "bad", textContent: `There is no room for it on the disc: it takes ${size(need)}, with a little to spare, and ${size(s.free)} are free.` })]);
+  const tight = (m) => (!m.tight ? [] : [el("p", { className: "bad", textContent: `This computer has ${Math.round(s.memory / 2 ** 30)} GB of main memory, and this model needs ${m.main} GB${m.alone ? ", unless the graphics card holds it" : ": it may be very slow, slow the whole computer down, or not start"}.` })]);
+  const DOING = { starting: "Starting Ollama...", loading: "Being read from the disc into memory. For a large model this can take some minutes...", reading: "Reading the question...", thinking: "Thinking before it answers...", answering: "Answering..." };
   const words = (n) => Math.max(1, Math.round(n * 0.75));
   const out = [el("section", {}, tick("Models is on", j.on, (on) => send({ do: "turn", job: j.name, on })),
     dim(!j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys may ask the models here. What is asked and answered stays on this computer, and is not shown, kept or logged by this app."),
@@ -86,21 +105,23 @@ function modelsPage(j) {
     ? [dim(`${size(o.unpacked)} on the disc. ${o.runs ? "Running, for this app alone." : "Not running: it starts with the first question."}`), ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [el("div", { className: "row" }, button("Delete Ollama", "delete", "ollama", !j.on || busy))])]
     : [el("p", { textContent: "The program that runs the models. It is made by Ollama, Inc., under the MIT licence (the libraries for NVIDIA cards in it are under NVIDIA's), and comes from its makers' page on github.com." }),
       el("p", { textContent: `${size(o.size)} to fetch, ${size(o.unpacked)} on the disc. This app checks that it is the very file it knows, and keeps it in a folder of its own: ${s.folder}. It installs nothing, runs only while Models is on, and an Ollama you already have is left alone.` }),
-      ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [el("div", { className: "row" }, button(o.part ? "Go on fetching Ollama" : "Get Ollama", "get", "ollama", !j.on || busy), ...(o.part ? [button("Delete what has come", "delete", "ollama", !j.on || busy)] : []))])])));
+      ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [...lacks(o.room), el("div", { className: "row" }, button(o.part ? "Go on fetching Ollama" : "Get Ollama", "get", "ollama", !j.on || busy || s.free < o.room), ...(o.part ? [button("Delete what has come", "delete", "ollama", !j.on || busy)] : []))])])));
   out.push(el("section", {}, el("h2", { textContent: "Models" }), dim(`They come from Ollama's library (registry.ollama.ai). ${size(s.free)} of the disc are free.`), ...s.models.flatMap((m, i) => {
     const l = s.loaded?.name === m.name ? s.loaded : null;
     return [el("p", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`),
       dim(`${m.good} By ${m.maker}. It needs ${m.needs}. Licence: ${m.licence}.${i === 0 ? " Suggested for a card of 8 GB." : ""}`),
-      ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.card ? "" : " It runs by the processor alone."}` })] : []),
-      ...doing(m.name), ...(s.task?.what === m.name ? [] : [el("div", { className: "row" }, ...(m.here ? [button("Delete", "delete", m.name, !j.on || busy)]
-        : [button(m.part > 1e6 ? "Go on fetching" : "Get", "get", m.name, !j.on || busy), ...(m.part > 1e6 ? [button("Delete what has come", "delete", m.name, !j.on || busy)] : [])]))])];
+      ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.card ? "" : " It runs by the processor alone."}` }),
+        ...(l.card && !m.sparse && l.size - l.card > 1e8 ? [el("p", { className: "bad", textContent: `The graphics card had no room for ${size(l.size - l.card)} of it. The processor does that part, which makes the model slow. Close programs that use the card (browsers and games do), press Free the memory and ask again; or take a smaller model.` })] : [])] : []),
+      ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...tight(m),
+      ...doing(m.name), ...(s.task?.what === m.name ? [] : [...(m.here ? [] : lacks(m.room)), el("div", { className: "row" }, ...(m.here ? [button("Delete", "delete", m.name, !j.on || busy), ...(l ? [button("Free the memory", "free", m.name, !!s.doing)] : [])]
+        : [button(m.part > 1e6 ? "Go on fetching" : "Get", "get", m.name, !j.on || busy || s.free < m.room), ...(m.part > 1e6 ? [button("Delete what has come", "delete", m.name, !j.on || busy)] : [])]))])];
   })));
-  out.push(el("section", {}, el("h2", { textContent: "Since it was turned on" }), el("div", { className: "figures" }, ...[["Questions answered", s.asked, s.answering ? "answering now" : ""], ["From OSSys", size(s.down), `${size(v.down)} a second`], ["To OSSys", size(s.up), `${size(v.up)} a second`]].map(([n, b, m]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: b }), el("span", { textContent: m })))),
+  out.push(el("section", {}, el("h2", { textContent: "Since it was turned on" }), el("div", { className: "figures" }, ...[["Questions answered", s.asked, s.doing ? "one at work now" : ""], ["From OSSys", size(s.down), `${size(v.down)} a second`], ["To OSSys", size(s.up), `${size(v.up)} a second`]].map(([n, b, m]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: b }), el("span", { textContent: m })))),
     ...(s.last ? [el("p", { textContent: `The last answer, by ${s.last.model}: ${words(s.last.wrote)} words a second written${s.last.read ? `, ${words(s.last.read)} read` : ""}.` })] : [])));
   return out;
 }
 function sitesPage(s) {
-  const list = s.sites.map((x) => el("section", {}, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
+  const list = s.sites.map((x) => el("section", { key: x.id }, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
     ...s.jobs.map((j) => tick(`May use ${j.title}`, x.jobs.includes(j.name), (on) => send({ do: "allow", site: x.id, job: j.name, on }))),
     el("div", { className: "row" }, el("button", { textContent: "Remove", onclick: () => send({ do: "remove", site: x.id }) }))));
   if (!list.length) list.push(el("section", {}, el("p", { textContent: "No site may use this computer yet." }), el("p", { className: "dim", textContent: "In OSSys, open Configure, then Network (or Angus, for the models), and press Pair under OSSys Helper." })));
@@ -120,7 +141,9 @@ function got(s) {
   }
   before ??= { at, s };
   last = s;
-  const q = s.question, wrong = [...s.problems, ...(s.error ? [s.error] : [])];
+  if (s.error) lasting = s.error; // (shown until the user does something else)
+  if (adding) { if (!s.error) adding.value = ""; adding = null; }
+  const q = s.question, wrong = [...s.problems, ...(lasting ? [lasting] : [])];
   $("problems").hidden = !wrong.length;
   $("problems").replaceChildren(...wrong.map((t) => el("p", { className: "bad", textContent: t })));
   $("question").hidden = !q;
@@ -132,19 +155,27 @@ function got(s) {
   }
   const tabs = [...s.jobs.map((j) => [j.name, j.title]), ["sites", "Sites"], ["app", "This app"]];
   if (!tabs.some(([n]) => n === chosen)) chosen = s.sites.length ? tabs[0][0] : "sites";
-  // (Drawn again only when something it shows has changed, so that a button is not taken from under the pointer.)
-  const now = JSON.stringify([chosen, s, speed]);
-  if (now === drawn) return;
-  drawn = now;
-  const held = document.activeElement, scroll = [...document.querySelectorAll(".scroll")].map((e) => e.scrollTop), top = document.scrollingElement.scrollTop;
-  const place = held && $("pages").contains(held) ? [...$("pages").querySelectorAll("input,button")].indexOf(held) : -1;
-  $("tabs").replaceChildren(...tabs.map(([n, t]) => { const b = el("button", { textContent: t, onclick: () => { chosen = n; got(last); } }); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(n === chosen)); return b; }));
+  fit($("tabs"), tabs.map(([n, t]) => { const b = el("button", { key: n, textContent: t, onclick: () => { chosen = n; got(last); document.scrollingElement.scrollTop = 0; } }); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(n === chosen)); return b; }));
   $("licences").hidden = chosen !== "app";
   const j = s.jobs.find((x) => x.name === chosen);
-  $("pages").replaceChildren(...(j ? (j.name === "models" ? modelsPage : jobPage)(j) : chosen === "sites" ? sitesPage(s) : appPage(s)));
-  [...document.querySelectorAll(".scroll")].forEach((e, i) => { e.scrollTop = scroll[i] ?? 0; });
-  document.scrollingElement.scrollTop = top;
-  if (place >= 0) $("pages").querySelectorAll("input,button")[place]?.focus();
+  fit($("pages"), [el("div", { key: chosen }, ...(j ? (j.name === "models" ? modelsPage : jobPage)(j) : chosen === "sites" ? sitesPage(s) : appPage(s)))]);
+}
+// Makes what `was` holds into `now`, changing only what differs: a press, a selection, the focus and the scrolling are never taken away
+// by an update. What stands for another thing (`key`), or a button with another word on it, is a new one: a press begun on the old does nothing.
+function fit(was, now) {
+  const old = [...was.childNodes];
+  now.forEach((n, i) => {
+    const o = old[i];
+    if (!o) was.append(n);
+    else if (o.nodeName !== n.nodeName || o.key !== n.key || (o.nodeName === "BUTTON" && o.textContent !== n.textContent)) o.replaceWith(n);
+    else if (o.nodeType === Node.TEXT_NODE) { if (o.data !== n.data) o.data = n.data; }
+    else {
+      for (const p of ["className", "disabled", "checked", "onclick", "onchange"]) if (p in n && o[p] !== n[p]) o[p] = n[p];
+      if (n.hasAttribute("aria-selected")) o.setAttribute("aria-selected", n.getAttribute("aria-selected"));
+      fit(o, [...n.childNodes]);
+    }
+  });
+  old.slice(now.length).forEach((o) => o.remove());
 }
 send({ do: "state" });
 setInterval(() => { if (!document.hidden) send({ do: "state" }); }, 1000);

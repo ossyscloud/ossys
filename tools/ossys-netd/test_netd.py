@@ -47,16 +47,18 @@ class OtherRelay:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        origins, more, args = [ORIGIN], [], list(self.args)
+        origins, more, args, only = [ORIGIN], [], list(self.args), {}
         while args:
             a = args.pop(0)
             if a == "--origin":
                 origins.append(args.pop(0))
             elif a == "--max-connections":
                 more += [a, args.pop(0)]
+            elif a == "--only":  # (the user's list of allowed addresses, which ossys-netd has not)
+                only = {"only": True, "list": args.pop(0).split()}
         kept = base64.b64encode(hashlib.sha256(TOKEN.encode()).digest()).decode()
         with open(os.path.join(self.dir.name, "settings.json"), "w") as f:
-            json.dump({"version": 1, "jobs": {"network": {"on": True, "ticks": dict.fromkeys(("home", "computer"), "--no-private" not in self.args)}},
+            json.dump({"version": 1, "jobs": {"network": {"on": True, "ticks": dict.fromkeys(("home", "computer"), "--no-private" not in self.args), **only}},
                        "sites": [{"id": "test%d" % i, "origin": o, "browser": "a test", "hash": kept, "jobs": ["network"]}
                                  for i, o in enumerate(origins)]}, f)
         self.process = subprocess.Popen([RELAY, "--folder", self.dir.name, "--port", str(self.port)] + more,
@@ -699,6 +701,29 @@ class NoPrivateTests(Base):
 
 
 @netd_only("ossys-netd's options --deny-port and --allow-port, which OSSys Helper has not")
+@unittest.skipUnless(RELAY, "ossys-netd has no list of allowed addresses")
+class ListTests(Base):
+    args = ["--only", "localhost"]
+
+    async def test_a_name_then_its_number(self):
+        c = await self.client()
+        # The number is not on the list, nor known yet to be the name's.
+        await c.send(netd.OPEN_TCP, 1, u16(self.echo.port) + addr4())
+        op, _, p = await c.recv()
+        self.assertEqual((op, struct.unpack("<H", p[:2])[0]), (netd.ERROR, netd.DENIED))
+        await c.send(netd.RESOLVE, 2, b"\x04localhost")
+        self.assertEqual((await c.recv())[0], netd.RESOLVED)
+        await c.send(netd.OPEN_TCP, 3, u16(self.echo.port) + addr4())
+        self.assertEqual((await c.recv())[0], netd.OPENED)
+
+    async def test_another_name_is_not_looked_up(self):
+        c = await self.client()
+        for op, payload in ((netd.RESOLVE, b"\x00other.invalid"), (netd.OPEN_TCP, u16(80) + name("other.invalid")), (netd.ECHO, name("other.invalid") + u16(500) + u16(1) + u16(8))):
+            await c.send(op, 1, payload)
+            op, _, p = await c.recv()
+            self.assertEqual((op, struct.unpack("<H", p[:2])[0]), (netd.ERROR, netd.DENIED))  # (not NOT_FOUND)
+
+
 class PolicyTests(unittest.TestCase):
     def test_port_lists(self):
         p = netd.Policy(False, None, {25, 6667})

@@ -91,6 +91,21 @@ func (c *child) end() {
 	})
 }
 
+var memoryStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
+
+// memory is how much main memory this computer has, 0 if it does not say.
+func memory() int64 {
+	var s struct { // MEMORYSTATUSEX
+		length, load                                                              uint32
+		total, free, totalPage, freePage, totalVirtual, freeVirtual, freeExtended uint64
+	}
+	s.length = uint32(unsafe.Sizeof(s))
+	if ok, _, _ := memoryStatus.Call(uintptr(unsafe.Pointer(&s))); ok == 0 {
+		return 0
+	}
+	return int64(s.total)
+}
+
 func room(folder string) (int64, error) {
 	var free uint64
 	err := windows.GetDiskFreeSpaceEx(windows.StringToUTF16Ptr(folder), &free, nil, nil)

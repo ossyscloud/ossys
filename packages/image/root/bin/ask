@@ -193,7 +193,7 @@ def answer_beside(way, name, prompt):
     except ossys.Error as e:
         fail({"not-paired": "this browser is not paired with OSSys Helper for its models: press Pair in Configure > Angus.", "network-off": "networking is off (Configure > Network), and OSSys Helper is reached by it.",
               "too-large": "that is too long. Give it a part."}.get(e.code, f"OSSys Helper could not be asked ({e.code}). {ELSE}"))
-    held, end = b"", ""
+    held, end, told = b"", "", ""
 
     def failed(error):
         fail("that is too long for this model. Give it a part." if error["code"] == "too-long" else f"{error['message']}. {ELSE if error['code'] in ('absent', 'lost') else ''}".strip())
@@ -206,6 +206,11 @@ def answer_beside(way, name, prompt):
                 e = json.loads(line[5:]) if line.startswith(b"data:") else {}
                 if error := e.get("error"):
                     failed(error)
+                # (What it does before it answers, to somebody who waits for it. What it thinks is no part of the answer.)
+                now = "the model is being loaded into memory, which can take some minutes" if (e.get("ossys_helper") or {}).get("doing") == "loading" else "thinking" if any(c["delta"].get("reasoning_content") for c in e.get("choices", ())) else ""
+                if now and now != told and sys.stderr.isatty():
+                    print(f"({now}...)", file=sys.stderr, flush=True)
+                told = now or told
                 for c in e.get("choices", ()):
                     sys.stdout.write(c["delta"].get("content") or "")
                     end = c["finish_reason"] or end

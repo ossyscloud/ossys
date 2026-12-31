@@ -24,6 +24,7 @@ type stream struct {
 
 	look sync.Mutex // to and at
 	to   string     // where it goes, as asked
+	name string     // the name in that, if it was asked for by one
 	at   netip.AddrPort
 
 	out  sync.Mutex // what is sent to OSSys about it, in order; nothing after `over`
@@ -214,6 +215,7 @@ func (s *session) openTCP(id uint32, p []byte) error {
 		return failure{invalid, "bad OPEN_TCP"}
 	}
 	t := s.stream(id, "tcp", shown(a.String(), port))
+	t.name = a.name
 	if err := s.add(id, t); err != nil {
 		return err
 	}
@@ -224,6 +226,10 @@ func (s *session) openTCP(id uint32, p []byte) error {
 			return
 		}
 		if !t.have(c) {
+			return
+		}
+		if err := s.check(t.at.Addr(), port, t.name); err != nil { // (the list changed as it was being made)
+			s.failOpen(t, err)
 			return
 		}
 		here := c.LocalAddr().(*net.TCPAddr).AddrPort()
@@ -343,7 +349,7 @@ func (t *stream) readUDP() {
 		}
 		who := from.Addr().Unmap()
 		// (What a device or program that is not ticked sends unasked does not come in either.)
-		if t.s.policy.check(who, 0) != nil {
+		if t.s.check(who, 0, "") != nil {
 			continue
 		}
 		data := append(append(u16(int(from.Port())), wire(who)...), buf[:n]...)

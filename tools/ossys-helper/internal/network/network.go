@@ -8,6 +8,7 @@ package network
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ type Job struct {
 	version  string
 	home     atomic.Bool
 	computer atomic.Bool
+	list     list
 	down, up atomic.Uint64
 
 	mu       sync.Mutex
@@ -40,6 +42,7 @@ type refusal struct {
 	Why   string `json:"why"`
 	Times int    `json:"times"`
 	At    int64  `json:"at"`
+	Host  string `json:"host"` // what to put on the list to let it, where the list refused it
 }
 
 type connection struct {
@@ -88,6 +91,36 @@ func (j *Job) SetTick(name string, on bool) {
 	}
 }
 
+// SetList is the user's list of allowed addresses, and whether nothing else is allowed. OSSys is told that there is one, as it then uses
+// no other way out while this app is away; and what is open to where it no longer may go ends.
+func (j *Job) SetList(only bool, entries []string) {
+	was := j.list.on()
+	j.list.set(only, entries)
+	for _, s := range j.all() {
+		if only != was {
+			told := byte(0)
+			if only {
+				told = 1
+			}
+			s.send(opList, 0, []byte{told})
+		}
+		s.endRefused()
+	}
+}
+
+// ReadEntry gives an entry as it is kept, or what is wrong with it.
+func (j *Job) ReadEntry(typed string) (string, error) {
+	e, err := readEntry(typed)
+	return e.text, err
+}
+
+// shownEntry is one for the tab.
+type shownEntry struct {
+	Text  string   `json:"text"`
+	Notes []string `json:"notes"`
+	Also  string   `json:"also"` // another that the user may want with it
+}
+
 // Press: its tab has no buttons.
 func (j *Job) Press(string, string) error { return errors.New("there is no such button") }
 
@@ -134,7 +167,7 @@ func (j *Job) all() (out []*session) {
 	return
 }
 
-func (j *Job) refuse(to, why string) {
+func (j *Job) refuse(to, why, host string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	now := time.Now().Unix()
@@ -148,7 +181,7 @@ func (j *Job) refuse(to, why string) {
 	if len(j.refused) >= refusedKept {
 		j.refused = j.refused[1:]
 	}
-	j.refused = append(j.refused, refusal{to, why, 1, now})
+	j.refused = append(j.refused, refusal{to, why, 1, now, host})
 }
 
 // State is what its tab shows.
@@ -170,7 +203,18 @@ func (j *Job) State() any {
 	if j.on {
 		since = j.started.Unix()
 	}
-	return map[string]any{"since": since, "down": j.down.Load(), "up": j.up.Load(), "open": open, "refused": refused}
+	entries := []shownEntry{}
+	j.list.mu.Lock()
+	only := j.list.only
+	for _, e := range j.list.entries {
+		one := shownEntry{e.text, append([]string{}, e.notes...), e.also}
+		if also, err := readEntry(e.also); err != nil || slices.ContainsFunc(j.list.entries, func(o entry) bool { return o.text == also.text }) {
+			one.Also = ""
+		}
+		entries = append(entries, one)
+	}
+	j.list.mu.Unlock()
+	return map[string]any{"only": only, "list": entries, "since": since, "down": j.down.Load(), "up": j.up.Load(), "open": open, "refused": refused}
 }
 
 func features() []string {

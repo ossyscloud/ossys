@@ -20,6 +20,8 @@ type settings struct {
 type jobKept struct {
 	On    bool            `json:"on"`
 	Ticks map[string]bool `json:"ticks"`
+	Only  bool            `json:"only,omitempty"` // a Lister's: nothing but what is on its list
+	List  []string        `json:"list,omitempty"`
 }
 
 // site is a site in one browser that the user said yes to.

@@ -9,7 +9,7 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 
 | From the page | | From the app | |
 | --- | --- | --- | --- |
-| `0x10` MODELS | what is here | `0x81` WELCOME | `{"version":1,"name":"OSSys Helper 0.2.0"}`, number 0 |
+| `0x10` MODELS | what is here | `0x81` WELCOME | `{"version":1,"name":"OSSys Helper 0.2.1"}`, number 0 |
 | `0x11` ASK | a piece of a question: a byte (bit 0: more follow), then the piece | `0x90` LISTED | the answer to MODELS |
 | `0x12` STOP | that question is not wanted any more | `0x91` PIECE | a piece of an answer |
 | | | `0x92` DONE | its end |
@@ -17,10 +17,11 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 | | | `0x8f` ERROR | the connection is over: a code, then why |
 
 - **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures"}],"loaded":null or {"name","size","card","until"}}`. Only models that are here whole.
-- **ASK**: `{"model","most","messages","tools"}`. A message: `{"role","text","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
+- **ASK**: `{"model","most","messages","tools"}`. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
   `pictures` are JPEGs or PNGs in base64; `calls` are what the assistant asked for, `{"id","name","arguments"}`; `call` and `tool` say which of them a `tool` message
-  answers. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.
-- **PIECE**: `{"text"}` or `{"calls"}`. **DONE**: `{"end","read","wrote"}`; `end` is `stop`, `length`, `calls` or `stopped`; the others are tokens.
+  answers; `thought` is what an assistant message came with, sent back only if the app gave it. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.
+- **PIECE**: `{"text"}` or `{"calls"}`; since 0.2.1 also `{"thought"}`, what the model thinks before it answers, never part of the answer, and `{"doing"}`, what is
+  done meanwhile: `waiting` (for another question), `starting` (Ollama), `loading` (the model), `reading` (the question). A page passes over a word it does not know. **DONE**: `{"end","read","wrote"}`; `end` is `stop`, `length`, `calls` or `stopped`; the others are tokens.
 - **FAILED**'s codes: 1 the model (or Ollama) is not here, 2 too many questions at once, 3 too long for the model, 4 not a question, 5 it failed.
 
 Limits: a question of 8 MB, 2,000 messages, 100 tools and 20 pictures; four questions at once from a connection and six from all, answered one at a time in the order they come to it.

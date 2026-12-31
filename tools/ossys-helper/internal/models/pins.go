@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -43,9 +44,14 @@ type model struct {
 	Tools    bool   `json:"tools"`
 	Pictures bool   `json:"pictures"`
 	Size     int64  `json:"size"`
+	Main     int    `json:"main"`   // GB of main memory it needs,
+	Alone    bool   `json:"alone"`  // or little where the graphics card holds it
+	Sparse   bool   `json:"sparse"` // a mixture of experts: a small part is at work at a time, so that it need not all be on the card
 
+	think    any    // what Ollama is told of thinking first; nil: not to
 	digest   string // SHA-256 of the manifest
 	manifest []byte
+	words    []byte // the same without the part that looks at pictures, nil if it has none: see wordsAt
 	files    []blob
 }
 
@@ -59,17 +65,24 @@ var pinned embed.FS
 
 const apache = "Apache 2.0: anyone may use it, for any purpose"
 
-// The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for one of 4 GB. ADR 0201 has why these.
+// The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for a
+// computer with a great deal of memory. ADR 0201 has why these.
 var offered = read([]model{
-	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true,
-		Good:  "Quick on a card of 8 GB, which holds nearly all of it.",
+	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Alone: true,
+		Good:  "Quick on a card of 8 GB, which holds all of it.",
 		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
-	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true,
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Sparse: true,
 		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
 		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
-	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true,
-		Good:  "The small one: for a card of 4 GB, or for a computer without one.",
-		Needs: "a graphics card of 4 GB, or 8 GB of free main memory", digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
+	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Alone: true,
+		Good:  "The smaller one: for a card of 6 GB, or for a computer without one. A card of 4 GB holds most of it, not all, and it is slower there.",
+		Needs: "a graphics card of 6 GB, or 8 GB of free main memory", digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
+	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Alone: true,
+		Good:  "The smallest, and quick: a card of 4 GB holds all of it. It knows less, and makes more mistakes.",
+		Needs: "a graphics card of 4 GB, or 6 GB of free main memory", digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
+	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Sparse: true,
+		Good:  "The largest, for a computer with a great deal of memory. It always thinks before it answers, so its first words take longer. It takes no pictures.",
+		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
 })
 
 func read(list []model) []model {
@@ -98,6 +111,16 @@ func (m *model) open() string {
 		return err.Error()
 	}
 	m.manifest, m.files = text, append(said.Layers, said.Config)
+	var whole map[string]any
+	if err := json.Unmarshal(text, &whole); err != nil {
+		return err.Error()
+	}
+	layers := whole["layers"].([]any)
+	some := slices.DeleteFunc(slices.Clone(layers), func(l any) bool { return l.(map[string]any)["mediaType"] == "application/vnd.ollama.image.projector" })
+	if len(some) < len(layers) {
+		whole["layers"] = some
+		m.words, _ = json.Marshal(whole)
+	}
 	for _, f := range m.files {
 		if hash, ok := strings.CutPrefix(f.Digest, "sha256:"); !ok || len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
 			return "a digest that is not one"

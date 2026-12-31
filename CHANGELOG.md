@@ -8,8 +8,8 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-- OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It is new and has had little use.
-- Language models on your own graphics card, by OSSys Helper: larger ones than a browser can run, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
+- OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
+- Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
 - Models inside OSSys write faster on the graphics card in Chrome and Edge. `ask --times` shows where the time goes, as a table to copy.
 - Both Granite models run wholly on the graphics card, and write faster by it. `ask -m granite-4.1-3b` asks a model by name, whichever is chosen in Configure.
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).

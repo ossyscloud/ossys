@@ -578,6 +578,10 @@ def args_of(given):
     return args if isinstance(args, dict) else {}
 
 
+# What OSSys Helper says it does before the model answers (tools/ossys-helper/MODELS.md).
+DOING = {"starting": "Starting Ollama...", "loading": "Loading the model into memory. This can take some minutes...", "reading": "Reading what you asked...", "waiting": "Waiting for another question to be answered..."}
+
+
 class Provider:
     """The model Configure has set, asked through the Net module, which adds the key and chooses the address.
 
@@ -589,7 +593,7 @@ class Provider:
     SEES = {}       # why each model asked about is given no pictures; "": it is
 
     def __init__(self, asker, settings):
-        self.asker, self.settings, self.answer = asker, settings, None
+        self.asker, self.settings, self.answer, self.tell = asker, settings, None, lambda note: None    # (`tell`: as Inside's)
         self.who, self.model = NAMES[settings["provider"]], settings["model"]
         if settings["provider"] == "compatible":
             self.who = urllib.parse.urlsplit(settings["address"]).netloc or self.who
@@ -737,13 +741,15 @@ class Provider:
 
     def read_openai(self, stream, say):
         end = used = None
-        words, calls, reasoning, thought = [], {}, [], []
+        words, calls, reasoning, thought, noted = [], {}, [], [], ""
         for e in stream:
             if e.get("error"):
                 raise self.broken(e)
+            note = DOING.get((e.get("ossys_helper") or {}).get("doing"), "")
             for c in e.get("choices") or ():
                 d = c.get("delta") or {}
                 if d.get("content"):
+                    noted = ""     # (what is said takes the note away)
                     words.append(d["content"])
                     say(d["content"])
                 for t in d.get("tool_calls") or ():
@@ -756,7 +762,12 @@ class Provider:
                 # (Its reasoning is not shown, and goes back only with what its tools gave: OpenRouter and DeepSeek ask for that.)
                 reasoning += d.get("reasoning_details") or ()
                 thought.append(d.get("reasoning_content") or "")
+                if thought[-1] and not d.get("content"):
+                    note = "Thinking..."
                 end = c.get("finish_reason") or end
+            if note and note != noted:
+                noted = note
+                self.tell(note)
             if u := e.get("usage"):
                 used = u.get("total_tokens") or (u.get("prompt_tokens") or 0) + (u.get("completion_tokens") or 0)
         if end is None:

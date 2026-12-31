@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ const (
 	messageMost = 2000
 	toolMost    = 100
 	pictureMost = 20
+	thinkMost   = 4096
 )
 
 type refusal struct {
@@ -53,6 +55,7 @@ type question struct {
 type message struct {
 	Role     string   `json:"role"` // system, user, assistant, tool
 	Text     string   `json:"text"`
+	Thought  string   `json:"thought"`  // what the assistant thought before its calls, as it was given
 	Pictures []string `json:"pictures"` // base64 of a JPEG or a PNG
 	Calls    []call   `json:"calls"`    // what the assistant asked for
 	Call     string   `json:"call"`     // of a tool's: which it answers
@@ -310,6 +313,9 @@ func sayable(body []byte) (*model, map[string]any, error) {
 			}
 			one["tool_calls"] = calls
 		}
+		if x.Thought != "" && x.Role == "assistant" {
+			one["thinking"] = x.Thought
+		}
 		if x.Role == "tool" {
 			one["tool_call_id"], one["tool_name"] = x.Call, x.Tool
 		}
@@ -319,9 +325,15 @@ func sayable(body []byte) (*model, map[string]any, error) {
 	if q.Most > 0 {
 		most = min(most, q.Most)
 	}
-	// (What does not fit is an error, never a conversation cut without a word; and it does not think aloud first, so that it begins to
-	// answer at once.)
-	ask := map[string]any{"model": m.Name, "messages": messages, "stream": true, "think": false, "truncate": false, "shift": false,
+	// (What does not fit is an error, never a conversation cut without a word; and it does not think first, so that it begins to answer at
+	// once. One that cannot help it thinks as little as it can, and what it thinks is not counted in the length asked for.)
+	think := m.think
+	if think == nil {
+		think = false
+	} else {
+		most = min(most+thinkMost, m.Context/2)
+	}
+	ask := map[string]any{"model": m.Name, "messages": messages, "stream": true, "think": think, "truncate": false, "shift": false,
 		"options": map[string]any{"num_ctx": m.Context, "num_predict": most}}
 	if len(q.Tools) > 0 {
 		tools := []any{}
@@ -336,10 +348,17 @@ func sayable(body []byte) (*model, map[string]any, error) {
 	return m, ask, nil
 }
 
+func pictures(ask map[string]any) bool {
+	return slices.ContainsFunc(ask["messages"].([]map[string]any), func(m map[string]any) bool { return m["images"] != nil })
+}
+
 func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*ending, error) {
 	m, ask, err := sayable(body)
 	if err != nil {
 		return nil, err
+	}
+	if len(j.turn) > 0 {
+		piece(map[string]string{"doing": "waiting"})
 	}
 	select {
 	case j.turn <- struct{}{}:
@@ -350,7 +369,21 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 	if !j.hasOllama() || !j.has(m) {
 		return nil, refusal{notHere, m.Title + " is not here: get it in " + helper.Name + ", under Models"}
 	}
-	at, err := j.engine.up(ctx, j.program(), j.folder("home"), j.folder("models"))
+	// (What it is started with, for a card that it barely fits: what is kept of the conversation in half the bytes, and, where it is loaded
+	// without the part for pictures, half a gigabyte of the card left free in place of one.)
+	set := []string{"OLLAMA_KV_CACHE_TYPE=q8_0"}
+	if m.words != nil && !pictures(ask) {
+		if ask["model"], err = j.forWords(m); err != nil {
+			return nil, err
+		}
+	}
+	if m.words == nil || !pictures(ask) {
+		set = append(set, "LLAMA_ARG_FIT_TARGET=512")
+	}
+	defer j.now(m, "")
+	began := j.begins(ctx, m, ask["model"].(string), piece)
+	defer began()
+	at, err := j.engine.up(ctx, j.program(), j.folder("home"), j.folder("models"), set...)
 	if err != nil {
 		return nil, err
 	}
@@ -365,10 +398,12 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 		return nil, errors.New("Ollama ended before it answered")
 	}
 	defer a.Body.Close()
+	began()
 	type said struct {
 		Message struct {
-			Content string `json:"content"`
-			Calls   []struct {
+			Thinking string `json:"thinking"`
+			Content  string `json:"content"`
+			Calls    []struct {
 				ID       string `json:"id"`
 				Function struct {
 					Name      string          `json:"name"`
@@ -396,8 +431,17 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 		if x.Error != "" || (a.StatusCode != http.StatusOK && len(line) > 0) {
 			return nil, trouble(m, x.Error)
 		}
-		if x.Message.Content != "" && !piece(map[string]string{"text": x.Message.Content}) {
-			return nil, errStopped
+		if x.Message.Thinking != "" { // (never as the answer: a word of its own)
+			j.now(m, "thinking")
+			if !piece(map[string]string{"thought": x.Message.Thinking}) {
+				return nil, errStopped
+			}
+		}
+		if x.Message.Content != "" {
+			j.now(m, "answering")
+			if !piece(map[string]string{"text": x.Message.Content}) {
+				return nil, errStopped
+			}
 		}
 		if len(x.Message.Calls) > 0 {
 			calls := []call{}
@@ -435,6 +479,47 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 			return nil, errors.New("Ollama ended in the middle of the answer")
 		}
 	}
+}
+
+// now is what is being done with a question, for the tab: "" for nothing.
+func (j *Job) now(m *model, doing string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.doing = nil; doing != "" {
+		j.doing = &doings{m.Name, doing}
+	}
+}
+
+// begins says what is done until the answer begins: Ollama is started, the model `as` that name is loaded (minutes, for a large one), the
+// question is read. What it gives ends that, and is called before anything else is said.
+func (j *Job) begins(ctx context.Context, m *model, as string, piece func(any) bool) func() {
+	before, l := j.engine.loadings(), j.engine.loaded(ctx)
+	if l != nil && l.as == as {
+		before--
+	}
+	ctx, stop := context.WithCancel(ctx)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		for last := ""; last != "reading" && ctx.Err() == nil; {
+			now := "reading"
+			if j.engine.loadings() == before {
+				if now = "loading"; j.engine.at() == "" {
+					now = "starting"
+				}
+			}
+			if now != last {
+				last = now
+				j.now(m, now)
+				piece(map[string]string{"doing": now})
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
+	return func() { stop(); <-over }
 }
 
 // trouble puts Ollama's error in words of this app's, with its own where they may help. (They are of the model and the computer: it

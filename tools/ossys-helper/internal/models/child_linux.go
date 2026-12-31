@@ -43,6 +43,15 @@ func (c *child) end() {
 	}()
 }
 
+// memory is how much main memory this computer has, 0 if it does not say.
+func memory() int64 {
+	var s syscall.Sysinfo_t
+	if syscall.Sysinfo(&s) != nil {
+		return 0
+	}
+	return int64(s.Totalram) * int64(s.Unit)
+}
+
 func room(folder string) (int64, error) {
 	var s syscall.Statfs_t
 	if err := syscall.Statfs(folder, &s); err != nil {

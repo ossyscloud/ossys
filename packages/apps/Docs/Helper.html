@@ -35,26 +35,52 @@ Angus is to use. Such programs often trust whatever connects from this computer.
 </ul>
 <p>Every program you run in OSSys can then reach what you tick.</p>
 
+<h2 id="list">Allow only some addresses</h2>
+<p>As it comes, the app lets OSSys reach every address on the internet. To allow only some, open its <b>Network</b> tab, add them under
+<b>Allowed addresses</b>, and tick <b>Only these addresses</b>. An empty list allows nothing.</p>
+<table>
+<tr><th>Entry</th><th>What it allows</th></tr>
+<tr><td><code>www.bbc.co.uk</code></td><td>that name alone</td></tr>
+<tr><td><code>*.bbc.co.uk</code></td><td>every name under it, but not <code>bbc.co.uk</code> itself</td></tr>
+<tr><td><code>www.example.com:443</code></td><td>that name, on one port</td></tr>
+<tr><td><code>192.0.2.7</code>, <code>192.0.2.0/24</code></td><td>an address in numbers, or a range of them</td></tr>
+</table>
+<p>A web address pasted whole counts as its host: the app sees which computer a connection goes to, not which page. Be careful with a
+<code>*</code> at the end: <code>www.google*</code> also allows <code>www.google.example.com</code>, which could be anyone's.</p>
+<p>What was refused is listed below, with a button to allow it. Your home network and this computer stay closed unless you tick them, whatever is on the list.</p>
+<p><b>While the list is on</b>, OSSys's programs in this browser use no other way out, even if the app is closed: not the site's relay, and not the
+browser. To lift that, turn the list off in the app, or press <b>Forget</b> in Configure &#9656; Network. Logging out of OSSys lifts it too.</p>
+<p><b>What the list does not hold:</b></p>
+<ul>
+<li>What the browser fetches itself: pages in Browse (those in WebDog are held), npm's downloads, Mail and Chat, Angus's model on the internet, and
+OSSys's own files and storage.</li>
+<li>Other sites at the same address. One address in numbers often serves many sites, and a program that knows this could reach them.</li>
+<li>What goes through a WireGuard tunnel. The app sees only the tunnel's server, which must be on the list for the tunnel to work.</li>
+</ul>
+
 <h2 id="models">Language models on this computer</h2>
 <p>The app's <b>Models</b> tab is off until you turn it on. What you ask the models, and what they answer, stays on this computer.</p>
 <ol>
 <li>In the app, open <b>Models</b> and tick <b>Models is on</b>.</li>
 <li>Press <b>Get Ollama</b>. Ollama is the program that runs the models: 1.8 GB to download, 2.5 GB on the disc. The app keeps
 it in a folder of its own and installs nothing. If you have Ollama already, yours is left alone and not used.</li>
-<li>Press <b>Get</b> beside a model. The app says what each one needs. For a card of 4 GB take the smallest.</li>
+<li>Press <b>Get</b> beside a model. The app says what each one needs. For a card of 4 GB take Qwen3.5 2B, which fits whole.
+The app also says if this computer has too little memory, or too little room on the disc.</li>
 <li>In OSSys, open <b>Configure &#9656; Angus</b>, choose <b>OSSys Helper on this computer</b> and press <b>Pair</b>. The app asks
 you, even if it is paired for the network already.</li>
 <li>Choose the model, press <b>Test</b>, then <b>Save</b>.</li>
 </ol>
-<p>The first answer takes longer, as the model is read from the disc: up to a minute or more for the largest. It then stays in
-memory for five minutes after the last question. The tab shows how much of it is on the graphics card and how fast it wrote.</p>
+<p>The first answer takes longer, as the model is read from the disc: up to some minutes for the largest. Angus says what is
+being done meanwhile. The model then stays in memory for fifteen minutes after the last question; <b>Free the memory</b> ends that at once. The tab shows how much of it is on the graphics card and how fast it wrote.</p>
+<p>If the tab says that the graphics card had no room for part of a model, answers are slow. Close programs that use the card, such as games
+and other browsers, press <b>Free the memory</b> and ask again, or choose a smaller model. The two largest are made to lie mostly in main memory, and do not say this.</p>
 <p>You can stop a download and go on with it later. <b>Delete</b> removes a model or Ollama from the disc.</p>
 <p>If the app is not running, Angus and <code>ask</code> say so. They never ask a model on the internet instead.</p>
 <p>While Ollama runs, other programs on this computer can use it too, or delete its models: it has no password. Websites cannot.</p>
 
 <h2>What the app shows and keeps</h2>
 <p>Its Network tab shows how much was sent and received, the connections open now, and those it refused. That list is
-never written to the disc. The Models tab counts questions, and never shows or keeps their words. The app keeps its settings and the sites you paired. It sends no reports and looks for no
+never written to the disc. The Models tab counts questions, and never shows or keeps their words. The app keeps its settings, your list of addresses and the sites you paired. It sends no reports and looks for no
 updates.</p>
 
 <h2>Stop it</h2>
@@ -73,6 +99,8 @@ settings with the button at the left of the address, allow it, and pair again.</
 press <b>Let a site ask</b>.</dd>
 <dt>Network or Models is off in OSSys Helper, or OSSys Helper is paused</dt>
 <dd>Turn it on in the app.</dd>
+<dt>OSSys Helper allows only the addresses on its list, and is not there</dt>
+<dd>Start the app and turn its Network on, or lift the list (see <a href="#list">Allow only some addresses</a>).</dd>
 </dl>
 </body>
 </html>

@@ -40,6 +40,12 @@ type Job struct {
 	last    *rate
 	looked  time.Time
 	loaded  *loaded
+	doing   *doings
+}
+
+type doings struct {
+	Model string `json:"model"`
+	What  string `json:"what"` // starting, loading, reading (the question), thinking, answering
 }
 
 // task is the one thing being fetched, unpacked or deleted.
@@ -127,6 +133,12 @@ func (j *Job) Press(button, name string) error {
 	if !j.on {
 		return errors.New("turn Models on first")
 	}
+	if button == "free" {
+		if j.doing == nil { // (Ollama ends, and is started again by the next question)
+			go j.engine.down()
+		}
+		return nil
+	}
 	if j.task != nil {
 		return errors.New("wait until what is being done here has ended, or stop it")
 	}
@@ -185,12 +197,21 @@ func (j *Job) at(t *task, doing string, done, of int64) {
 
 const spare = 1 << 30 // left free on the disc, whatever is fetched
 
+// free is how much of the disc is, where the folder is or will be.
+func (j *Job) free() (n int64, err error) {
+	at := j.store
+	for n, err = room(at); err != nil && filepath.Dir(at) != at; n, err = room(at) {
+		at = filepath.Dir(at)
+	}
+	return n, err
+}
+
 func (j *Job) space(need int64) error {
 	if err := os.MkdirAll(j.folder("coming"), 0o700); err != nil {
 		return err
 	}
-	free, err := room(j.store)
-	if err == nil && free < need+spare {
+	free, err := j.free()
+	if err == nil && free < need+spare { // (the tab says so before the button is pressed; it may have become so since)
 		return fmt.Errorf("it needs %.1f GB of the disc with some to spare, and %.1f GB are free", float64(need+spare)/1e9, float64(free)/1e9)
 	}
 	return err
@@ -268,17 +289,21 @@ func (j *Job) deleteOllama(_ context.Context, t *task) error {
 
 func (j *Job) coming(b blob) string { return filepath.Join(j.folder("coming"), b.hash()) }
 
+// lacks is how many bytes of a model have not come.
+func (j *Job) lacks(m *model) (n int64) {
+	for _, f := range m.files {
+		if size(j.blobAt(f)) != f.Size && size(j.coming(f)) != f.Size {
+			n += f.Size - size(j.coming(f)+".part")
+		}
+	}
+	return n
+}
+
 func (j *Job) getModel(ctx context.Context, t *task, m *model) error {
 	if j.has(m) {
 		return nil
 	}
-	need := int64(0)
-	for _, f := range m.files {
-		if size(j.blobAt(f)) != f.Size && size(j.coming(f)) != f.Size {
-			need += f.Size - size(j.coming(f)+".part")
-		}
-	}
-	if err := j.space(need); err != nil {
+	if err := j.space(j.lacks(m)); err != nil {
 		return err
 	}
 	done := int64(0)
@@ -320,7 +345,11 @@ func (j *Job) deleteModel(t *task, m *model) error {
 			}
 		}
 	}
-	errs := []error{patient(func() error { return errors.Join(os.RemoveAll(j.manifestAt(m)), os.RemoveAll(j.otherAt(m))) })}
+	w := *m
+	w.Name += wordsTag
+	errs := []error{patient(func() error {
+		return errors.Join(os.RemoveAll(j.manifestAt(m)), os.RemoveAll(j.otherAt(m)), os.RemoveAll(j.manifestAt(&w)), os.RemoveAll(j.otherAt(&w)))
+	})}
 	for _, f := range m.files {
 		for _, p := range []string{j.blobAt(f), j.coming(f), j.coming(f) + ".part"} {
 			if !kept[f.Digest] {
@@ -343,16 +372,26 @@ func (j *Job) deleteModel(t *task, m *model) error {
 
 type shown struct {
 	*model
-	Here bool  `json:"here"`
-	Part int64 `json:"part"` // bytes of it that have come, where it is not all here
+	Here  bool  `json:"here"`
+	Part  int64 `json:"part"`  // bytes of it that have come, where it is not all here
+	Room  int64 `json:"room"`  // of the disc, that the rest takes with some to spare
+	Tight bool  `json:"tight"` // this computer has less main memory than it needs
+}
+
+// tight: a computer sold as having so much says a little less, as some is kept for the graphics or by the system: an eighth is let go.
+func (m *model) tight(memory int64) bool {
+	return memory > 0 && memory < int64(m.Main)<<30/8*7
 }
 
 // State is what its tab shows. Of what was asked: how many, and how fast the last went.
 func (j *Job) State() any {
-	list := []shown{}
+	list, memory := []shown{}, memory()
 	for i := range offered {
 		m := &offered[i]
-		s := shown{model: m, Here: j.has(m)}
+		s := shown{model: m, Here: j.has(m), Tight: m.tight(memory)}
+		if !s.Here {
+			s.Room = j.lacks(m) + spare
+		}
 		for _, f := range m.files {
 			if !s.Here {
 				s.Part += max(size(j.blobAt(f)), size(j.coming(f)), size(j.coming(f)+".part"))
@@ -360,7 +399,7 @@ func (j *Job) State() any {
 		}
 		list = append(list, s)
 	}
-	free, _ := room(j.store)
+	free, _ := j.free()
 	part := size(filepath.Join(j.folder("coming"), filepath.Base(ours.url)) + ".part")
 	here, runs := j.hasOllama(), j.engine.at() != ""
 	j.mu.Lock()
@@ -387,8 +426,8 @@ func (j *Job) State() any {
 		t = &copy
 	}
 	return map[string]any{
-		"since": since, "down": j.down.Load(), "up": j.up.Load(), "folder": j.store, "free": free, "task": t, "problem": j.problem,
-		"ollama": map[string]any{"version": ours.version, "size": ours.size, "unpacked": ours.unpacked, "here": here, "part": part, "offered": ours.url != "", "runs": runs},
-		"models": list, "loaded": j.loaded, "asked": j.asked, "answering": len(j.turn) > 0, "last": j.last,
+		"since": since, "down": j.down.Load(), "up": j.up.Load(), "folder": j.store, "free": free, "memory": memory, "task": t, "problem": j.problem,
+		"ollama": map[string]any{"version": ours.version, "size": ours.size, "unpacked": ours.unpacked, "here": here, "part": part, "room": ours.size - part + ours.unpacked + spare, "offered": ours.url != "", "runs": runs},
+		"models": list, "loaded": j.loaded, "asked": j.asked, "doing": j.doing, "last": j.last,
 	}
 }

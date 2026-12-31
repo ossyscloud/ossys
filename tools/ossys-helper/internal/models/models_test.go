@@ -39,6 +39,14 @@ func TestMain(m *testing.M) {
 		case bytes.Contains(body, []byte("too much")):
 			w.WriteHeader(400)
 			say(`{"error":"request (9 tokens) exceeds the available context size (5 tokens), try increasing it"}`)
+		case bytes.Contains(body, []byte("aloud")):
+			say(`{"message":{"content":"","thinking":"hm"}}`)
+			say(`{"message":{"content":"yes"},"done":true,"done_reason":"stop"}`)
+		case bytes.Contains(body, []byte("slowly")): // (as one that is loaded first)
+			time.Sleep(500 * time.Millisecond)
+			fmt.Fprintln(os.Stderr, `level=INFO msg="llama-server started in 0.50 seconds"`)
+			time.Sleep(500 * time.Millisecond)
+			say(`{"message":{"content":"yes"},"done":true,"done_reason":"stop"}`)
 		case bytes.Contains(body, []byte("for ever")):
 			say(`{"message":{"content":"on"}}`)
 			<-r.Context().Done()
@@ -144,11 +152,25 @@ func TestAnswers(t *testing.T) {
 	}
 	p.send(opModels, 1, "")
 	hear(opListed, 1, `"qwen3.5:4b"`)
+	// A model that is not loaded says so, then that it reads the question; what one thinks is no part of the answer.
+	p.send(opAsk, 20, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"slowly"}]}`)
+	for _, w := range []string{`{"doing":"starting"}`, `{"doing":"loading"}`, `{"doing":"reading"}`, `{"text":"yes"}`} {
+		hear(opPiece, 20, w)
+	}
+	hear(opDone, 20, `"stop"`)
+	load := func(id uint32) { t.Helper(); hear(opPiece, id, "loading") } // (the stand-in never says that it holds one)
+	p.send(opAsk, 21, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"aloud"}]}`)
+	load(21)
+	for _, w := range []string{`{"thought":"hm"}`, `{"text":"yes"}`} {
+		hear(opPiece, 21, w)
+	}
+	hear(opDone, 21, `"stop"`)
 	// In two pieces. What Ollama is asked is made here: nothing cut without a word, no thinking, no other field.
 	p.send(opAsk, 2, "\x01"+`{"model":"qwen3.5:4b","messages":[{"role":"user",`)
 	p.send(opAsk, 2, "\x00"+`"text":"hello"}],"tools":[{"name":"look","description":"d","parameters":{}}]}`)
+	load(2)
 	_, _, text := p.recv()
-	for _, w := range []string{`\"truncate\":false`, `\"think\":false`, `\"content\":\"hello\"`, `\"num_ctx\":16384`, `\"num_predict\":8192`} {
+	for _, w := range []string{`\"truncate\":false`, `\"think\":false`, `\"content\":\"hello\"`, `\"model\":\"qwen3.5:4b-words\"`, `\"num_ctx\":16384`, `\"num_predict\":8192`} {
 		if !strings.Contains(text, strings.ReplaceAll(w, `\"`, `\\\"`)) && !strings.Contains(text, w) {
 			t.Errorf("%s is not asked: %s", w, text)
 		}
@@ -156,15 +178,21 @@ func TestAnswers(t *testing.T) {
 	hear(opPiece, 2, `{"calls":[{"id":"c","name":"look","arguments":{"at":"x"}}]}`)
 	hear(opDone, 2, `{"end":"calls","read":7,"wrote":5}`)
 	p.send(opAsk, 3, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"too much"}]}`)
+	load(3)
 	hear(opFailed, 3, "\x03\x00")
 	// One at a time, so many waiting; stopped by a word.
 	endless := "\x00" + `{"model":"qwen3.5:4b","messages":[{"role":"user","text":"for ever"}]}`
 	p.send(opAsk, 4, endless)
-	hear(opPiece, 4, "on")
+	load(4)
+	hear(opPiece, 4, `{"text":"on"}`)
 	for id := uint32(5); id < 9; id++ {
 		p.send(opAsk, id, endless)
 	}
-	hear(opFailed, 8, "\x02\x00")
+	for n := 0; n < 4; n++ { // (in any order)
+		if op, id, text := p.recv(); (id < 8 && text != `{"doing":"waiting"}`) || (id == 8 && (op != opFailed || !strings.HasPrefix(text, "\x02\x00"))) {
+			t.Fatalf("%x %d %s", op, id, text)
+		}
+	}
 	for id := uint32(7); id > 3; id-- { // (the waiting first, so that none begins)
 		p.send(opStop, id, "")
 		hear(opDone, id, `"stopped"`)
@@ -178,7 +206,8 @@ func TestAnswers(t *testing.T) {
 	ended := filepath.Join(j.folder("home"), "ended")
 	os.Remove(ended)
 	p.send(opAsk, 10, endless)
-	hear(opPiece, 10, "on")
+	load(10)
+	hear(opPiece, 10, `{"text":"on"}`)
 	p.c.Close()
 	for wait := 0; ; wait++ {
 		if _, err := os.Stat(ended); err == nil {
@@ -190,7 +219,7 @@ func TestAnswers(t *testing.T) {
 	}
 	port, _ := j.engine.ports()
 	c := j.engine.child
-	if !j.Uses(port) || j.asked != 1 {
+	if !j.Uses(port) || j.asked != 3 {
 		t.Error("its port, or the count")
 	}
 	j.Stop()
@@ -201,6 +230,9 @@ func TestAnswers(t *testing.T) {
 	}
 	if j.Uses(port) || j.Uses(0) {
 		t.Error("a port of nobody's")
+	}
+	if j.space(1<<60) == nil || j.space(0) != nil {
+		t.Error("the room on the disc")
 	}
 	// Deleted: with the last model everything beside it.
 	j.Start()
@@ -230,6 +262,14 @@ func TestRefused(t *testing.T) {
 		if ask(q) == nil {
 			t.Errorf("taken: %s", q)
 		}
+	}
+	// One that cannot but think is told to do so as little as it can, with room for it beside the length asked for; its thoughts go back.
+	_, asked, err := sayable([]byte(`{"model":"gpt-oss:120b","most":100,"messages":[{"role":"user","text":"x"},{"role":"assistant","thought":"hm","calls":[{"id":"1","name":"a","arguments":{}}]}]}`))
+	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":"low"`) || !strings.Contains(string(text), `"num_predict":4196`) || !strings.Contains(string(text), `"thinking":"hm"`) {
+		t.Errorf("%v %s", err, text)
+	}
+	if m := find("gpt-oss:120b"); !m.tight(64<<30) || m.tight(125<<30) || m.tight(0) {
+		t.Error("which computers are too small for it")
 	}
 	env := strings.Join(quiet([]string{"PATH=/bin", "OLLAMA_DEBUG=2", "ollama_host=0.0.0.0", "LLAMA_ARG_X=1", "https_proxy=http://p", "NO_PROXY=*", "HOME=/u"}, "/h", "/m"), "\n") + "\n"
 	for _, gone := range []string{"DEBUG=2", "0.0.0.0", "LLAMA_ARG_X", "http://p\n", "NO_PROXY", "/u\n"} {

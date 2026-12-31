@@ -312,13 +312,14 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
   let said = "";
   let app: ReturnType<typeof spawn> | undefined;
   const folder = mkdtempSync(join(tmpdir(), "ossys-helper-"));
-  await expect(async () => {
+  const start = () => expect(async () => {
     app?.kill();
     said = "";
     app = spawn(program, ["--folder", folder], { stdio: ["pipe", "pipe", "ignore"] });
     app.stdout!.on("data", (d) => { said += String(d); });
     await expect.poll(() => said, { timeout: 1000 }).toContain("listens on");
   }).toPass({ timeout: 90_000 });
+  await start();
   try {
     const desk = async () => {
       await page.goto("/");
@@ -338,16 +339,25 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
     app!.stdin!.write("yes\n");
     await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
     await pane.locator('button[data-name="test"]').click();
-    await expect(pane).toContainText("Now: Using OSSys Helper 0.2.0 on this computer.", { timeout: 20_000 });
+    await expect(pane).toContainText("Now: Using OSSys Helper 0.2.1 on this computer.", { timeout: 20_000 });
     // (What this browser keeps has no token to be read in it.)
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/helper.{0,40}[\w-]{43}/i);
     run = await desk();
-    expect(await run("netstatus")).toContain("Using OSSys Helper 0.2.0 on this computer.");
+    expect(await run("netstatus")).toContain("Using OSSys Helper 0.2.1 on this computer.");
     // This computer is not reached until it is ticked in the app.
     expect(await run("nc -w 3 127.0.0.1 9 </dev/null; echo status=$?")).toMatch(/status=[1-9]/);
     app!.stdin!.write('{"do":"state"}\n');
     await expect.poll(() => said).toContain('"refused":[{"to":"127.0.0.1:9"');
+    // Its list of allowed addresses is on, and the app is closed: still nothing goes another way, after a reload too, until it is forgotten.
+    app!.stdin!.write('{"do":"only","job":"network","on":true}\n');
+    await expect.poll(async () => run("netstatus")).toContain("It allows only the addresses on its list.");
+    app!.kill();
+    run = await desk();
+    expect(await run("netstatus")).toContain("OSSys Helper allows only the addresses on its list, and is not there");
+    expect(await run("host example.com; echo status=$?")).toMatch(/status=[1-9]/);
+    await start();
     await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+    await expect(pane).toContainText("Forget lifts that", { timeout: 60_000 });
     await pane.locator('button[data-name="helper-forget"]').click({ timeout: 60_000 });
     await expect(pane).toContainText("Forgotten, here and in OSSys Helper", { timeout: 20_000 });
     await expect.poll(() => { app!.stdin!.write('{"do":"state"}\n'); return said; }, { timeout: 10_000 }).toContain('"sites":[]');
