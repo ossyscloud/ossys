@@ -208,7 +208,7 @@ k.set("helper", "", "small:4b", 100, b"")`)).toBe("not-paired\nnot-paired True F
     expect(app.jobs).toEqual(["network", "models"]);
     app.answer = (q) => ((q.messages as { text: string }[]).at(-1)!.text.includes("too much") ? [[0x93, "\x03\0too long"]]
       : (q.messages as { role: string }[]).at(-1)!.role === "user" && q.tools ? [[0x91, { text: "Let me look." }], [0x91, { calls: [{ id: "c1", name: "look", arguments: { at: "x" } }] }], [0x92, { end: "calls", read: 7, wrote: 5 }]]
-      : [[0x91, { text: "It is " }], [0x91, { text: "blue." }], [0x92, { end: "stop", read: 7, wrote: 5 }]]);
+      : [[0x91, { doing: "loading" }], [0x91, { thought: "A cat. " }], [0x91, { text: "It is " }], [0x91, { text: "blue." }], [0x92, { end: "stop", read: 7, wrote: 5 }]]);
     // Angus: the model's tools, its pictures, and what it is told of them, in the app's words.
     expect(await python(ANGUS, `${ask}
 import talking
@@ -220,10 +220,11 @@ class Acts:
     def do(self, n, g): print(n, g); return "a cat", False
     def over(self): return ""
     def sending(self, who): print("to", who)
-r = a.converse(a.Provider(asker, asker.status()), [{"role": "user", "text": "What is there?", "files": [{"path": "/home/p.png", "pictures": [{"data": "/9j/", "width": 9, "height": 9}]}]}], lambda t: None, stop, Acts())
+p = a.Provider(asker, asker.status()); p.tell = print
+r = a.converse(p, [{"role": "user", "text": "What is there?", "files": [{"path": "/home/p.png", "pictures": [{"data": "/9j/", "width": 9, "height": 9}]}]}], lambda t: None, stop, Acts())
 print(json.dumps([r["text"], r["end"], r["used"]]))
 ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small:4b): what you write and show does not leave it.", " to OSSys Helper on this computer None True",
-      'look {"at":"x"}', "to OSSys Helper on this computer", '["Let me look.\\n\\nIt is blue.", "stop", 24]', '["", "failed", 0, 0, "That is too long for this model."]', ""].join("\n"));
+      'look {"at":"x"}', "to OSSys Helper on this computer", "Loading the model into memory. This can take some minutes...", "Thinking...", '["Let me look.\\n\\nIt is blue.", "stop", 24]', '["", "failed", 0, 0, "That is too long for this model."]', ""].join("\n"));
     const [first, second] = app.asked as { messages: Record<string, unknown>[]; tools: unknown[]; model: string }[];
     expect(first).toMatchObject({ model: "small:4b", tools: [{ name: "look", description: "Looks", parameters: { type: "object" } }] });
     expect(first!.messages.at(-1)).toMatchObject({ role: "user", pictures: ["/9j/"] });

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,11 @@ type page struct {
 }
 
 func open(t *testing.T) *page {
+	p, _ := openJob(t)
+	return p
+}
+
+func openJob(t *testing.T) (*page, *Job) {
 	j := New("test", func(port int) bool { return port == 1 })
 	j.SetTick(computerTick, true)
 	j.Start()
@@ -99,7 +105,7 @@ func open(t *testing.T) *page {
 	if op, _, _ := p.recv(); op != opWelcome {
 		t.Fatal("no WELCOME")
 	}
-	return p
+	return p, j
 }
 
 func (p *page) send(op byte, id uint32, payload []byte) {
@@ -182,5 +188,117 @@ func TestBurstHeld(t *testing.T) {
 		if op, _, d := p.recv(); op != opRData || int(binary.LittleEndian.Uint16(d[7:])) != i {
 			t.Fatalf("datagram %d: %x", i, op)
 		}
+	}
+}
+
+// What is on the user's list, and what is not: names, numbers and ports.
+func TestList(t *testing.T) {
+	for _, x := range []struct{ entry, kept, yes, no string }{
+		{"www.example.com", "www.example.com", "www.example.com WWW.Example.COM. www.example.com:22", "example.com a.www.example.com www.example.com.evil.test 192.0.2.1"},
+		{"*.example.com", "*.example.com", "a.example.com a.b.example.com", "example.com aexample.com"},
+		{"www.example*", "www.example*", "www.example.com www.example.co.uk www.example.evil.test", "example.com"},
+		{"https://user@www.example.com/*", "www.example.com", "www.example.com", "other.example.com"},
+		{" Www.Example.com.:443 ", "www.example.com:443", "www.example.com:443 www.example.com", "www.example.com:80"},
+		{"b\u00fccher.example", "b\u00fccher.example", "xn--bcher-kva.example B\u00dcCHER.example", "bucher.example"},
+		{"*.xn--bcher-kva.example", "*.b\u00fccher.example", "a.b\u00fccher.example a.xn--bcher-kva.example", "a.example"},
+		{"192.0.2.0/24", "192.0.2.0/24", "192.0.2.7 192.0.2.7:22 ::ffff:192.0.2.7", "192.0.3.7 a.example"},
+		{"192.0.2.9:443", "192.0.2.9:443", "192.0.2.9:443", "192.0.2.9:80 192.0.2.8:443"},
+		{"192.0.2.*", "192.0.2.*", "192.0.2.7", "192.0.20.7"},
+		{"[2001:db9::1]:443", "[2001:db9::1]:443", "[2001:db9::1]:443", "[2001:db9::2]:443"},
+		{"2001:db9::/32", "2001:db9::/32", "2001:db9:1::1", "2001:dba::1"},
+		{"*", "*", "a.example 192.0.2.7 2001:db9::1", ""},
+	} {
+		e, err := readEntry(x.entry)
+		if err != nil || e.text != x.kept {
+			t.Errorf("%s is read as %q, %v", x.entry, e.text, err)
+			continue
+		}
+		var l list
+		l.set(true, []string{e.text})
+		ask := func(s string) error {
+			host, port := s, 0
+			if h, p, err := net.SplitHostPort(s); err == nil {
+				host = h
+				port, _ = net.LookupPort("tcp", p)
+			}
+			if ip, err := netip.ParseAddr(host); err == nil {
+				if (l.name(host, port) == nil) != (l.number(ip, port, "") == nil) {
+					t.Errorf("%s: as a name and as a number differ", s)
+				}
+				return l.number(ip, port, "")
+			}
+			return l.name(host, port)
+		}
+		for _, s := range strings.Fields(x.yes) {
+			if ask(s) != nil {
+				t.Errorf("%s does not cover %s", x.entry, s)
+			}
+		}
+		for _, s := range strings.Fields(x.no) {
+			if ask(s) == nil {
+				t.Errorf("%s covers %s", x.entry, s)
+			}
+		}
+	}
+	for _, s := range []string{"", "a b", "https://", "a:b:c", "a.example:0", "a.example:99999", "192.0.2.0/33", "a?b", "."} {
+		if e, err := readEntry(s); err == nil {
+			t.Errorf("%q was taken, as %q", s, e.text)
+		}
+	}
+	for s, notes := range map[string]int{"www.google*": 1, "*google.com": 1, "*.google.com": 1, "www.google.com": 0, "www.google.com/*": 0, "*": 1, "10.0.0.1": 1} {
+		if e, _ := readEntry(s); len(e.notes) != notes {
+			t.Errorf("%s: %q", s, e.notes)
+		}
+	}
+	// A number is allowed once an allowed name was found to be it, for that name's ports, until the name is off the list. None is with the
+	// list empty, and all are with the choice off.
+	var l list
+	ip := netip.MustParseAddr("192.0.2.7")
+	l.set(true, []string{"a.example:443"})
+	l.found("A.example", []netip.Addr{ip})
+	if l.number(ip, 443, "") != nil || l.number(ip, 80, "") == nil || l.number(ip.Next(), 443, "") == nil {
+		t.Error("the number of an allowed name")
+	}
+	l.set(true, nil)
+	if l.number(ip, 443, "") == nil || l.name("a.example", 0) == nil {
+		t.Error("an empty list allows something")
+	}
+	l.set(false, nil)
+	if l.number(ip, 80, "") != nil || l.name("b.example", 0) != nil {
+		t.Error("the choice is off")
+	}
+}
+
+// The list changed while a connection is open: OSSys is told, and the connection ends.
+func TestListChanged(t *testing.T) {
+	l, _ := net.Listen("tcp4", "127.0.0.1:0")
+	defer l.Close()
+	p, j := openJob(t)
+	at := l.Addr().(*net.TCPAddr)
+	p.send(opOpenTCP, 1, append(u16(at.Port), 4, 127, 0, 0, 1))
+	if op, _, _ := p.recv(); op != opOpened {
+		t.Fatal("not opened")
+	}
+	j.SetList(true, []string{"127.0.0.1:" + itoa(at.Port)})
+	if op, _, on := p.recv(); op != opList || on[0] != 1 {
+		t.Fatal("OSSys was not told")
+	}
+	j.SetList(true, []string{"a.example"})
+	if op, id, why := p.recv(); op != opClosed || id != 1 || binary.LittleEndian.Uint16(why) != denied {
+		t.Fatalf("%x %d %v", op, id, why)
+	}
+	p.send(opOpenTCP, 2, append(u16(at.Port), 4, 127, 0, 0, 1))
+	if op, _, why := p.recv(); op != 0x8f || binary.LittleEndian.Uint16(why) != denied {
+		t.Fatal("opened to what is not on the list")
+	}
+	// (An entry does not open what the policy refuses.)
+	j.SetTick(computerTick, false)
+	j.SetList(true, []string{"127.0.0.1"})
+	p.send(opOpenTCP, 3, append(u16(at.Port), 4, 127, 0, 0, 1))
+	if op, _, _ := p.recv(); op != 0x8f {
+		t.Fatal("an entry opened this computer")
+	}
+	if s := j.State().(map[string]any); len(s["refused"].([]refusal)) != 2 || s["refused"].([]refusal)[1].Host != "127.0.0.1" {
+		t.Error("what was refused is not shown")
 	}
 }

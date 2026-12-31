@@ -134,6 +134,14 @@ Both have stream number 0. CHALLENGE may come once, within the 5 seconds for HEL
 to a program whose PROOF is wrong. Every job of OSSys Helper's begins so (CHALLENGE, HELLO), whatever its own protocol;
 ERROR before WELCOME is also how it says that the job is off or paused, or that the site may not use it (`denied`).
 
+Since 0.2.1 OSSys Helper may have a list of allowed addresses. Its WELCOME has `"list": true` or `false`, and as that changes it sends, with stream number 0:
+
+| Op | Name | Payload |
+| --- | --- | --- |
+| 0x8D | LIST | 1 byte: 1, the list is on; 0, it is off |
+
+What is not on the list is `denied`, a name in RESOLVE too. While the list is on OSSys uses no other relay, nor the browser, in the app's place, though the app be away.
+
 ## Error codes
 
 | Code | Name | Becomes, in POSIX |

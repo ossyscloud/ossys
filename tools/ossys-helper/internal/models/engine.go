@@ -26,12 +26,14 @@ type engine struct {
 
 	mu     sync.Mutex
 	child  *child
+	set    string // what it was started with beside what it always is
 	port   int
 	runner int // the port of the part of it that holds the model, another program of Ollama's
+	loads  int // how many times that part has said that a model is loaded
 }
 
 // quiet is the environment it gets: this app's, without what would set Ollama otherwise, and with what shuts it in.
-func quiet(have []string, home, models string) (out []string) {
+func quiet(have []string, home, models string, more ...string) (out []string) {
 	for _, v := range have {
 		name, _, _ := strings.Cut(v, "=")
 		name = strings.ToUpper(name)
@@ -42,7 +44,7 @@ func quiet(have []string, home, models string) (out []string) {
 			out = append(out, v)
 		}
 	}
-	return append(out,
+	return append(append(out, more...),
 		"OLLAMA_HOST=127.0.0.1:0", // (a port that is free, which it then says)
 		"OLLAMA_MODELS="+models, "HOME="+home, "USERPROFILE="+home,
 		"OLLAMA_NO_CLOUD=1",
@@ -51,22 +53,27 @@ func quiet(have []string, home, models string) (out []string) {
 		"HTTP_PROXY=http://127.0.0.1:0", "HTTPS_PROXY=http://127.0.0.1:0",
 		// Nothing said to a model is written down (it is not as shipped; the user's own settings are not to change that).
 		"OLLAMA_DEBUG=0", "OLLAMA_DEBUG_LOG_REQUESTS=0", "OLLAMA_NOHISTORY=1",
-		"LLAMA_ARG_ENDPOINT_SLOTS=0", // (where the part that holds the model would show what it is answering)
-		"OLLAMA_NOPRUNE=1", "OLLAMA_NUM_PARALLEL=1", "OLLAMA_MAX_LOADED_MODELS=1", "OLLAMA_MAX_QUEUE=4", "OLLAMA_KEEP_ALIVE=5m")
+		"LLAMA_ARG_ENDPOINT_SLOTS=0",                                                                                             // (where the part that holds the model would show what it is answering)
+		"OLLAMA_NOPRUNE=1", "OLLAMA_NUM_PARALLEL=1", "OLLAMA_MAX_LOADED_MODELS=1", "OLLAMA_MAX_QUEUE=4", "OLLAMA_KEEP_ALIVE=15m", // (what it has read of a conversation goes with it)
+		// How long a model may be read from the disc without a sign of getting on (5 minutes, if not said): the largest, from a slow disc.
+		"OLLAMA_LOAD_TIMEOUT=30m")
 }
 
 var (
 	listens = regexp.MustCompile(`Listening on 127\.0\.0\.1:(\d+) `)
 	holds   = regexp.MustCompile(`starting llama-server.* --port (\d+)`)
+	started = []byte("llama-server started in ")
 )
 
-// up starts it if it does not run, and gives the address it answers at.
-func (e *engine) up(ctx context.Context, program, home, models string) (string, error) {
+// up starts it if it does not run, or runs set otherwise, and gives the address it answers at.
+func (e *engine) up(ctx context.Context, program, home, models string, more ...string) (string, error) {
 	e.starting.Lock()
 	defer e.starting.Unlock()
-	if at := e.at(); at != "" {
+	set := strings.Join(more, " ")
+	if at := e.at(); at != "" && e.set == set {
 		return at, nil
 	}
+	e.set = set
 	<-e.down() // (what it had started, if it ended by itself and anything is left)
 	for _, d := range []string{home, models} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -75,7 +82,7 @@ func (e *engine) up(ctx context.Context, program, home, models string) (string, 
 	}
 	cmd := exec.Command(program, "serve")
 	cmd.Dir = home
-	cmd.Env = quiet(os.Environ(), home, models)
+	cmd.Env = quiet(os.Environ(), home, models, more...)
 	r, w, err := os.Pipe()
 	if err != nil {
 		return "", err
@@ -131,7 +138,7 @@ func (e *engine) at() string {
 	}
 }
 
-// listen reads what it logs, for two numbers. Up to where it listens (so before any question) its last words are held, to say why it
+// listen reads what it logs, for two numbers and for when a model is loaded. Up to where it listens (so before any question) its last words are held, to say why it
 // did not start; after that nothing is kept.
 func (e *engine) listen(r *os.File, c *child, found chan<- int, last *bytes.Buffer) {
 	defer r.Close()
@@ -157,6 +164,10 @@ func (e *engine) listen(r *os.File, c *child, found chan<- int, last *bytes.Buff
 				e.runner = port
 			}
 			e.mu.Unlock()
+		} else if bytes.Contains(line, started) {
+			e.mu.Lock()
+			e.loads++
+			e.mu.Unlock()
 		} else if !up {
 			if last.Len() > 600 {
 				last.Reset()
@@ -174,6 +185,12 @@ func (e *engine) ports() (int, int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.port, e.runner
+}
+
+func (e *engine) loadings() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.loads
 }
 
 // down ends it; what it is answering breaks off. The channel closes once it has gone.
@@ -199,6 +216,7 @@ type loaded struct {
 	Size   int64  `json:"size"`
 	OnCard int64  `json:"card"`
 	Until  int64  `json:"until"`
+	as     string // the name it is loaded by
 }
 
 func (e *engine) loaded(ctx context.Context) *loaded {
@@ -226,8 +244,8 @@ func (e *engine) loaded(ctx context.Context) *loaded {
 		return nil
 	}
 	for _, m := range said.Models {
-		if find(m.Name) != nil {
-			return &loaded{m.Name, m.Size, m.SizeVRAM, m.Expires.Unix()}
+		if name := strings.TrimSuffix(m.Name, wordsTag); find(name) != nil {
+			return &loaded{name, m.Size, m.SizeVRAM, m.Expires.Unix(), m.Name}
 		}
 	}
 	return nil
@@ -251,6 +269,23 @@ func (j *Job) manifestAt(m *model) string {
 func (j *Job) otherAt(m *model) string {
 	name, tag, _ := strings.Cut(m.Name, ":")
 	return filepath.Join(j.store, "models", "manifests-v2", "ollama.com", "library", name, tag)
+}
+
+// wordsTag ends the name by which a model is loaded without the part that looks at pictures. That part takes 0.7 to 0.9 GB of the card,
+// and Ollama keeps another gigabyte free beside it, so it is loaded only for a question with a picture in it. The files are the same.
+const wordsTag = "-words"
+
+// forWords puts the list of files for that in its place, and says by which name the model is asked.
+func (j *Job) forWords(m *model) (string, error) {
+	w := *m
+	w.Name += wordsTag
+	if err := os.RemoveAll(j.otherAt(&w)); err != nil {
+		return "", err
+	}
+	if text, err := os.ReadFile(j.manifestAt(&w)); err == nil && bytes.Equal(text, m.words) {
+		return w.Name, nil
+	}
+	return w.Name, os.WriteFile(j.manifestAt(&w), m.words, 0o600)
 }
 
 func (j *Job) hasOllama() bool {

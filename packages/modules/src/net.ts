@@ -43,7 +43,8 @@
 // OSSys Helper, the app on the user's own computer (ADR 0199), is a second relay beside the first once this browser is
 // paired with it (net-helper.ts, loaded only then, or for ossys:helper): network.first says which of the two is tried first
 // ("This computer", as shipped, or "The site": the site's relay, or the one the user named). It is never waited for long
-// (`Relay.soon`): a connection it does not take at once goes the other way, and the next finds it if it has started.
+// (`Relay.soon`): a connection it does not take at once goes the other way, and the next finds it if it has started. Unless the
+// app has said that it lets only the addresses on the user's list through (`Net.listed`, kept with the pairing): then it is by the app or not at all.
 import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetEchoReply, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopConsent, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
@@ -72,6 +73,8 @@ const NAME_TTL_MS = 60_000;
 const NO_NAME_TTL_MS = 10_000;
 /** How long an ICMP socket waits for each echo reply. */
 const ICMP_TIMEOUT_MS = 10_000;
+
+const LISTED = "OSSys Helper allows only the addresses on its list, and is not there: start it on this computer and turn its Network on, or forget it in Configure > Network";
 
 /** A relay address that may be used: ws:// only to this machine (a remote relay must be wss://). */
 export function checkRelayAddress(url: string): string | null {
@@ -163,6 +166,19 @@ export class Net {
   relay: Relay | null = null;
   /** OSSys Helper on this computer, once this browser is paired with it. */
   helper: Relay | null = null;
+  #listed = false;
+  /** Whether what programs send goes by OSSys Helper or not at all, as it has a list of allowed addresses: no other relay, nor the browser in a relay's place. */
+  get listed(): boolean { return this.#listed; }
+  set listed(on: boolean) {
+    if (this.#listed === on) return;
+    this.#listed = on;
+    this.#names.clear();
+    if (!on) return;
+    // (What was open another way ends.)
+    this.relay?.close();
+    this.relay = null;
+    for (const ws of [...this.webSockets.keys()]) if (ws.carriedBy === "browser") ws.cut();
+  }
   /** Its models (net-helper.ts), for net-model.ts. */
   helperModels?: ModelNet["helperModels"];
   useHelper(config: RelayConfig | null): void {
@@ -295,12 +311,25 @@ export class Net {
    * which it is, so OSSys Helper is tried now even if it was not there a moment ago.
    */
   async transport(asked = false): Promise<Result<Transport, NetError>> {
+    const before = this.#listed, t = await this.#choose(asked);
+    // (OSSys Helper said meanwhile that it has a list: what was chosen without knowing is not used.)
+    return this.#listed && !before ? this.#choose(asked) : t;
+  }
+  async #choose(asked: boolean): Promise<Result<Transport, NetError>> {
     this.refresh();
     const { mode } = this.config;
     if (mode === "Off") { this.say("networking is off (Configure > Network)"); return err("network-down"); }
     if (!this.#port) return err("network-down");
-    if (mode === "Browser only") return ok(this.browser!);
     const { helper } = this;
+    if (this.#listed) {
+      // (There is no other way: one being tried is waited for, as the browser may be asking the user about it.)
+      if (helper && ((await helper.soon(asked)).ok || (await helper.connect()).ok)) return ok(helper);
+      this.say(`refused: ${LISTED}`);
+      return err("network-down");
+    }
+    // (Whether it has a list is asked of it even where something else comes first: waited for once, then in the background.)
+    if (helper && !helper.ready && (this.config.siteFirst || mode === "Browser only")) { await helper.soon(asked); if (this.#listed) return this.#choose(asked); }
+    if (mode === "Browser only") return ok(this.browser!);
     if (helper && !this.config.siteFirst && (await helper.soon(asked)).ok) return ok(helper);
     if (this.relay) {
       const up = await this.relay.connect();
@@ -320,7 +349,8 @@ export class Net {
   /** A relay on the user's own computer, for what only that reaches (net-model.ts): OSSys Helper, else ossys-netd; never the site's. */
   async nearRelay(): Promise<Relay | null> {
     this.refresh();
-    if (this.config.mode === "Off" || this.config.mode === "Browser only") return null;
+    if (this.config.mode === "Off" || (this.config.mode === "Browser only" && !this.#listed)) return null;
+    if (this.#listed) { const t = await this.transport(); return t.ok ? (t.value as Relay) : null; }
     const theirs = async () => (this.relay && (await this.relay.connect()).ok && !this.relay.site ? this.relay : null);
     const helper = async () => (this.helper && (await this.helper.soon()).ok ? this.helper : null);
     // (One the user named goes on doing what it did; the site's never does it.)
@@ -338,13 +368,14 @@ export class Net {
     if (!t.ok) {
       const message = mode === "Off" ? "Networking is off. Choose another mode in Configure > Network."
         : !this.#port ? "There is no network here."
+          : this.#listed ? `${LISTED}.${helper?.problem ? ` (${helper.problem}.)` : ""}`
           : `Relay only, and the relay cannot be used: ${why || ERROR_TEXT[t.error]}. ${this.relay?.site ? "This is the site's relay." : "Start ossys-netd, or check the address and token in Configure > Network."}${beside}`;
       return { ...base, transport: "none", message };
     }
     if (t.value.kind === "relay") {
       const r = t.value as Relay;
       const said = { ...base, transport: "relay" as const, relay: shownAddress(r.url), relayName: r.name, features: r.features };
-      if (r === helper) return { ...said, message: `Using ${r.name || "OSSys Helper"} on this computer.` };
+      if (r === helper) return { ...said, message: `Using ${r.name || "OSSys Helper"} on this computer.${this.#listed ? " It allows only the addresses on its list." : ""}` };
       return { ...said, message: (r.site ? `Using the site's relay (${r.name || "ossys-netd"}) at ${relay}, by this account's tickets.` : `Using ${r.name || "the relay"} at ${relay}.`) + beside };
     }
     const lead = mode === "Browser only" ? "Browser only" : `No relay at ${relay}${why ? ` (${why})` : ""}, so the browser alone`;
@@ -428,7 +459,7 @@ export class Net {
     if (this.#change !== change || (ip && this.tunnel?.routes(unmap(ip)))) return err("network-unreachable");
     if (!t.ok) return t;
     if (t.value.kind === "relay" && t.value.icmp) return t.value.echo(host, ip ? unmap(ip) : null, sequence, size, timeoutMs);
-    if (this.config.mode === "Relay only") return err<NetError>("not-supported");
+    if (this.config.mode === "Relay only" || this.#listed) return err<NetError>("not-supported");
     return this.browser!.echo(host, ip, sequence, size, timeoutMs);
   }
 
@@ -493,7 +524,7 @@ export class Net {
     }
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
     this.refresh();
-    if (this.config.mode === "Automatic" && this.#port && !headers.length && this.#browserMay(u)) {
+    if (this.config.mode === "Automatic" && !this.#listed && this.#port && !headers.length && this.#browserMay(u)) {
       const first = await this.#openOn(null, u, protocols, headers, deadline, caller, { to, tunnel });
       if (first.ok || first.error === "intr" || first.error === "timed-out" || first.error === "too-many") return first;
       const t = await this.transport();
@@ -510,7 +541,7 @@ export class Net {
       relay = t.value as Relay;
       if (!relay.websockets) {
         this.say(`the relay ${relay.name || "in use"} does not open WebSockets (an older ossys-netd?)`);
-        if (this.config.mode === "Relay only" || headers.length) return err("not-supported");
+        if (this.config.mode === "Relay only" || this.#listed || headers.length) return err("not-supported");
         relay = null;
       }
     }
@@ -1151,7 +1182,7 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.19.0", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.20.0", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0", "ossys:model/local@0.6.0", "ossys:helper/pairing@0.2.0"], grantOnly: ["ossys:model/local@0.6.0", "ossys:helper/pairing@0.2.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },

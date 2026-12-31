@@ -64,7 +64,7 @@ const json = (f: Frame) => JSON.parse(text.decode(f.payload)) as Record<string, 
 
 interface Call { id: string; type?: string; function: { name: string; arguments: string } }
 interface Part { type: string; text?: string; image_url?: { url: string } }
-interface Said { role: string; content?: string | Part[] | null; tool_calls?: Call[]; tool_call_id?: string }
+interface Said { role: string; content?: string | Part[] | null; tool_calls?: Call[]; tool_call_id?: string; reasoning_content?: string }
 interface Asked { model: string; messages: Said[]; stream?: boolean; tools?: { function: { name: string; description?: string; parameters: unknown } }[]; max_completion_tokens?: number; max_tokens?: number }
 
 /** A question in OpenAI's format, in the app's words. Throws where it is not one. */
@@ -80,7 +80,7 @@ export function question(a: Asked): unknown {
     const calls = (m.tool_calls ?? []).map((c) => { names.set(c.id, c.function.name); return { id: c.id, name: c.function.name, arguments: JSON.parse(c.function.arguments || "{}") as unknown }; });
     return {
       role: m.role, text: parts.filter((p) => p.type === "text").map((p) => p.text).join("\n\n"),
-      ...(pictures.length ? { pictures } : {}), ...(calls.length ? { calls } : {}),
+      ...(pictures.length ? { pictures } : {}), ...(calls.length ? { calls } : {}), ...(m.reasoning_content ? { thought: m.reasoning_content } : {}),
       ...(m.role === "tool" ? { call: m.tool_call_id ?? "", tool: names.get(m.tool_call_id ?? "") ?? "" } : {}),
     };
   });
@@ -90,16 +90,18 @@ export function question(a: Asked): unknown {
 
 const failed = (code: string, message: string) => ({ error: { type: "ossys_helper", code, message } });
 
-/** What comes of a question, in OpenAI's format: each event of a stream as it comes. The last has a `finish_reason`, or is an error. */
-async function* events(l: Line<Frame>): AsyncGenerator<{ choices?: { delta: { content?: string; tool_calls?: (Call & { index: number })[] }; finish_reason: string | null }[]; usage?: object; error?: object }> {
+/** What comes of a question, in OpenAI's format: each event of a stream as it comes. The last has a `finish_reason`, or is an error. What the
+ *  model thinks is DeepSeek's `reasoning_content`, never `content`; `ossys_helper` says what is done meanwhile ("loading" the model, "reading" the question). */
+async function* events(l: Line<Frame>): AsyncGenerator<{ choices?: { delta: { content?: string; reasoning_content?: string; tool_calls?: (Call & { index: number })[] }; finish_reason: string | null }[]; usage?: object; error?: object; ossys_helper?: { doing: string } }> {
   let calls = 0;
   for (;;) {
     const f = await l.next();
     if (!f) { yield failed("lost", "the connection to OSSys Helper was lost"); return; }
     if (f.op === ASK.PIECE) {
-      const p = json(f) as { text?: string; calls?: { id: string; name: string; arguments: unknown }[] };
+      const p = json(f) as { text?: string; thought?: string; doing?: string; calls?: { id: string; name: string; arguments: unknown }[] };
       const tools = (p.calls ?? []).map((c) => ({ index: calls++, id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments) } }));
-      yield { choices: [{ delta: { ...(p.text ? { content: p.text } : {}), ...(tools.length ? { tool_calls: tools } : {}) }, finish_reason: null }] };
+      if (p.doing) { yield { choices: [], ossys_helper: { doing: p.doing } }; continue; }
+      yield { choices: [{ delta: { ...(p.thought ? { reasoning_content: p.thought } : {}), ...(p.text ? { content: p.text } : {}), ...(tools.length ? { tool_calls: tools } : {}) }, finish_reason: null }] };
     } else if (f.op === ASK.DONE) {
       const d = json(f) as { end?: string; read?: number; wrote?: number }, read = Number(d.read) || 0, wrote = Number(d.wrote) || 0;
       yield { choices: [{ delta: {}, finish_reason: d.end === "calls" ? "tool_calls" : d.end === "length" ? "length" : "stop" }], usage: { prompt_tokens: read, completion_tokens: wrote, total_tokens: read + wrote } };
@@ -199,7 +201,8 @@ export function models(port: NetPort | undefined, needs: HelperModelsNeeds) {
         const tools: Call[] = [];
         for await (const e of all) {
           if (e.error) return reply(503, { error: e.error });
-          const c = e.choices![0]!;
+          const c = e.choices?.[0];
+          if (!c) continue;
           content += c.delta.content ?? "";
           for (const { id, type, function: f } of c.delta.tool_calls ?? []) tools.push({ id, type, function: f });
           end = c.finish_reason;

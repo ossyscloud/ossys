@@ -9,7 +9,7 @@ import { WINDOW, type DatagramConn, type DatagramEvents, type Endpoint, type Str
 export const OP = {
   HELLO: 0x01, OPEN_TCP: 0x02, OPEN_UDP: 0x03, DATA: 0x04, CLOSE: 0x05, SHUTDOWN: 0x06, CREDIT: 0x07, RESOLVE: 0x08, ECHO: 0x09,
   OPEN_WS: 0x0a, WS_CLOSE: 0x0b, CHALLENGE: 0x0c,
-  WELCOME: 0x81, OPENED: 0x82, R_DATA: 0x84, CLOSED: 0x85, EOF: 0x86, R_CREDIT: 0x87, RESOLVED: 0x88, ECHOED: 0x89, WS_OPENED: 0x8a, WS_CLOSED: 0x8b, PROOF: 0x8c, ERROR: 0x8f,
+  WELCOME: 0x81, OPENED: 0x82, R_DATA: 0x84, CLOSED: 0x85, EOF: 0x86, R_CREDIT: 0x87, RESOLVED: 0x88, ECHOED: 0x89, WS_OPENED: 0x8a, WS_CLOSED: 0x8b, PROOF: 0x8c, LIST: 0x8d, ERROR: 0x8f,
 } as const;
 
 /** The largest payload a frame may carry. */
@@ -106,6 +106,8 @@ export interface HelperTerms {
   absent(): Promise<string>;
   /** What the app is asked before the token is sent, and whether its answer shows that it is the one paired with. */
   prove(): { ask: Uint8Array; check(answer: Uint8Array): Promise<boolean> };
+  /** The app says that it lets only the addresses on the user's list through, or that it no longer does: at each connection, and as it changes. */
+  listed(on: boolean): void;
 }
 
 export class Relay implements Transport {
@@ -263,10 +265,12 @@ export class Relay implements Transport {
         if (this.#state !== "ready") {
           if (op === OP.WELCOME) {
             try {
-              const w = JSON.parse(text.decode(payload)) as { version?: number; name?: string; features?: unknown };
+              const w = JSON.parse(text.decode(payload)) as { version?: number; name?: string; features?: unknown; list?: unknown };
               this.name = String(w.name ?? "");
               this.features = Array.isArray(w.features) ? w.features.map(String) : [];
               if (w.version !== 1) throw new Error(`version ${String(w.version)}`);
+              // (An app of before 0.2.1 has no list, and says nothing of one: what is kept stands.)
+              if (typeof w.list === "boolean") helper?.listed(w.list);
             } catch (e) {
               settle(err("network-down"), `the relay speaks another protocol (${e instanceof Error ? e.message : String(e)})`);
               ws.close();
@@ -294,6 +298,7 @@ export class Relay implements Transport {
         }
         // (Why the relay is about to end the connection: an account's day used up, or the site dropped it.)
         if (op === OP.ERROR && stream === 0) this.#said = text.decode(payload.subarray(2)).slice(0, 200);
+        if (op === OP.LIST && stream === 0 && payload.length) { helper?.listed(payload[0] === 1); return; }
         this.#frame(op, stream, payload);
       };
     });

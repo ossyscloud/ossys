@@ -7,9 +7,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"ossys-helper/internal/ws"
 )
@@ -35,6 +37,12 @@ type Job interface {
 	Stop()                      // turned off, or the app is ending; its connections have ended
 	Serve(connection *ws.Conn)  // one connection, until it ends
 	State() any                 // what its tab shows
+}
+
+// Lister is a job with a list of what it may do, which the user edits.
+type Lister interface {
+	SetList(only bool, entries []string)    // as kept or as the user changed it
+	ReadEntry(typed string) (string, error) // an entry as it is kept, or why it is none
 }
 
 // Tick is a choice of a job's, for its tab.
@@ -109,6 +117,9 @@ func New(version string, port, most int, system System, jobs ...Job) (*App, erro
 	for _, j := range jobs {
 		for _, t := range j.Ticks() {
 			j.SetTick(t.Name, a.kept.job(j.Name()).Ticks[t.Name])
+		}
+		if l, ok := j.(Lister); ok {
+			l.SetList(a.kept.job(j.Name()).Only, a.kept.job(j.Name()).List)
 		}
 		a.set(j)
 	}
@@ -190,6 +201,47 @@ func (a *App) Tick(name, tick string, on bool) error {
 	a.mu.Unlock()
 	j.SetTick(tick, on)
 	return err
+}
+
+const listMost = 1000
+
+// List changes a job's list: whether nothing else is allowed (`only`, nil: as it is), what is added to it (one entry, or several with spaces,
+// commas or new lines between), and what is taken away. Nothing is added unless all of it can be.
+func (a *App) List(name string, only *bool, add, remove string) error {
+	l, ok := a.job(name).(Lister)
+	if !ok {
+		return errors.New("there is no such list")
+	}
+	a.mu.Lock()
+	k, err := a.listed(l, name, only, add, remove)
+	a.mu.Unlock()
+	if k != nil { // (outside the lock: it speaks to pages)
+		l.SetList(k.Only, k.List)
+	}
+	return err
+}
+
+func (a *App) listed(l Lister, name string, only *bool, add, remove string) (*jobKept, error) {
+	k := a.kept.job(name)
+	if only != nil {
+		k.Only = *only
+	}
+	list := slices.DeleteFunc(slices.Clone(k.List), func(e string) bool { return e == remove })
+	for _, typed := range strings.FieldsFunc(add, func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == ';' }) {
+		e, err := l.ReadEntry(typed)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(list, e) {
+			list = append(list, e)
+		}
+	}
+	if len(list) > listMost {
+		return nil, errors.New("the list is full")
+	}
+	k.List = list
+	a.kept.Jobs[name] = k
+	return &k, a.keep()
 }
 
 // Pause stops every job until it is lifted, or the app is started again.

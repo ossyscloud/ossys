@@ -84,7 +84,8 @@ class Work(threading.Thread):
                     raise a.Stopped if self.halt.is_set() else a.Failure(f"The model could not be downloaded: {e.strerror or e}. What came was deleted.") from None
             local = isinstance(self.model, a.Inside)
             if local:
-                self.model.note, self.model.tell = "", self.tell
+                self.model.note = ""
+            self.model.tell = self.tell
             self.tell("Thinking...")
             result = self.answer()
             if local and self.model.note:

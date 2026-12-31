@@ -111,6 +111,7 @@ func (s *session) openWS(id uint32, p []byte) error {
 		return err
 	}
 	t := s.stream(id, "ws", shown(a.String(), port))
+	t.name = a.name
 	if err := s.add(id, t); err != nil {
 		return err
 	}
@@ -123,6 +124,10 @@ func (s *session) openWS(id uint32, p []byte) error {
 			return
 		}
 		if !t.have(c) {
+			return
+		}
+		if err := s.check(t.at.Addr(), port, t.name); err != nil {
+			s.failOpen(t, err)
 			return
 		}
 		c.SetDeadline(time.Now().Add(connectTimeout))

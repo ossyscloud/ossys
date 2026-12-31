@@ -491,7 +491,7 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await new Promise((r) => setTimeout(r, 1600));
     type("yes");
     expect(await outcome).toEqual({ ok: true, value: undefined });
-    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.2.0 on this computer." });
+    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.2.1 on this computer." });
     expect(host.logs.join("\n")).not.toMatch(/[\w-]{43}/);
     // (A retry finds the tick as it was left.)
     type('{"do":"tick","job":"network","name":"computer","on":false}');
@@ -546,6 +546,33 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await start(port, other);
     await expect.poll(() => api.statusAsync().then((x) => x.message)).toMatch(/Using fake-relay.*not in use/);
     await stop();
+    await start(port);
+    // Its user's list of allowed addresses: OSSys is told, and with the app away nothing goes by another way, whatever is chosen, until the app
+    // says that the list is off.
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe("Using OSSys Helper 0.2.1 on this computer.");
+    type('{"do":"list-add","job":"network","id":"127.0.0.1"}');
+    type('{"do":"only","job":"network","on":true}');
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toContain("allows only the addresses on its list");
+    await connected(echo);
+    expect(await api.resolveAsync("other.example", 4)).toEqual({ ok: false, error: "access" });
+    await stop();
+    await expect.poll(() => api.statusAsync().then((x) => x.transport)).toBe("none");
+    const heard = relay.received.length;
+    for (const more of [[], [["network.first", "The site"]], [["network.mode", "Relay only"]], [["network.mode", "Browser only"]]] as [string, string][][]) {
+      host.display.options = [["network.token", "sesame"], ...more];
+      expect(await (await open()).connectAsync({ ip: LOOP, port: echo }, false)).toEqual({ ok: false, error: "network-down" });
+      expect(await api.resolveAsync("other.example", 4)).toEqual({ ok: false, error: "name-unavailable" });
+      expect(await api.websocketOpenAsync("wss://other.example/", [], [], 5000)).toMatchObject({ ok: false });
+      expect((await api.statusAsync()).message).toContain("OSSys Helper allows only the addresses on its list, and is not there: start it");
+    }
+    expect(relay.received.length).toBe(heard);
+    host.display.options = [["network.token", "sesame"]];
+    await start(port);
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toContain("allows only the addresses on its list.");
+    type('{"do":"only","job":"network","on":false}');
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe("Using OSSys Helper 0.2.1 on this computer.");
+    await stop();
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toMatch(/Using fake-relay/);
     await start(port);
     expect(await helper.forgetAsync()).toEqual({ ok: true, value: undefined });
     await expect.poll(() => { type('{"do":"state"}'); return said; }).toContain('"sites":[]');
