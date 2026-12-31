@@ -19,6 +19,7 @@ Not yet released. This section is not shown on the public page.
 - On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
+- Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).

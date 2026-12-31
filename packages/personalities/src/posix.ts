@@ -2785,7 +2785,7 @@ export class Posix {
   /**
    * A tracer has come (ptrace.ts): every other thread is called to look, by a SIGSTOP of its own, which nothing else
    * sends one (SIGSTOP is the kernel's to act on) and none blocks. Asleep, or in a call to the kernel, it is woken; on
-   * a futex it looks 20 times a second (#catches). `first`: all of them, else those only that have not yet looked.
+   * a futex it is woken to look. `first`: all of them, else those only that have not yet looked.
    */
   #summon(first: boolean): void {
     const g = this.#group;
@@ -2794,7 +2794,10 @@ export class Posix {
     for (const slot of g.taken()) {
       if (slot === this.#slot) continue;
       if (first) g.post(slot, SIGSTOP);
-      if (g.pending(slot)[0] & bit(SIGSTOP)) any = true;
+      if (!(g.pending(slot)[0] & bit(SIGSTOP))) continue;
+      any = true;
+      const at = g.parked(slot);
+      if (at) Atomics.notify(new Int32Array(this.#memory.buffer), at >>> 2);
     }
     if (any) { Atomics.notify(this.#o.signals, SIGNAL_WORD); this.#o.process.wake(); }
   }
@@ -3211,7 +3214,7 @@ export class Posix {
       case REGION.WAIT: {
         const at = this.#regions.where(a, b, 4);
         if (at < 0 || (b & 3)) return at < 0 ? at : -E.INVAL;
-        const look = this.#catches() ? () => (this.#group ? this.#mayTake() !== 0 || this.#ownDue() : (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~this.#blocked) !== 0) : null;
+        const look = this.#catches() || this.#o.trace ? () => (this.#group ? this.#mayTake() !== 0 || this.#ownDue() : (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~this.#blocked) !== 0) : null;
         const r = futexWait(this.#regions.words()!, this.#o.meter ?? this.#o.signals, at, c, d < 0 ? Infinity : d, 50, look);
         return r === "look" ? -E.INTR : r;
       }
@@ -7933,6 +7936,7 @@ export class Posix {
     if (this.#clearTid) {
       const i32 = new Int32Array(this.#memory.buffer);
       Atomics.store(i32, this.#clearTid >>> 2, 0);
+      g.waking(this.#clearTid);
       Atomics.notify(i32, this.#clearTid >>> 2);
     }
     this.#o.process.endThread(this.#tid);
@@ -7960,6 +7964,7 @@ export class Posix {
           const was = Atomics.load(i32, at >>> 2);
           if ((was & 0x3fffffff) !== this.#tid) return;
           if (Atomics.compareExchange(i32, at >>> 2, was, (was & 0x80000000) | 0x40000000) !== was) continue;
+          this.#group?.waking(at);
           Atomics.notify(i32, at >>> 2, 1);
           return;
         }
@@ -8377,7 +8382,7 @@ export class Posix {
 
   /** Whether the process handles a signal this thread does not block: a futex wait then looks for one now and then. */
   #catches(): boolean {
-    if (this.#o.trace) return true; // (traced, its tracer sees every signal, handled or not; or a tracer may come)
+    if (this.#traced) return true; // (its tracer sees every signal, handled or not)
     for (const [sig, a] of this.#actions) if (sig <= 31 && a.handler !== SIG_DFL && a.handler !== SIG_IGN && !(this.#blocked & bit(sig))) return true;
     return false;
   }
@@ -8396,6 +8401,7 @@ export class Posix {
     const v = this.#view();
     const shared = this.#memory.buffer instanceof SharedArrayBuffer;
     const i32 = new Int32Array(this.#memory.buffer);
+    const wake = (n?: number) => { this.#group?.waking(uaddr); return Atomics.notify(i32, uaddr >>> 2, n); };
     let ms = Infinity;
     if (ts && (cmd === FUTEX.WAIT || cmd === FUTEX.WAIT_BITSET || cmd === FUTEX.LOCK_PI)) {
       const sec = v.getBigInt64(ts, true), nsec = v.getBigInt64(ts + 8, true);
@@ -8406,7 +8412,9 @@ export class Posix {
       else if (cmd === FUTEX.WAIT_BITSET) ms -= this.#uptime();
     }
     const meter = this.#o.meter ?? this.#o.signals;
-    const look = this.#catches() ? () => (this.#group ? this.#mayTake() !== 0 || this.#ownDue() : (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~this.#blocked) !== 0) : null;
+    const due = () => (this.#group ? this.#mayTake() !== 0 || this.#ownDue() : (Atomics.load(this.#o.signals, SIGNAL_WORD) & ~this.#blocked) !== 0);
+    const catches = this.#catches();
+    const look = catches || this.#o.trace ? due : null;
     const wait = (expect: number): number => {
       if (!shared) {
         if (Atomics.load(i32, uaddr >>> 2) !== expect) return -E.AGAIN;
@@ -8418,8 +8426,13 @@ export class Posix {
       // ones, which are frozen at their wait and wait again after the thaw. Never by the clock.)
       const g = this.#group;
       const frozen = g && this.#deferring && !this.#inHandler && !this.#ffiDepth && !this.#queued ? () => g.freezing() && (Atomics.load(this.#o.signals, SIGNAL_WORD) & RT_WAITING) !== 0 : null;
+      // (For a tracer that may come, the first thread looks as for a signal and calls the rest (#summon), which are woken
+      // for it; they look once a second themselves, for a program whose first thread has ended.)
+      const slice = catches || this.#tid === this.#o.pid ? 50 : 1000;
+      // (WebGPU's helper wakes words of the program's memory itself, uncounted.)
+      const woken = g && this.#o.webgpu === undefined ? () => g.woken(uaddr) : null;
       try {
-        const r = futexWait(i32, meter, uaddr, expect, Math.max(ms, 0), 50, look, frozen);
+        const r = futexWait(i32, meter, uaddr, expect, Math.max(ms, 0), slice, look, frozen, woken, due);
         return r === "look" ? -E.INTR : r;
       } finally {
         this.#group?.park(this.#slot, 0);
@@ -8427,15 +8440,15 @@ export class Posix {
     };
     switch (cmd) {
       case FUTEX.WAIT: case FUTEX.WAIT_BITSET: return wait(val);
-      case FUTEX.WAKE: case FUTEX.WAKE_BITSET: return shared ? Atomics.notify(i32, uaddr >>> 2, val >= 0 ? val : 0x7fffffff) : 0;
+      case FUTEX.WAKE: case FUTEX.WAKE_BITSET: return shared ? wake(val >= 0 ? val : 0x7fffffff) : 0;
       case FUTEX.CMP_REQUEUE: case FUTEX.REQUEUE:
         if (cmd === FUTEX.CMP_REQUEUE && Atomics.load(i32, uaddr >>> 2) !== val3) return -E.AGAIN;
         void uaddr2;
-        return shared ? Atomics.notify(i32, uaddr >>> 2) : 0;
+        return shared ? wake() : 0;
       case FUTEX.UNLOCK_PI:
         if ((Atomics.load(i32, uaddr >>> 2) & 0x3fffffff) !== this.#tid) return -E.PERM;
         Atomics.store(i32, uaddr >>> 2, 0);
-        if (shared) Atomics.notify(i32, uaddr >>> 2);
+        if (shared) wake();
         return 0;
       case FUTEX.LOCK_PI: case FUTEX.TRYLOCK_PI:
         for (;;) {
