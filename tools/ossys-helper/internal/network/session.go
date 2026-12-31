@@ -443,13 +443,13 @@ func (s *session) connections() (out []connection) {
 	return
 }
 
-// endPrivate ends what is open to the home network, which has just been unticked.
-func (s *session) endPrivate() {
+// endRefused ends what is open to where the policy no longer lets it go: something has just been unticked.
+func (s *session) endRefused() {
 	s.mu.Lock()
 	var gone []*stream
 	for _, t := range s.streams {
 		t.look.Lock()
-		if t.at.IsValid() && s.policy.private(t.at.Addr()) {
+		if t.at.IsValid() && s.policy.check(t.at.Addr(), int(t.at.Port())) != nil {
 			gone = append(gone, t)
 		}
 		t.look.Unlock()

@@ -138,6 +138,8 @@ class Talker:
             return "Angus is off: no model is chosen."
         if p == "inside":
             return "The model runs inside OSSys: what you write and show goes nowhere."
+        if p == "helper":
+            return f"The model runs in OSSys Helper on this computer ({self.settings['model'] or 'none chosen'}): what you write and show does not leave it."
         who = a.Provider(None, self.settings).who
         return f"What you write and show is sent to {who} ({self.settings['model'] or 'no model chosen'})."
 
@@ -150,7 +152,7 @@ class Talker:
         return "" if self.settings["provider"] in ("none", "inside") else f" to {a.Provider(None, self.settings).who}"
 
     def room(self):
-        most = actions.INSIDE_MOST if self.settings["provider"] == "inside" else actions.SHOWN_MOST
+        most = {"inside": actions.INSIDE_MOST, "helper": actions.HELPER_MOST}.get(self.settings["provider"], actions.SHOWN_MOST)
         return most - sum(map(actions.weight, self.showing))
 
     def giving(self):
@@ -159,8 +161,12 @@ class Talker:
 
     def left(self):
         """The tokens left of today's limit; None: there is none."""
-        limit = self.settings["daily_limit"]
-        return max(0, limit - self.used.today()) if limit and self.settings["provider"] != "inside" else None
+        limit = self.limit()
+        return max(0, limit - self.used.today()) if limit else None
+
+    def limit(self):
+        """The most tokens a day; 0: no limit, as with a model on this computer, which costs nothing."""
+        return 0 if self.settings["provider"] in ("inside", "helper") else self.settings["daily_limit"]
 
     def answers(self):
         """The model chosen, to ask what it takes."""
@@ -282,7 +288,7 @@ class Talker:
 
     def ready(self, go):
         """True if a question may be asked now; else the user is told, or asked, and `go` is done if they agree."""
-        limit = self.settings["daily_limit"]
+        limit = self.limit()
         # (The whole conversation goes with each question: a file shown to one model is not to reach another unseen.)
         who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else ""
         had = [m for m in self.talk.messages if m.get("files") and (to := self.talk.went_to(m)) and who not in to]
@@ -351,7 +357,7 @@ class Talker:
         else:
             model = a.Provider(self.asker, self.settings)
         self.why.pop(self.talk.name, None)
-        limit = self.settings["daily_limit"]
+        limit = self.limit()
         try:
             self.talk.asking(model.who)
         except OSError as e:
@@ -383,7 +389,7 @@ class Talker:
 
     def finish(self, work, result):
         """An answer's end: kept, counted, shown."""
-        if result["used"]:
+        if result["used"] and not getattr(work.model, "free", False):
             self.used.add(result["used"])
         if work.over:
             return self.status()

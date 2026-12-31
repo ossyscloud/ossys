@@ -23,17 +23,18 @@ const DefaultPort = 7678
 // Job is one thing the app does for OSSys. It takes its connections only from the app, which has made sure of the
 // site, its token, that the site may use this job and that the job is on.
 type Job interface {
-	Name() string              // in the settings, and in a pairing's list
-	Title() string             // its tab
-	Asks() string              // what a yes lets a site do: "... may <this>"
-	Path() string              // where its connections come, the version of its protocol last
-	Protocols() []int          // the versions of its protocol it speaks
-	Ticks() []Tick             // its own choices, each off as shipped
-	SetTick(string, bool)      // one of them, as kept or as the user changed it
-	Start()                    // turned on
-	Stop()                     // turned off, or the app is ending; its connections have ended
-	Serve(connection *ws.Conn) // one connection, until it ends
-	State() any                // what its tab shows
+	Name() string               // in the settings, and in a pairing's list
+	Title() string              // its tab
+	Asks() string               // what a yes lets a site do: "... may <this>"
+	Path() string               // where its connections come, the version of its protocol last
+	Protocols() []int           // the versions of its protocol it speaks
+	Ticks() []Tick              // its own choices, each off as shipped
+	SetTick(string, bool)       // one of them, as kept or as the user changed it
+	Press(string, string) error // a button of its own in its tab, and what it is about; its work is done in the background
+	Start()                     // turned on
+	Stop()                      // turned off, or the app is ending; its connections have ended
+	Serve(connection *ws.Conn)  // one connection, until it ends
+	State() any                 // what its tab shows
 }
 
 // Tick is a choice of a job's, for its tab.
@@ -46,6 +47,7 @@ type Tick struct {
 // System is what the app needs of the operating system.
 type System interface {
 	Folder() (string, error)  // where the settings go: the user's own folder
+	Store() (string, error)   // where large things go: the user's own, and never one that is copied to other computers
 	LoginStart() (bool, bool) // whether the app can be started when the user signs in to the computer, and whether it is
 	SetLoginStart(bool) error
 	Asked() // a site asks to pair: the window is to be seen, without taking what the user is typing

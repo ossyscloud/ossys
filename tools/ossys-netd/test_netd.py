@@ -56,7 +56,7 @@ class OtherRelay:
                 more += [a, args.pop(0)]
         kept = base64.b64encode(hashlib.sha256(TOKEN.encode()).digest()).decode()
         with open(os.path.join(self.dir.name, "settings.json"), "w") as f:
-            json.dump({"version": 1, "jobs": {"network": {"on": True, "ticks": {"home": "--no-private" not in self.args}}},
+            json.dump({"version": 1, "jobs": {"network": {"on": True, "ticks": dict.fromkeys(("home", "computer"), "--no-private" not in self.args)}},
                        "sites": [{"id": "test%d" % i, "origin": o, "browser": "a test", "hash": kept, "jobs": ["network"]}
                                  for i, o in enumerate(origins)]}, f)
         self.process = subprocess.Popen([RELAY, "--folder", self.dir.name, "--port", str(self.port)] + more,

@@ -29,7 +29,7 @@ import plan
 from ossys import localmodel
 
 HOME = "/home/.local/share/angus"
-NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "openrouter": "OpenRouter", "compatible": "the server", "inside": "the model inside OSSys"}
+NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "openrouter": "OpenRouter", "compatible": "the server", "inside": "the model inside OSSys", "helper": "OSSys Helper on this computer"}
 SYSTEM = ("You are Angus, the assistant of OSSys, an operating system that runs in a web browser. This is a conversation and nothing more: "
           "you cannot see the user's files, windows or settings, you cannot run commands, open programs, look anything up or change "
           "anything, and you must never say or suggest that you did or will. When asked to do such a thing, say that you cannot, and "
@@ -386,9 +386,23 @@ def unasked(code, who):
         "network-off": "Networking is off (Configure \u25b8 Network).",
         "too-large": "That is too much to send at once.",
         "timed-out": f"{who} did not answer in time.",
+        "not-paired": f"This browser is not paired with OSSys Helper for its models, so nothing was asked. Start OSSys Helper on this computer, and press Pair in {SETUP}.",
     }
     words = words.get(code, f"{who} could not be asked ({one_line(code)}).")
-    return Failure(words[:1].upper() + words[1:], again=code in ("unreachable", "timed-out"), setup=code in ("off", "no-key", "unreadable", "redirected"))
+    return Failure(words[:1].upper() + words[1:], again=code in ("unreachable", "timed-out"), setup=code in ("off", "no-key", "unreadable", "redirected", "not-paired"))
+
+
+def from_helper(codes, words, model):
+    """The Failure for what OSSys Helper says itself, or the Net module of it (net-helper-models.ts). Nothing else is ever asked in its place."""
+    if "absent" in codes:
+        return Failure(f"The model on this computer could not be asked: {words}. Nothing was sent anywhere else. Start OSSys Helper, see that its Models is on, and try again.")
+    if "not-here" in codes:
+        return Failure(f"OSSys Helper does not have the model '{one_line(model)}' ({words}). Get it in the app's window, under Models, or choose another in {SETUP}.", setup=True)
+    if "too-long" in codes:
+        return Failure("That is too long for this model.", long=True)
+    if "busy" in codes:
+        return Failure("The model on this computer is busy with other questions. Try again when they are done.")
+    return Failure(f"OSSys Helper could not answer: {words}.")
 
 
 def explain(status, body, who, model="", wait=0):
@@ -404,6 +418,8 @@ def explain(status, body, who, model="", wait=0):
     words = str(e.get("message") or "")
     low = words.lower()
     who = who[:1].upper() + who[1:]
+    if "ossys_helper" in codes:
+        return from_helper(codes, one_line(words, 300), model)
     if codes & NO_CREDIT or status == 402 or "credit balance" in low or "usage limits" in low:
         return Failure(f"{who} says there is no credit left, or that a spending limit set there was reached. Put that right on its website, then try again.")
     if "browser_not_allowed" in codes:
@@ -578,6 +594,7 @@ class Provider:
         if settings["provider"] == "compatible":
             self.who = urllib.parse.urlsplit(settings["address"]).netloc or self.who
         self.anthropic = settings["provider"] == "anthropic"
+        self.free = settings["provider"] == "helper"      # (on this computer: nothing of it is counted against the day's limit)
         self.name = (settings["provider"], settings["address"], self.model)
         self.how = self.LEARNT.get(self.name, 0)
 

@@ -1,4 +1,4 @@
-package ossys:model@0.5.0;
+package ossys:model@0.6.0;
 
 /// The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net
 /// module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it
@@ -20,6 +20,9 @@ interface types {
     compatible,
     /// The model that runs inside OSSys (/usr/bin/llama-talk). Nothing goes through this interface: `ask` answers `off`.
     inside,
+    /// A model that OSSys Helper, the app on the user's own computer, runs there (0.6, ADR 0201). No key and no address. It is asked in
+    /// OpenAI's format, and answers in it; what the app itself says is an error of the type "ossys_helper".
+    helper,
   }
 
   /// Why nothing was asked, or no answer came.
@@ -42,6 +45,8 @@ interface types {
     too-large,
     timed-out,
     intr,
+    /// This browser is not paired with OSSys Helper for its models (0.6).
+    not-paired,
   }
 
   /// What is set. Never the key.
@@ -181,4 +186,15 @@ interface asker {
   begin: func() -> request;
   /// The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5).
   models: func() -> result<reply, failure>;
+}
+
+/// For the command ask: /bin/ask alone (0.6, ADR 0201). The model of OSSys Helper on this computer, where that is the one set; never a
+/// provider on the internet, whatever is set, as any program may run ask.
+interface local {
+  use types.{failure, reply};
+
+  /// The name of the model set, where it is OSSys Helper's; else "".
+  model: func() -> string;
+  /// `asker.ask`, of that model alone: `off` where another provider is set.
+  ask: func(body: list<u8>) -> result<reply, failure>;
 }

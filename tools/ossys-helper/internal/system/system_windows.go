@@ -131,6 +131,7 @@ func New(folder string) *System {
 }
 
 func (s *System) Folder() (string, error) { return folder(s.folder, helper.Name) }
+func (s *System) Store() (string, error)  { return store(s.folder, helper.Name) }
 func (s *System) Listening(int)           {}
 
 func (s *System) Trouble(why string) {

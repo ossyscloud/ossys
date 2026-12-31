@@ -1,4 +1,4 @@
-package ossys:helper@0.1.0;
+package ossys:helper@0.2.0;
 
 /// OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's.
 /// Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token
@@ -24,4 +24,10 @@ interface pairing {
   cancel: func();
   /// Forgets the pairing here, and has the app forget it if it is running.
   forget: func() -> result<_, string>;
+  /// `pair` for one of the app's jobs: "network" (as `pair`), or "models", its language models (0.2, ADR 0201). Each is granted by
+  /// itself in the app: a yes to one is no yes to the other, and a second is added to the pairing there is.
+  pair-for: func(job: string) -> result<string, string>;
+  /// `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" `connected` and `message` are how the
+  /// last use of it went.
+  status-for: func(job: string) -> state;
 }

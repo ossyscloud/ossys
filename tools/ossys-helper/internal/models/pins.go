@@ -1,0 +1,121 @@
+package models
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"runtime"
+	"strings"
+)
+
+// What is fetched, and nothing else: one release of Ollama and a few models, each pinned here by its SHA-256. What comes
+// is checked against these, so that neither the address it came from nor what a name means there today is trusted.
+
+// pack is a release of Ollama for one system, as its makers publish it.
+type pack struct {
+	version, url, sha256 string
+	size, unpacked       int64 // bytes: to fetch, and on the disc
+	program              string
+}
+
+const release = "https://github.com/ollama/ollama/releases/download/v0.40.26/"
+
+// (The packages for AMD's ROCm and for MLX are separate, and not fetched. These hold NVIDIA's libraries, for older and newer
+// drivers, and 10 MB for Vulkan, which other cards go by.)
+var packs = map[string]pack{
+	"windows/amd64": {"0.40.26", release + "ollama-windows-amd64.zip", "29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891", 1812044673, 2451386241, "ollama.exe"},
+	"linux/amd64":   {"0.40.26", release + "ollama-linux-amd64.tar.zst", "af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d", 1757318934, 2759385354, "bin/ollama"},
+}
+
+var ours = packs[runtime.GOOS+"/"+runtime.GOARCH]
+
+// model is one of those offered. Its manifest, Ollama's list of its files, is kept whole in pinned/, and its files are fetched by
+// the digests in it.
+type model struct {
+	Name     string `json:"name"` // Ollama's
+	Title    string `json:"title"`
+	Maker    string `json:"maker"`
+	Licence  string `json:"licence"`
+	Good     string `json:"good"`  // what it is good for
+	Needs    string `json:"needs"` // of the computer
+	Context  int    `json:"context"`
+	Tools    bool   `json:"tools"`
+	Pictures bool   `json:"pictures"`
+	Size     int64  `json:"size"`
+
+	digest   string // SHA-256 of the manifest
+	manifest []byte
+	files    []blob
+}
+
+type blob struct {
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+//go:embed pinned
+var pinned embed.FS
+
+const apache = "Apache 2.0: anyone may use it, for any purpose"
+
+// The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for one of 4 GB. ADR 0201 has why these.
+var offered = read([]model{
+	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true,
+		Good:  "Quick on a card of 8 GB, which holds nearly all of it.",
+		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true,
+		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
+		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
+	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true,
+		Good:  "The small one: for a card of 4 GB, or for a computer without one.",
+		Needs: "a graphics card of 4 GB, or 8 GB of free main memory", digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
+})
+
+func read(list []model) []model {
+	for i := range list {
+		if err := list[i].open(); err != "" {
+			panic(list[i].Name + ": " + err)
+		}
+	}
+	return list
+}
+
+// open reads the pinned manifest; an answer other than "" is a fault in this program.
+func (m *model) open() string {
+	text, err := pinned.ReadFile("pinned/" + strings.ReplaceAll(m.Name, ":", "-") + ".json")
+	if err != nil {
+		return err.Error()
+	}
+	if sum := sha256.Sum256(text); hex.EncodeToString(sum[:]) != m.digest {
+		return "the manifest is not the one pinned"
+	}
+	var said struct {
+		Config blob   `json:"config"`
+		Layers []blob `json:"layers"`
+	}
+	if err := json.Unmarshal(text, &said); err != nil {
+		return err.Error()
+	}
+	m.manifest, m.files = text, append(said.Layers, said.Config)
+	for _, f := range m.files {
+		if hash, ok := strings.CutPrefix(f.Digest, "sha256:"); !ok || len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
+			return "a digest that is not one"
+		}
+		m.Size += f.Size
+	}
+	return ""
+}
+
+func (m *model) family() string { return strings.Split(m.Name, ":")[0] }
+
+func (b blob) hash() string { return strings.TrimPrefix(b.Digest, "sha256:") }
+
+func find(name string) *model {
+	for i := range offered {
+		if offered[i].Name == name {
+			return &offered[i]
+		}
+	}
+	return nil
+}

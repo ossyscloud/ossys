@@ -1,0 +1,394 @@
+// Package models is the job Models: language models on this computer, for OSSys. The work is Ollama's, a copy of it that this app
+// fetches at the user's word, runs for itself alone and ends with itself. OSSys is given three things: which models are here, which
+// is loaded, and answers to questions (session.go has the words). It cannot fetch, delete or change anything, and nothing of what
+// is asked or answered is shown here, kept or logged.
+package models
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"ossys-helper/internal/helper"
+	"ossys-helper/internal/ws"
+)
+
+// Job is the job, whether on or off.
+type Job struct {
+	version string
+	store   string
+	engine  engine
+	turn    chan struct{} // held by the question being answered: one at a time
+	down    atomic.Uint64 // from OSSys
+	up      atomic.Uint64 // to it
+
+	mu      sync.Mutex
+	on      bool
+	started time.Time
+	life    context.Context // ends as the job is turned off
+	end     context.CancelFunc
+	task    *task
+	problem string
+	asks    int // questions being answered, waiting, or on their way
+	asked   int
+	last    *rate
+	looked  time.Time
+	loaded  *loaded
+}
+
+// task is the one thing being fetched, unpacked or deleted.
+type task struct {
+	What  string `json:"what"` // "ollama", or a model's name
+	Doing string `json:"doing"`
+	Done  int64  `json:"done"`
+	Of    int64  `json:"of"`
+	stop  context.CancelFunc
+}
+
+// rate is how fast the last answer was, in tokens a second.
+type rate struct {
+	Model string  `json:"model"`
+	Read  float64 `json:"read"`
+	Wrote float64 `json:"wrote"`
+}
+
+// New makes the job, off. `store` is the folder it keeps Ollama and the models in.
+func New(version, store string) *Job {
+	return &Job{version: version, store: store, turn: make(chan struct{}, 1)}
+}
+
+func (j *Job) Name() string     { return "models" }
+func (j *Job) Title() string    { return "Models" }
+func (j *Job) Path() string     { return "/ossys-models/1" }
+func (j *Job) Protocols() []int { return []int{1} }
+func (j *Job) Asks() string {
+	return "ask questions of the language models you get in this app"
+}
+func (j *Job) Ticks() []helper.Tick { return nil }
+func (j *Job) SetTick(string, bool) {}
+
+func (j *Job) Start() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.on {
+		return
+	}
+	j.on, j.started, j.problem, j.asked, j.last = true, time.Now(), "", 0, nil
+	j.life, j.end = context.WithCancel(context.Background())
+	j.down.Store(0)
+	j.up.Store(0)
+}
+
+// Stop: Ollama ends, and a fetch stops (what has come of it stays, to go on from).
+func (j *Job) Stop() {
+	j.mu.Lock()
+	if j.on {
+		j.on = false
+		j.end()
+	}
+	j.loaded = nil
+	j.mu.Unlock()
+	j.engine.down()
+}
+
+// Uses says whether a port of this computer is one that Ollama listens on for this app: OSSys's programs never reach it.
+func (j *Job) Uses(port int) bool {
+	a, b := j.engine.ports()
+	return port != 0 && (port == a || port == b)
+}
+
+func (j *Job) Serve(c *ws.Conn) {
+	j.mu.Lock()
+	on, life := j.on, j.life
+	j.mu.Unlock()
+	if on {
+		newSession(j, c, life).run()
+	}
+}
+
+// ---- The buttons of its tab
+
+// Press is one of them: the user's own word, from the window alone.
+func (j *Job) Press(button, name string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if button == "stop" {
+		if j.task != nil {
+			j.task.stop()
+		}
+		return nil
+	}
+	if !j.on {
+		return errors.New("turn Models on first")
+	}
+	if j.task != nil {
+		return errors.New("wait until what is being done here has ended, or stop it")
+	}
+	m := find(name)
+	if m == nil && name != "ollama" {
+		return errors.New("there is no such model")
+	}
+	switch button {
+	case "get":
+		if ours.url == "" {
+			return errors.New("Ollama is not offered here for this kind of computer")
+		}
+		if m == nil {
+			j.begin("ollama", j.getOllama)
+		} else {
+			j.begin(name, func(ctx context.Context, t *task) error { return j.getModel(ctx, t, m) })
+		}
+	case "delete":
+		if m == nil {
+			j.begin("ollama", j.deleteOllama)
+		} else {
+			j.begin(name, func(_ context.Context, t *task) error { return j.deleteModel(t, m) })
+		}
+	default:
+		return errors.New("there is no such button")
+	}
+	return nil
+}
+
+// begin does a task in the background. Called with the lock.
+func (j *Job) begin(what string, do func(context.Context, *task) error) {
+	ctx, stop := context.WithCancel(j.life)
+	t := &task{What: what, stop: stop}
+	j.task, j.problem = t, ""
+	go func() {
+		defer stop()
+		err := do(ctx, t)
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.task = nil
+		if err != nil && !errors.Is(err, errStopped) {
+			title := "Ollama"
+			if m := find(what); m != nil {
+				title = m.Title
+			}
+			j.problem = title + ": " + strings.TrimSuffix(err.Error(), ".") + "."
+		}
+	}()
+}
+
+func (j *Job) at(t *task, doing string, done, of int64) {
+	j.mu.Lock()
+	t.Doing, t.Done, t.Of = doing, done, of
+	j.mu.Unlock()
+}
+
+const spare = 1 << 30 // left free on the disc, whatever is fetched
+
+func (j *Job) space(need int64) error {
+	if err := os.MkdirAll(j.folder("coming"), 0o700); err != nil {
+		return err
+	}
+	free, err := room(j.store)
+	if err == nil && free < need+spare {
+		return fmt.Errorf("it needs %.1f GB of the disc with some to spare, and %.1f GB are free", float64(need+spare)/1e9, float64(free)/1e9)
+	}
+	return err
+}
+
+func size(path string) int64 {
+	if info, err := os.Stat(path); err == nil {
+		return info.Size()
+	}
+	return 0
+}
+
+func (j *Job) getOllama(ctx context.Context, t *task) error {
+	if j.hasOllama() {
+		return nil
+	}
+	pack := filepath.Join(j.folder("coming"), filepath.Base(ours.url))
+	if err := j.space(ours.size - size(pack+".part") + ours.unpacked); err != nil {
+		return err
+	}
+	if size(pack) != ours.size { // (one there is whole and checked, from a time the app was closed as it unpacked)
+		if err := fetch(ctx, ours.url, pack, ours.size, ours.sha256, func(n int64) { j.at(t, "Fetching", n, ours.size) }); err != nil {
+			return err
+		}
+	}
+	coming := j.folder("coming-ollama")
+	if err := os.RemoveAll(coming); err != nil {
+		return err
+	}
+	err := unpack(pack, coming, ours.unpacked, func() bool { return ctx.Err() != nil }, func(n int64) { j.at(t, "Unpacking", n, ours.unpacked) })
+	if err == nil {
+		err = patient(func() error { return os.Rename(coming, j.folder("ollama-"+ours.version)) })
+	}
+	if err != nil {
+		os.RemoveAll(coming)
+		return err
+	}
+	os.Remove(pack)
+	for _, old := range j.releases() {
+		if old != j.folder("ollama-"+ours.version) {
+			os.RemoveAll(old)
+		}
+	}
+	return nil
+}
+
+// releases are the copies of Ollama here: this version's, and one an older version of the app fetched.
+func (j *Job) releases() []string {
+	all, _ := filepath.Glob(filepath.Join(j.store, "ollama-*"))
+	return all
+}
+
+// patient tries again for a while: on Windows a program just ended, or a scanner of viruses, may still hold a file.
+func patient(do func() error) (err error) {
+	for wait := 100 * time.Millisecond; wait < 7*time.Second; wait *= 2 {
+		if err = do(); err == nil {
+			return nil
+		}
+		time.Sleep(wait)
+	}
+	return err
+}
+
+func (j *Job) deleteOllama(_ context.Context, t *task) error {
+	j.at(t, "Deleting", 0, 0)
+	<-j.engine.down()
+	var errs []error
+	pack := filepath.Join(j.folder("coming"), filepath.Base(ours.url))
+	for _, p := range append(j.releases(), j.folder("coming-ollama"), j.folder("home"), pack, pack+".part") {
+		errs = append(errs, patient(func() error { return os.RemoveAll(p) }))
+	}
+	os.Remove(j.folder("coming")) // (if nothing is left in it)
+	return errors.Join(errs...)
+}
+
+func (j *Job) coming(b blob) string { return filepath.Join(j.folder("coming"), b.hash()) }
+
+func (j *Job) getModel(ctx context.Context, t *task, m *model) error {
+	if j.has(m) {
+		return nil
+	}
+	need := int64(0)
+	for _, f := range m.files {
+		if size(j.blobAt(f)) != f.Size && size(j.coming(f)) != f.Size {
+			need += f.Size - size(j.coming(f)+".part")
+		}
+	}
+	if err := j.space(need); err != nil {
+		return err
+	}
+	done := int64(0)
+	for _, f := range m.files {
+		if size(j.blobAt(f)) != f.Size && size(j.coming(f)) != f.Size {
+			err := fetch(ctx, "https://registry.ollama.ai/v2/library/"+m.family()+"/blobs/"+f.Digest, j.coming(f), f.Size, f.hash(), func(n int64) { j.at(t, "Fetching", done+n, m.Size) })
+			if err != nil {
+				return err
+			}
+		}
+		done += f.Size
+	}
+	for _, d := range []string{filepath.Dir(j.blobAt(m.files[0])), filepath.Dir(j.manifestAt(m))} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	for _, f := range m.files {
+		if size(j.coming(f)) == f.Size {
+			if err := patient(func() error { return os.Rename(j.coming(f), j.blobAt(f)) }); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.RemoveAll(j.otherAt(m)); err != nil {
+		return err
+	}
+	return os.WriteFile(j.manifestAt(m), m.manifest, 0o600)
+}
+
+func (j *Job) deleteModel(t *task, m *model) error {
+	j.at(t, "Deleting", 0, 0)
+	<-j.engine.down()
+	kept := map[string]bool{}
+	for i := range offered {
+		if o := &offered[i]; o != m && j.has(o) {
+			for _, f := range o.files {
+				kept[f.Digest] = true
+			}
+		}
+	}
+	errs := []error{patient(func() error { return errors.Join(os.RemoveAll(j.manifestAt(m)), os.RemoveAll(j.otherAt(m))) })}
+	for _, f := range m.files {
+		for _, p := range []string{j.blobAt(f), j.coming(f), j.coming(f) + ".part"} {
+			if !kept[f.Digest] {
+				errs = append(errs, patient(func() error { return os.RemoveAll(p) }))
+			}
+		}
+	}
+	// (With the last of them goes the folder: Ollama's own notes in it, and what another program may have had it make there.)
+	for i := range offered {
+		for _, f := range offered[i].files {
+			if _, err := os.Lstat(j.blobAt(f)); err == nil {
+				return errors.Join(errs...)
+			}
+		}
+	}
+	return errors.Join(append(errs, patient(func() error { return os.RemoveAll(j.folder("models")) }))...)
+}
+
+// ---- What its tab shows
+
+type shown struct {
+	*model
+	Here bool  `json:"here"`
+	Part int64 `json:"part"` // bytes of it that have come, where it is not all here
+}
+
+// State is what its tab shows. Of what was asked: how many, and how fast the last went.
+func (j *Job) State() any {
+	list := []shown{}
+	for i := range offered {
+		m := &offered[i]
+		s := shown{model: m, Here: j.has(m)}
+		for _, f := range m.files {
+			if !s.Here {
+				s.Part += max(size(j.blobAt(f)), size(j.coming(f)), size(j.coming(f)+".part"))
+			}
+		}
+		list = append(list, s)
+	}
+	free, _ := room(j.store)
+	part := size(filepath.Join(j.folder("coming"), filepath.Base(ours.url)) + ".part")
+	here, runs := j.hasOllama(), j.engine.at() != ""
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if runs && j.on && time.Since(j.looked) > 2*time.Second {
+		j.looked = time.Now()
+		go func() { // (never waited for: the window would stand still)
+			l := j.engine.loaded(context.Background())
+			j.mu.Lock()
+			j.loaded = l
+			j.mu.Unlock()
+		}()
+	}
+	if !runs {
+		j.loaded = nil
+	}
+	since := int64(0)
+	if j.on {
+		since = j.started.Unix()
+	}
+	var t *task
+	if j.task != nil {
+		copy := *j.task
+		t = &copy
+	}
+	return map[string]any{
+		"since": since, "down": j.down.Load(), "up": j.up.Load(), "folder": j.store, "free": free, "task": t, "problem": j.problem,
+		"ollama": map[string]any{"version": ours.version, "size": ours.size, "unpacked": ours.unpacked, "here": here, "part": part, "offered": ours.url != "", "runs": runs},
+		"models": list, "loaded": j.loaded, "asked": j.asked, "answering": len(j.turn) > 0, "last": j.last,
+	}
+}

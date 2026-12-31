@@ -1014,7 +1014,7 @@ export interface FsFilesystem extends Handle {
   root(): FsDescriptor;
 }
 
-// ---- ossys:helper/pairing@0.1.0 ------------------------------------------------------
+// ---- ossys:helper/pairing@0.2.0 ------------------------------------------------------
 
 export interface HelperState {
   paired: boolean;
@@ -1034,6 +1034,10 @@ export interface HelperPairing extends Handle {
   cancel(): void;
   /** Forgets the pairing here, and has the app forget it if it is running. */
   forget(): void;
+  /** `pair` for one of the app's jobs: "network" (as `pair`), or "models", its language models (0.2, ADR 0201). Each is granted by itself in the app: a yes to one is no yes to the other, and a second is added to the pairing there is. */
+  pairFor(job: string): string;
+  /** `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" `connected` and `message` are how the last use of it went. */
+  statusFor(job: string): HelperState;
 }
 
 // ---- ossys:fs/host@0.1.0 -------------------------------------------------------------
@@ -1332,13 +1336,13 @@ export interface KernelEvents extends Handle {
   publish(topic: string, payload: Uint8Array): boolean;
 }
 
-// ---- ossys:model/types@0.5.0 ---------------------------------------------------------
+// ---- ossys:model/types@0.6.0 ---------------------------------------------------------
 
 /** Where the model is. */
-export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
+export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside" | "helper";
 
 /** Why nothing was asked, or no answer came. */
-export type ModelFailure = "off" | "no-key" | "unreadable" | "unreachable" | "needs-helper" | "redirected" | "network-off" | "too-large" | "timed-out" | "intr";
+export type ModelFailure = "off" | "no-key" | "unreadable" | "unreachable" | "needs-helper" | "redirected" | "network-off" | "too-large" | "timed-out" | "intr" | "not-paired";
 
 /** What is set. Never the key. */
 export interface ModelSettings {
@@ -1398,7 +1402,7 @@ export interface ModelTypes extends Handle {
 
 }
 
-// ---- ossys:model/keeper@0.5.0 --------------------------------------------------------
+// ---- ossys:model/keeper@0.6.0 --------------------------------------------------------
 
 /** For the program that sets the model: /apps/!Configure alone. */
 export interface ModelKeeper extends Handle {
@@ -1425,7 +1429,7 @@ export interface ModelKeeper extends Handle {
   test(): ModelReply;
 }
 
-// ---- ossys:model/asker@0.5.0 ---------------------------------------------------------
+// ---- ossys:model/asker@0.6.0 ---------------------------------------------------------
 
 /** For the program that asks: /apps/Utilities/!Angus alone. */
 export interface ModelAsker extends Handle {
@@ -1446,6 +1450,16 @@ export interface ModelAsker extends Handle {
   begin(): ModelRequest;
   /** The provider's own list of its models, as it gives it (JSON): where Angus looks whether the one set takes pictures (0.5). */
   models(): ModelReply;
+}
+
+// ---- ossys:model/local@0.6.0 ---------------------------------------------------------
+
+/** For the command ask: /bin/ask alone (0.6, ADR 0201). The model of OSSys Helper on this computer, where that is the one set; never a provider on the internet, whatever is set, as any program may run ask. */
+export interface ModelLocal extends Handle {
+  /** The name of the model set, where it is OSSys Helper's; else "". */
+  model(): string;
+  /** `asker.ask`, of that model alone: `off` where another provider is set. */
+  ask(body: Uint8Array): ModelReply;
 }
 
 // ---- ossys:net/network@0.5.0 ---------------------------------------------------------
@@ -2305,9 +2319,10 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
   "ossys:fs/filesystem@0.11": FsFilesystem;
-  "ossys:helper/pairing@0.1.0": HelperPairing;
+  "ossys:helper/pairing@0.2.0": HelperPairing;
   "ossys:helper/pairing@0.0": HelperPairing;
   "ossys:helper/pairing@0.1": HelperPairing;
+  "ossys:helper/pairing@0.2": HelperPairing;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -2355,27 +2370,38 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
-  "ossys:model/types@0.5.0": ModelTypes;
+  "ossys:model/types@0.6.0": ModelTypes;
   "ossys:model/types@0.0": ModelTypes;
   "ossys:model/types@0.1": ModelTypes;
   "ossys:model/types@0.2": ModelTypes;
   "ossys:model/types@0.3": ModelTypes;
   "ossys:model/types@0.4": ModelTypes;
   "ossys:model/types@0.5": ModelTypes;
-  "ossys:model/keeper@0.5.0": ModelKeeper;
+  "ossys:model/types@0.6": ModelTypes;
+  "ossys:model/keeper@0.6.0": ModelKeeper;
   "ossys:model/keeper@0.0": ModelKeeper;
   "ossys:model/keeper@0.1": ModelKeeper;
   "ossys:model/keeper@0.2": ModelKeeper;
   "ossys:model/keeper@0.3": ModelKeeper;
   "ossys:model/keeper@0.4": ModelKeeper;
   "ossys:model/keeper@0.5": ModelKeeper;
-  "ossys:model/asker@0.5.0": ModelAsker;
+  "ossys:model/keeper@0.6": ModelKeeper;
+  "ossys:model/asker@0.6.0": ModelAsker;
   "ossys:model/asker@0.0": ModelAsker;
   "ossys:model/asker@0.1": ModelAsker;
   "ossys:model/asker@0.2": ModelAsker;
   "ossys:model/asker@0.3": ModelAsker;
   "ossys:model/asker@0.4": ModelAsker;
   "ossys:model/asker@0.5": ModelAsker;
+  "ossys:model/asker@0.6": ModelAsker;
+  "ossys:model/local@0.6.0": ModelLocal;
+  "ossys:model/local@0.0": ModelLocal;
+  "ossys:model/local@0.1": ModelLocal;
+  "ossys:model/local@0.2": ModelLocal;
+  "ossys:model/local@0.3": ModelLocal;
+  "ossys:model/local@0.4": ModelLocal;
+  "ossys:model/local@0.5": ModelLocal;
+  "ossys:model/local@0.6": ModelLocal;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -2488,7 +2514,7 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:fs/fileswitch@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1],[\"result\",null,1],[\"record\",[[\"path\",\"string\"],[\"filesystem\",\"string\"],[\"readOnly\",\"bool\"]]],[\"list\",4]],\"funcs\":{\"root\":[\"root\",[],2],\"register\":[\"register\",[\"string\",0],3],\"unregister\":[\"unregister\",[\"string\"],3],\"mount\":[\"mount\",[\"string\",\"string\",\"bool\"],3],\"unmount\":[\"unmount\",[\"string\"],3],\"mounts\":[\"mounts\",[],5],\"getDir\":[\"get-dir\",[],\"string\"],\"setDir\":[\"set-dir\",[\"string\"],3],\"watcher\":[\"watcher\",[],0]},\"resources\":{}}",
   "ossys:fs/locks@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/locks@0.11.0#lock-owner\"],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"shared\",\"exclusive\",\"unlocked\"]],[\"enum\",[\"again\",\"deadlock\",\"intr\",\"invalid\"]],[\"result\",null,3],[\"result\",\"u32\",3],[\"record\",[[\"type\",2],[\"start\",\"u64\"],[\"len\",\"u64\"],[\"pid\",\"s32\"]]],[\"option\",6],[\"result\",7,3]],\"funcs\":{\"newOwner\":[\"new-owner\",[\"bool\"],0]},\"resources\":{\"lock-owner\":{\"flock\":[\"flock\",[1,2,\"s32\"],4],\"lock\":[\"lock\",[1,2,\"u64\",\"u64\",\"s32\"],5],\"test\":[\"test\",[1,2,\"u64\",\"u64\"],8],\"release\":[\"release\",[1],5]}}}",
   "ossys:fs/filesystem@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1]],\"funcs\":{\"root\":[\"root\",[],2]},\"resources\":{}}",
-  "ossys:helper/pairing@0.1.0": "{\"types\":[[\"record\",[[\"paired\",\"bool\"],[\"connected\",\"bool\"],[\"number\",\"string\"],[\"message\",\"string\"]]],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"status\":[\"status\",[],0],\"pair\":[\"pair\",[],1],\"outcome\":[\"outcome\",[],2],\"cancel\":[\"cancel\",[],null],\"forget\":[\"forget\",[],2]},\"resources\":{}}",
+  "ossys:helper/pairing@0.2.0": "{\"types\":[[\"record\",[[\"paired\",\"bool\"],[\"connected\",\"bool\"],[\"number\",\"string\"],[\"message\",\"string\"]]],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"status\":[\"status\",[],0],\"pair\":[\"pair\",[],1],\"outcome\":[\"outcome\",[],2],\"cancel\":[\"cancel\",[],null],\"forget\":[\"forget\",[],2],\"pairFor\":[\"pair-for\",[\"string\"],1],\"statusFor\":[\"status-for\",[\"string\"],0]},\"resources\":{}}",
   "ossys:fs/host@0.1.0": "{\"types\":[[\"record\",[[\"name\",\"string\"],[\"writable\",\"bool\"],[\"allowed\",\"bool\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1],\"disconnect\":[\"disconnect\",[\"string\"],\"bool\"]},\"resources\":{}}",
   "ossys:io/console@0.2.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"]],\"funcs\":{\"open\":[\"open\",[],0]},\"resources\":{}}",
   "ossys:io/terminals@0.2.0": "{\"types\":[[\"record\",[[\"dev\",\"u64\"],[\"path\",\"string\"],[\"foreground\",\"u32\"],[\"session\",\"u32\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1]},\"resources\":{}}",
@@ -2496,9 +2522,10 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:kernel/process@0.7.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"pid\",\"u32\"],[\"ppid\",\"u32\"],[\"name\",\"string\"],[\"memory\",\"u64\"],[\"stopped\",\"bool\"],[\"userTime\",\"u64\"],[\"systemTime\",\"u64\"],[\"started\",\"u64\"],[\"group\",\"u32\"],[\"session\",\"u32\"],[\"running\",\"bool\"],[\"args\",0],[\"threads\",\"u32\"]]],[\"list\",1],[\"record\",[[\"user\",\"u64\"],[\"system\",\"u64\"],[\"childrenUser\",\"u64\"],[\"childrenSystem\",\"u64\"]]],[\"tuple\",[\"u32\",\"u32\",\"u32\"]],[\"record\",[[\"bootTime\",\"u64\"],[\"uptime\",\"u64\"],[\"kernelTime\",\"u64\"],[\"userTime\",\"u64\"],[\"load\",4],[\"processes\",\"u32\"],[\"memory\",\"u64\"],[\"lastPid\",\"u32\"]]],[\"enum\",[\"not-found\",\"denied\",\"invalid\",\"exists\",\"unsupported\",\"busy\",\"failed\",\"interrupted\"]],[\"result\",\"u32\",6],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"tuple\",[\"string\",\"string\"]],[\"list\",9],[\"list\",\"u32\"],[\"tuple\",[\"string\",\"u32\"]],[\"list\",12],[\"list\",\"u8\"],[\"result\",null,6],[\"enum\",[\"exited\",\"killed\",\"stopped\",\"continued\"]],[\"record\",[[\"pid\",\"u32\"],[\"state\",16],[\"code\",\"s32\"],[\"signal\",\"u8\"]]],[\"result\",17,6],[\"flags\"],[\"record\",[[\"pid\",\"u32\"],[\"value\",\"s32\"],[\"queued\",\"bool\"]]],[\"option\",20],[\"record\",[[\"signal\",\"u8\"],[\"pid\",\"u32\"],[\"value\",\"s32\"],[\"queued\",\"bool\"]]],[\"option\",22],[\"enum\",[\"allowed\",\"stopped\",\"refused\"]],[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"result\",25,6],[\"tuple\",[25,25]],[\"list\",25],[\"record\",[[\"name\",\"string\"],[\"dir\",25]]],[\"list\",29],[\"own\",\"ossys:kernel/process@0.7.0#child\"],[\"result\",31,6],[\"option\",10],[\"record\",[[\"tid\",\"u32\"],[\"name\",\"string\"],[\"userTime\",\"u64\"],[\"running\",\"bool\"],[\"started\",\"u64\"]]],[\"list\",34],[\"record\",[[\"code\",\"s32\"],[\"signal\",\"u8\"]]]],\"funcs\":{\"list\":[\"list\",[],2],\"times\":[\"times\",[],3],\"stats\":[\"stats\",[],5],\"fork\":[\"fork\",[],7],\"startThread\":[\"start-thread\",[],7],\"endThread\":[\"end-thread\",[\"u32\"],null],\"wake\":[\"wake\",[],null],\"exec\":[\"exec\",[8,0,10,11,13,14],15],\"wait\":[\"wait\",[\"s32\",\"bool\",\"bool\"],18],\"waitFor\":[\"wait-for\",[\"s32\",19],18],\"kill\":[\"kill\",[\"s32\",\"u8\"],15],\"setSignals\":[\"set-signals\",[\"u32\",\"u32\",\"u32\"],null],\"signalOrigin\":[\"signal-origin\",[\"u8\"],21],\"queueSignal\":[\"queue-signal\",[\"u32\",\"u8\",\"s32\"],15],\"setHighSignals\":[\"set-high-signals\",[\"u32\",\"u32\",\"u32\"],null],\"takeHighSignal\":[\"take-high-signal\",[\"u32\"],23],\"highPending\":[\"high-pending\",[],\"u32\"],\"setNoChildWait\":[\"set-no-child-wait\",[\"bool\"],null],\"terminalAccess\":[\"terminal-access\",[\"u32\",\"u32\",\"u8\"],24],\"getGroup\":[\"get-group\",[\"u32\"],7],\"setGroup\":[\"set-group\",[\"u32\",\"u32\"],15],\"getSession\":[\"get-session\",[\"u32\"],7],\"newSession\":[\"new-session\",[],7],\"watch\":[\"watch\",[\"u32\"],26],\"pipe\":[\"pipe\",[],27],\"socketPair\":[\"socket-pair\",[\"bool\"],27],\"spawn\":[\"spawn\",[14,0,10,28,30],32],\"start\":[\"start\",[\"string\",0,33,\"string\",28,30,19],32],\"startChild\":[\"start-child\",[8,0,10,11,13,11,14,19],7],\"listThreads\":[\"list-threads\",[\"u32\"],35],\"nameThread\":[\"name-thread\",[\"u32\",\"string\"],15]},\"resources\":{\"child\":{\"pid\":[\"pid\",[],\"u32\"],\"wait\":[\"wait\",[],36],\"kill\":[\"kill\",[\"u8\"],15]}}}",
   "ossys:kernel/modules@0.7.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"title\",\"string\"],[\"version\",\"string\"],[\"kind\",\"string\"],[\"isolation\",\"string\"],[\"exports\",0],[\"commands\",0]]],[\"enum\",[\"not-found\",\"denied\",\"invalid\",\"exists\",\"unsupported\",\"busy\",\"failed\",\"interrupted\"]],[\"result\",1,2],[\"result\",null,2],[\"record\",[[\"module\",\"string\"],[\"name\",\"string\"],[\"bytes\",\"u64\"]]],[\"list\",5],[\"list\",1],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"result\",\"s32\",2],[\"result\",0,2],[\"record\",[[\"seq\",\"u64\"],[\"timeUs\",\"u64\"],[\"level\",\"u8\"],[\"source\",\"string\"],[\"text\",\"string\"]]],[\"list\",11]],\"funcs\":{\"load\":[\"load\",[\"string\"],3],\"kill\":[\"kill\",[\"string\"],4],\"reinit\":[\"reinit\",[\"string\"],3],\"ensure\":[\"ensure\",[\"string\",\"string\"],4],\"areas\":[\"areas\",[],6],\"enumerate\":[\"enumerate\",[],7],\"runCommand\":[\"run-command\",[\"string\",8],9],\"unplugged\":[\"unplugged\",[],7],\"describe\":[\"describe\",[\"string\"],10],\"messages\":[\"messages\",[\"u64\"],12]},\"resources\":{}}",
   "ossys:kernel/events@0.7.0": "{\"types\":[[\"list\",\"u8\"]],\"funcs\":{\"publish\":[\"publish\",[\"string\",0],\"bool\"]},\"resources\":{}}",
-  "ossys:model/types@0.5.0": "{\"types\":[[\"list\",\"u8\"],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\"]],[\"result\",0,1],[\"result\",null,1],[\"own\",\"ossys:model/types@0.5.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",4]]],[\"result\",5,1]],\"funcs\":{},\"resources\":{\"answer\":{\"read\":[\"read\",[\"u32\"],2]},\"request\":{\"add\":[\"add\",[0],3],\"ask\":[\"ask\",[],6]}}}",
-  "ossys:model/keeper@0.5.0": "{\"types\":[[\"enum\",[\"none\",\"openai\",\"anthropic\",\"openrouter\",\"compatible\",\"inside\"]],[\"record\",[[\"provider\",0],[\"address\",\"string\"],[\"model\",\"string\"],[\"hasKey\",\"bool\"],[\"dailyLimit\",\"u32\"]]],[\"list\",\"u8\"],[\"result\",null,\"string\"],[\"record\",[[\"name\",\"string\"],[\"on\",\"bool\"]]],[\"list\",4],[\"enum\",[\"never\",\"once\",\"always\"]],[\"record\",[[\"name\",\"string\"],[\"asking\",6]]],[\"list\",7],[\"record\",[[\"number\",\"u32\"],[\"at\",\"u32\"],[\"answer\",\"string\"],[\"what\",\"string\"],[\"sent\",\"string\"]]],[\"list\",9],[\"result\",10,\"string\"],[\"result\",\"bool\",\"string\"],[\"own\",\"ossys:model/types@0.5.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",13]]],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\"]],[\"result\",14,15]],\"funcs\":{\"status\":[\"status\",[],1],\"set\":[\"set\",[0,\"string\",\"string\",\"u32\",2],3],\"forget\":[\"forget\",[],null],\"choices\":[\"choices\",[],5],\"setChoice\":[\"set-choice\",[\"string\",\"bool\"],3],\"rules\":[\"rules\",[],8],\"setRule\":[\"set-rule\",[\"string\",6],3],\"recorded\":[\"recorded\",[\"u32\",\"u32\"],11],\"clearRecord\":[\"clear-record\",[],12],\"models\":[\"models\",[],16],\"test\":[\"test\",[],16]},\"resources\":{}}",
-  "ossys:model/asker@0.5.0": "{\"types\":[[\"enum\",[\"none\",\"openai\",\"anthropic\",\"openrouter\",\"compatible\",\"inside\"]],[\"record\",[[\"provider\",0],[\"address\",\"string\"],[\"model\",\"string\"],[\"hasKey\",\"bool\"],[\"dailyLimit\",\"u32\"]]],[\"record\",[[\"name\",\"string\"],[\"on\",\"bool\"]]],[\"list\",2],[\"enum\",[\"never\",\"once\",\"always\"]],[\"record\",[[\"name\",\"string\"],[\"asking\",4]]],[\"list\",5],[\"result\",null,\"string\"],[\"record\",[[\"number\",\"u32\"],[\"at\",\"u32\"],[\"answer\",\"string\"],[\"what\",\"string\"],[\"sent\",\"string\"]]],[\"list\",8],[\"result\",9,\"string\"],[\"result\",\"bool\",\"string\"],[\"list\",\"u8\"],[\"own\",\"ossys:model/types@0.5.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",13]]],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\"]],[\"result\",14,15],[\"own\",\"ossys:model/types@0.5.0#request\"]],\"funcs\":{\"status\":[\"status\",[],1],\"choices\":[\"choices\",[],3],\"rules\":[\"rules\",[],6],\"note\":[\"note\",[\"string\",\"string\",\"string\"],7],\"recorded\":[\"recorded\",[\"u32\",\"u32\"],10],\"clearRecord\":[\"clear-record\",[],11],\"ask\":[\"ask\",[12],16],\"begin\":[\"begin\",[],17],\"models\":[\"models\",[],16]},\"resources\":{}}",
+  "ossys:model/types@0.6.0": "{\"types\":[[\"list\",\"u8\"],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\",\"not-paired\"]],[\"result\",0,1],[\"result\",null,1],[\"own\",\"ossys:model/types@0.6.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",4]]],[\"result\",5,1]],\"funcs\":{},\"resources\":{\"answer\":{\"read\":[\"read\",[\"u32\"],2]},\"request\":{\"add\":[\"add\",[0],3],\"ask\":[\"ask\",[],6]}}}",
+  "ossys:model/keeper@0.6.0": "{\"types\":[[\"enum\",[\"none\",\"openai\",\"anthropic\",\"openrouter\",\"compatible\",\"inside\",\"helper\"]],[\"record\",[[\"provider\",0],[\"address\",\"string\"],[\"model\",\"string\"],[\"hasKey\",\"bool\"],[\"dailyLimit\",\"u32\"]]],[\"list\",\"u8\"],[\"result\",null,\"string\"],[\"record\",[[\"name\",\"string\"],[\"on\",\"bool\"]]],[\"list\",4],[\"enum\",[\"never\",\"once\",\"always\"]],[\"record\",[[\"name\",\"string\"],[\"asking\",6]]],[\"list\",7],[\"record\",[[\"number\",\"u32\"],[\"at\",\"u32\"],[\"answer\",\"string\"],[\"what\",\"string\"],[\"sent\",\"string\"]]],[\"list\",9],[\"result\",10,\"string\"],[\"result\",\"bool\",\"string\"],[\"own\",\"ossys:model/types@0.6.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",13]]],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\",\"not-paired\"]],[\"result\",14,15]],\"funcs\":{\"status\":[\"status\",[],1],\"set\":[\"set\",[0,\"string\",\"string\",\"u32\",2],3],\"forget\":[\"forget\",[],null],\"choices\":[\"choices\",[],5],\"setChoice\":[\"set-choice\",[\"string\",\"bool\"],3],\"rules\":[\"rules\",[],8],\"setRule\":[\"set-rule\",[\"string\",6],3],\"recorded\":[\"recorded\",[\"u32\",\"u32\"],11],\"clearRecord\":[\"clear-record\",[],12],\"models\":[\"models\",[],16],\"test\":[\"test\",[],16]},\"resources\":{}}",
+  "ossys:model/asker@0.6.0": "{\"types\":[[\"enum\",[\"none\",\"openai\",\"anthropic\",\"openrouter\",\"compatible\",\"inside\",\"helper\"]],[\"record\",[[\"provider\",0],[\"address\",\"string\"],[\"model\",\"string\"],[\"hasKey\",\"bool\"],[\"dailyLimit\",\"u32\"]]],[\"record\",[[\"name\",\"string\"],[\"on\",\"bool\"]]],[\"list\",2],[\"enum\",[\"never\",\"once\",\"always\"]],[\"record\",[[\"name\",\"string\"],[\"asking\",4]]],[\"list\",5],[\"result\",null,\"string\"],[\"record\",[[\"number\",\"u32\"],[\"at\",\"u32\"],[\"answer\",\"string\"],[\"what\",\"string\"],[\"sent\",\"string\"]]],[\"list\",8],[\"result\",9,\"string\"],[\"result\",\"bool\",\"string\"],[\"list\",\"u8\"],[\"own\",\"ossys:model/types@0.6.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",13]]],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\",\"not-paired\"]],[\"result\",14,15],[\"own\",\"ossys:model/types@0.6.0#request\"]],\"funcs\":{\"status\":[\"status\",[],1],\"choices\":[\"choices\",[],3],\"rules\":[\"rules\",[],6],\"note\":[\"note\",[\"string\",\"string\",\"string\"],7],\"recorded\":[\"recorded\",[\"u32\",\"u32\"],10],\"clearRecord\":[\"clear-record\",[],11],\"ask\":[\"ask\",[12],16],\"begin\":[\"begin\",[],17],\"models\":[\"models\",[],16]},\"resources\":{}}",
+  "ossys:model/local@0.6.0": "{\"types\":[[\"list\",\"u8\"],[\"own\",\"ossys:model/types@0.6.0#answer\"],[\"record\",[[\"status\",\"u16\"],[\"retryAfter\",\"u32\"],[\"body\",1]]],[\"enum\",[\"off\",\"no-key\",\"unreadable\",\"unreachable\",\"needs-helper\",\"redirected\",\"network-off\",\"too-large\",\"timed-out\",\"intr\",\"not-paired\"]],[\"result\",2,3]],\"funcs\":{\"model\":[\"model\",[],\"string\"],\"ask\":[\"ask\",[0],4]},\"resources\":{}}",
   "ossys:net/network@0.5.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"value\",\"string\"]]],[\"list\",1],[\"own\",\"ossys:net/network@0.5.0#websocket\"],[\"enum\",[\"access\",\"again\",\"address-in-use\",\"address-not-available\",\"already\",\"connection-refused\",\"connection-reset\",\"connection-aborted\",\"host-unreachable\",\"in-progress\",\"intr\",\"invalid\",\"io\",\"is-connected\",\"message-size\",\"network-down\",\"network-unreachable\",\"no-name\",\"name-unavailable\",\"not-connected\",\"not-supported\",\"pipe\",\"timed-out\",\"too-many\",\"destination-required\",\"family-not-supported\"]],[\"result\",3,4],[\"enum\",[\"stream\",\"datagram\",\"icmp\"]],[\"own\",\"ossys:net/network@0.5.0#socket\"],[\"result\",7,4],[\"list\",\"u8\"],[\"list\",9],[\"result\",10,4],[\"record\",[[\"roundTripUs\",\"u32\"],[\"ttl\",\"u8\"],[\"responder\",9],[\"icmp\",\"bool\"],[\"method\",\"string\"]]],[\"result\",12,4],[\"enum\",[\"none\",\"relay\",\"browser\"]],[\"record\",[[\"transport\",14],[\"mode\",\"string\"],[\"relay\",\"string\"],[\"relayName\",\"string\"],[\"features\",0],[\"message\",\"string\"]]],[\"record\",[[\"method\",\"string\"],[\"url\",\"string\"],[\"headers\",2],[\"body\",9],[\"timeoutMs\",\"u32\"]]],[\"own\",\"ossys:net/network@0.5.0#http-body\"],[\"record\",[[\"status\",\"u16\"],[\"statusText\",\"string\"],[\"url\",\"string\"],[\"headers\",2],[\"body\",17]]],[\"result\",18,4],[\"own\",\"ossys:net/network@0.5.0#http-upload\"],[\"result\",20,4],[\"result\",\"string\",4],[\"record\",[[\"ip\",9],[\"port\",\"u16\"]]],[\"result\",null,4],[\"result\",\"u32\",4],[\"flags\"],[\"result\",9,4],[\"record\",[[\"data\",9],[\"size\",\"u32\"],[\"sender\",23],[\"ttl\",\"u8\"]]],[\"result\",28,4],[\"result\",26,4],[\"result\",23,4],[\"option\",4],[\"enum\",[\"reuse-address\",\"reuse-port\",\"keep-alive\",\"no-delay\",\"broadcast\",\"receive-timeout\",\"send-timeout\",\"receive-buffer\",\"send-buffer\",\"ttl\",\"linger\"]],[\"result\",\"s64\",4],[\"record\",[[\"binary\",\"bool\"],[\"data\",9],[\"more\",\"bool\"]]],[\"option\",35],[\"result\",36,4],[\"enum\",[\"connecting\",\"open\",\"closing\",\"closed\"]],[\"record\",[[\"state\",38],[\"url\",\"string\"],[\"protocol\",\"string\"],[\"extensions\",\"string\"],[\"closeCode\",\"u16\"],[\"closeReason\",\"string\"],[\"clean\",\"bool\"],[\"buffered\",\"u32\"],[\"carriedBy\",14]]]],\"funcs\":{\"websocketOpen\":[\"websocket-open\",[\"string\",0,2,\"u32\"],5],\"createSocket\":[\"create-socket\",[\"bool\",6],8],\"resolve\":[\"resolve\",[\"string\",\"u8\"],11],\"echo\":[\"echo\",[\"string\",\"u16\",\"u16\",\"u32\"],13],\"status\":[\"status\",[],15],\"httpRequest\":[\"http-request\",[16],19],\"createUpload\":[\"create-upload\",[],21],\"redirectUri\":[\"redirect-uri\",[],\"string\"],\"takeRedirect\":[\"take-redirect\",[\"string\",\"u32\"],22]},\"resources\":{\"socket\":{\"bind\":[\"bind\",[23],24],\"connect\":[\"connect\",[23,\"bool\"],24],\"send\":[\"send\",[9,\"bool\"],25],\"sendTo\":[\"send-to\",[9,23,\"bool\"],25],\"receive\":[\"receive\",[\"u32\",26],27],\"receiveFrom\":[\"receive-from\",[\"u32\",26],29],\"shutdown\":[\"shutdown\",[\"bool\",\"bool\"],24],\"poll\":[\"poll\",[26,\"s32\"],30],\"localAddress\":[\"local-address\",[],31],\"peerAddress\":[\"peer-address\",[],31],\"takeError\":[\"take-error\",[],32],\"setOption\":[\"set-option\",[33,\"s64\"],24],\"getOption\":[\"get-option\",[33],34],\"pending\":[\"pending\",[],\"u32\"]},\"http-body\":{\"read\":[\"read\",[\"u32\"],27]},\"http-upload\":{\"write\":[\"write\",[9],24],\"send\":[\"send\",[16],19]},\"websocket\":{\"send\":[\"send\",[9,\"bool\",\"bool\",\"s32\"],24],\"receive\":[\"receive\",[\"u32\",\"s32\"],37],\"startClose\":[\"start-close\",[\"u16\",\"string\"],24],\"poll\":[\"poll\",[26,\"s32\"],30],\"info\":[\"info\",[],39]}}}",
   "ossys:net/local@0.5.0": "{\"types\":[[\"list\",\"u8\"],[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"address-in-use\",\"address-not-available\",\"already\",\"connection-refused\",\"connection-reset\",\"connection-aborted\",\"host-unreachable\",\"in-progress\",\"intr\",\"invalid\",\"io\",\"is-connected\",\"message-size\",\"network-down\",\"network-unreachable\",\"no-name\",\"name-unavailable\",\"not-connected\",\"not-supported\",\"pipe\",\"timed-out\",\"too-many\",\"destination-required\",\"family-not-supported\"]],[\"result\",1,2],[\"record\",[[\"end\",1],[\"peerPid\",\"u32\"],[\"peerName\",0]]],[\"result\",4,2],[\"result\",\"u32\",2]],\"funcs\":{\"listen\":[\"listen\",[\"string\",0,\"u8\",\"u32\"],3],\"connect\":[\"connect\",[\"string\",0,\"u8\",\"bool\"],5],\"bindDatagram\":[\"bind-datagram\",[\"string\",0],3],\"sendDatagram\":[\"send-datagram\",[\"string\",0,0,\"bool\"],6]},\"resources\":{}}",
   "ossys:system/personalities@0.4.0": "{\"types\":[[\"record\",[[\"name\",\"string\"],[\"title\",\"string\"],[\"version\",\"string\"],[\"kind\",\"string\"],[\"on\",\"bool\"],[\"mayBeOff\",\"bool\"],[\"recognises\",\"string\"]]],[\"list\",0],[\"list\",\"u8\"],[\"list\",\"string\"],[\"enum\",[\"not-found\",\"unconfined\"]],[\"result\",3,4],[\"option\",\"string\"],[\"tuple\",[\"string\",3]],[\"list\",7],[\"tuple\",[\"string\",\"bool\"]],[\"list\",9],[\"tuple\",[\"u64\",\"u64\"]],[\"list\",11],[\"record\",[[\"interfaces\",8],[\"files\",10],[\"starts\",12],[\"commands\",3]]],[\"result\",13,4],[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"result\",15,4],[\"result\",null,4],[\"record\",[[\"path\",\"string\"],[\"writable\",\"bool\"]]],[\"list\",18]],\"funcs\":{\"list\":[\"list\",[],1],\"recognise\":[\"recognise\",[\"string\",2],5],\"refused\":[\"refused\",[\"string\"],6],\"confinement\":[\"confinement\",[\"string\"],14],\"lend\":[\"lend\",[\"string\",\"bool\"],16],\"endTree\":[\"end-tree\",[\"u32\"],17],\"loans\":[\"loans\",[\"u32\"],19]},\"resources\":{}}",

@@ -24,6 +24,7 @@ func New(folder string) *System { return &System{folder: folder} }
 
 func (s *System) First() bool             { return true } // (a second one finds the port taken, and says so)
 func (s *System) Folder() (string, error) { return folder(s.folder, "ossys-helper") }
+func (s *System) Store() (string, error)  { return store(s.folder, "ossys-helper") }
 func (s *System) Trouble(why string)      { fmt.Fprintln(os.Stderr, why) }
 func (s *System) Listening(port int)      { fmt.Printf("%s listens on 127.0.0.1:%d\n", helper.Name, port) }
 

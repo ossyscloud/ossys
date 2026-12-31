@@ -52,6 +52,7 @@ import { clearKept, findKept, forgetShared, keepResponse, keepWanted } from "./n
 import { createLocal } from "./net-local.ts";
 import { Redirects } from "./net-redirect.ts";
 import { Relay, type RelayConfig, type SiteTicket } from "./net-relay.ts";
+import type { ModelNet } from "./net-model.ts";
 import type { Tunnel } from "./net-tunnel.ts";
 import { browserWebSocket, checkWebSocket, WebSocket, type WsConn } from "./net-websocket.ts";
 import { DNS_ADDRESS, either, ERROR_TEXT, formatIp, isAny, localName, parseIp, sameIp, type DatagramConn, type Endpoint, type StreamConn, type Transport } from "./net-types.ts";
@@ -162,6 +163,8 @@ export class Net {
   relay: Relay | null = null;
   /** OSSys Helper on this computer, once this browser is paired with it. */
   helper: Relay | null = null;
+  /** Its models (net-helper.ts), for net-model.ts. */
+  helperModels?: ModelNet["helperModels"];
   useHelper(config: RelayConfig | null): void {
     this.helper?.close();
     this.helper = config && this.#port ? new Relay(this.#port, config, this.log) : null;
@@ -1148,8 +1151,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.18.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0", "ossys:helper/pairing@0.1.0"], grantOnly: ["ossys:helper/pairing@0.1.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.5.0", "ossys:model/asker@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
+    title: "Net", version: "0.19.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0", "ossys:model/local@0.6.0", "ossys:helper/pairing@0.2.0"], grantOnly: ["ossys:model/local@0.6.0", "ossys:helper/pairing@0.2.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1262,6 +1265,9 @@ export default {
     let helpers: Promise<ReturnType<typeof import("./net-helper.ts")["control"]>> | undefined;
     const helper = () => (helpers ??= import("./net-helper.ts").then(async (m) => { const c = m.control(net, ctx.host.net, (line) => ctx.log(line), "OSSys"); if ((await databases()).includes(m.HELPER_DB)) await c.restore(); return c; }));
     ctx.grant?.("/apps/!Configure", "ossys:helper/pairing@0.1");
+    net.helperModels = async () => (await helper()).models;
+    // (OSSys Helper's model for the command ask, and no other provider's: any program may run it.)
+    ctx.grant?.("/bin/ask", "ossys:model/local@0.6");
     const keeps = await databases();
     const shut = keeps.includes("ossys-tunnel") ? await (await control()).restore() : "";
     if (keeps.includes("ossys-helper")) await helper();
@@ -1313,7 +1319,7 @@ export default {
           sessionKey: async () => (await control()).sessionKey(), setSession: async (c, caller) => (await control()).setSession(c, caller), endSession: async (caller) => (await control()).endSession(caller),
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
-        "ossys:model/keeper@0.5.0": {
+        "ossys:model/keeper@0.6.0": {
           status: async () => (await model()).status(),
           set: async (provider, address, name, limit, key) => (await model()).set(provider, address, name, limit, key),
           forget: async () => (await model()).forget(),
@@ -1322,12 +1328,14 @@ export default {
           recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
           models: async (caller) => (await model()).models(caller), test: async (caller) => (await model()).test(caller),
         },
-        "ossys:model/asker@0.5.0": {
+        "ossys:model/asker@0.6.0": {
           status: async () => (await model()).status(), choices: async () => (await model()).choices(), rules: async () => (await model()).rules(), ask: async (body, caller) => (await model()).ask(body, caller),
           begin: async () => (await model()).begin(), models: async (caller) => (await model()).models(caller),
           note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
         },
-        "ossys:helper/pairing@0.1.0": {
+        "ossys:model/local@0.6.0": { model: async () => (await model()).local.model(), ask: async (body, caller) => (await model()).local.ask(body, caller) },
+        "ossys:helper/pairing@0.2.0": {
+          pairFor: async (job, caller) => (await helper()).pair(caller, job), statusFor: async (job) => (await helper()).status(job),
           status: async () => (await helper()).status(), pair: async (caller) => (await helper()).pair(caller), outcome: async (caller) => (await helper()).outcome(caller),
           cancel: async () => (await helper()).cancel(), forget: async () => (await helper()).forget(),
         },

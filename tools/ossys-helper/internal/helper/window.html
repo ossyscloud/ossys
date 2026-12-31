@@ -72,11 +72,38 @@ function jobPage(j) {
   out.push(el("p", { className: "dim", textContent: "This list is in memory only. It is never written to the disc, and goes when Network is turned off or the app is closed." }));
   return out;
 }
+function modelsPage(j) {
+  const s = j.state, o = s.ollama, v = speed[j.name] ?? { down: 0, up: 0 }, busy = !!s.task;
+  const press = (name, id) => () => send({ do: "press", job: j.name, name, id });
+  const button = (text, name, id, off) => el("button", { textContent: text, disabled: !!off, onclick: press(name, id) });
+  const dim = (text) => el("p", { className: "dim", textContent: text });
+  const doing = (what) => (s.task?.what !== what ? [] : [el("p", { textContent: `${s.task.doing || "Beginning"}${s.task.of ? `: ${size(s.task.done)} of ${size(s.task.of)} (${Math.floor(s.task.done * 100 / s.task.of)}%)` : ""}...` }), el("div", { className: "row" }, button("Stop", "stop", what, s.task.doing === "Deleting"))]);
+  const words = (n) => Math.max(1, Math.round(n * 0.75));
+  const out = [el("section", {}, tick("Models is on", j.on, (on) => send({ do: "turn", job: j.name, on })),
+    dim(!j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys may ask the models here. What is asked and answered stays on this computer, and is not shown, kept or logged by this app."),
+    ...(s.problem ? [el("p", { className: "bad", textContent: s.problem })] : []))];
+  out.push(el("section", {}, el("h2", { textContent: `Ollama ${o.version}` }), ...(!o.offered ? [dim("Not offered here for this kind of computer.")] : o.here
+    ? [dim(`${size(o.unpacked)} on the disc. ${o.runs ? "Running, for this app alone." : "Not running: it starts with the first question."}`), ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [el("div", { className: "row" }, button("Delete Ollama", "delete", "ollama", !j.on || busy))])]
+    : [el("p", { textContent: "The program that runs the models. It is made by Ollama, Inc., under the MIT licence (the libraries for NVIDIA cards in it are under NVIDIA's), and comes from its makers' page on github.com." }),
+      el("p", { textContent: `${size(o.size)} to fetch, ${size(o.unpacked)} on the disc. This app checks that it is the very file it knows, and keeps it in a folder of its own: ${s.folder}. It installs nothing, runs only while Models is on, and an Ollama you already have is left alone.` }),
+      ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [el("div", { className: "row" }, button(o.part ? "Go on fetching Ollama" : "Get Ollama", "get", "ollama", !j.on || busy), ...(o.part ? [button("Delete what has come", "delete", "ollama", !j.on || busy)] : []))])])));
+  out.push(el("section", {}, el("h2", { textContent: "Models" }), dim(`They come from Ollama's library (registry.ollama.ai). ${size(s.free)} of the disc are free.`), ...s.models.flatMap((m, i) => {
+    const l = s.loaded?.name === m.name ? s.loaded : null;
+    return [el("p", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`),
+      dim(`${m.good} By ${m.maker}. It needs ${m.needs}. Licence: ${m.licence}.${i === 0 ? " Suggested for a card of 8 GB." : ""}`),
+      ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.card ? "" : " It runs by the processor alone."}` })] : []),
+      ...doing(m.name), ...(s.task?.what === m.name ? [] : [el("div", { className: "row" }, ...(m.here ? [button("Delete", "delete", m.name, !j.on || busy)]
+        : [button(m.part > 1e6 ? "Go on fetching" : "Get", "get", m.name, !j.on || busy), ...(m.part > 1e6 ? [button("Delete what has come", "delete", m.name, !j.on || busy)] : [])]))])];
+  })));
+  out.push(el("section", {}, el("h2", { textContent: "Since it was turned on" }), el("div", { className: "figures" }, ...[["Questions answered", s.asked, s.answering ? "answering now" : ""], ["From OSSys", size(s.down), `${size(v.down)} a second`], ["To OSSys", size(s.up), `${size(v.up)} a second`]].map(([n, b, m]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: b }), el("span", { textContent: m })))),
+    ...(s.last ? [el("p", { textContent: `The last answer, by ${s.last.model}: ${words(s.last.wrote)} words a second written${s.last.read ? `, ${words(s.last.read)} read` : ""}.` })] : [])));
+  return out;
+}
 function sitesPage(s) {
   const list = s.sites.map((x) => el("section", {}, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
     ...s.jobs.map((j) => tick(`May use ${j.title}`, x.jobs.includes(j.name), (on) => send({ do: "allow", site: x.id, job: j.name, on }))),
     el("div", { className: "row" }, el("button", { textContent: "Remove", onclick: () => send({ do: "remove", site: x.id }) }))));
-  if (!list.length) list.push(el("section", {}, el("p", { textContent: "No site may use this computer yet." }), el("p", { className: "dim", textContent: "In OSSys, open Configure, then Network, and press Pair under OSSys Helper." })));
+  if (!list.length) list.push(el("section", {}, el("p", { textContent: "No site may use this computer yet." }), el("p", { className: "dim", textContent: "In OSSys, open Configure, then Network (or Angus, for the models), and press Pair under OSSys Helper." })));
   if (s.shut) list.push(el("section", {}, el("p", { textContent: "After an answer of No, or questions left unanswered, sites are not heard for a while." }), el("div", { className: "row" }, el("button", { textContent: "Let a site ask", onclick: () => send({ do: "ask" }) }))));
   return list;
 }
@@ -114,7 +141,7 @@ function got(s) {
   $("tabs").replaceChildren(...tabs.map(([n, t]) => { const b = el("button", { textContent: t, onclick: () => { chosen = n; got(last); } }); b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(n === chosen)); return b; }));
   $("licences").hidden = chosen !== "app";
   const j = s.jobs.find((x) => x.name === chosen);
-  $("pages").replaceChildren(...(j ? jobPage(j) : chosen === "sites" ? sitesPage(s) : appPage(s)));
+  $("pages").replaceChildren(...(j ? (j.name === "models" ? modelsPage : jobPage)(j) : chosen === "sites" ? sitesPage(s) : appPage(s)));
   [...document.querySelectorAll(".scroll")].forEach((e, i) => { e.scrollTop = scroll[i] ?? 0; });
   document.scrollingElement.scrollTop = top;
   if (place >= 0) $("pages").querySelectorAll("input,button")[place]?.focus();

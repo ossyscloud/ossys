@@ -16,7 +16,9 @@ things</a> when you ask. It can do nothing else, whatever it may say. <b>Its ans
 <li><b>OpenAI</b>, <b>Anthropic</b> or <b>OpenRouter</b>: you need an account there, with credit, and a key made on its website.
 They charge your account for what you use. A subscription to a chat website is usually not the same thing as credit for a key.</li>
 <li><b>Another compatible address</b>: any server that takes OpenAI's format, one on your own computer too (below).</li>
-<li><b>The model inside OSSys</b>: free, private and small. It is the one <a href="Ask.html">ask</a> uses, and Angus asks before it
+<li><b>OSSys Helper on this computer</b>: free and private, by an app outside the browser. Its models are larger than those inside OSSys, take pictures and
+have no daily limit. See <a href="Helper.html#models">OSSys Helper</a>.</li>
+<li><b>The model inside OSSys</b>: free, private and small. It is the one <a href="Ask.html">ask</a> uses, unless you chose OSSys Helper, and Angus asks before it
 downloads it. There are <a href="#inside">seven to choose from</a>. It is slower than the others.</li>
 </ul>
 <p>Paste the key, press <b>List models</b> and choose one (or type a model's name), then <b>Test</b>, which asks one very short
@@ -96,7 +98,7 @@ elsewhere may name a file you did not mean; Angus then says that one was named.<
 <li>Save an older Word, Excel or PowerPoint file (doc, xls, ppt) as a newer one first, a photograph in HEIC or AVIF as a JPEG, and a file with a password without it.</li>
 <li>From an office document Angus is not given the pictures, comments, deleted text or speaker's notes.</li>
 <li>Each of these files is read apart from everything else, by a program that has no other file and no network, as a file from elsewhere may be made to do harm.</li>
-<li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys). Of a longer file only the beginning
+<li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys, 24,000 with OSSys Helper). Of a longer file only the beginning
 goes, and Angus says so.</li>
 <li>Files that keys and passwords are kept in are never read: names that begin with a dot at the top of your home folder, !Boot, and
 names such as <code>.env</code>, <code>id_rsa</code> or <code>*.pem</code>, wherever they are. Links are not followed. A password in
@@ -121,12 +123,12 @@ point. You choose the window; Angus cannot, and it learns nothing of the others.
 <li><b>Never</b>: a window with a password or key field, OSSys's own questions, a window of Angus's. A password printed in a Terminal is not noticed: look before you say yes.</li>
 <li>Programs that <b>draw their own windows</b> (games, Paint, Geany, GIMP, LibreOffice, WebDog) have no text that OSSys knows, so Angus gets a <b>picture</b> of the window instead. OSSys shows you the very picture first. It has only what that window shows, nothing that lies over it, and is taken once.
 OSSys cannot tell what is in a picture: say no if there is a password or anything private in it. It is asked about every time.</li>
-<li>A picture needs an online model that takes pictures; the model inside OSSys takes none. The window must be in sight: bring it to the front first. Each picture counts towards the daily limit, as other pictures do.</li>
+<li>A picture needs a model that takes pictures, online or in OSSys Helper; the model inside OSSys takes none. The window must be in sight: bring it to the front first. Each picture counts towards the daily limit, as other pictures do.</li>
 <li>Pages of other websites in Browse cannot be read or pictured. Copy the words and paste them.</li>
 </ul>
 
 <h2 id="do">What it can do</h2>
-<p>With OpenAI, Anthropic, OpenRouter or another compatible address, and a model that can use tools, Angus can do these when you ask:</p>
+<p>With OpenAI, Anthropic, OpenRouter, OSSys Helper or another compatible address, and a model that can use tools, Angus can do these when you ask:</p>
 <ul>
 <li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Not what is in them.</li>
 <li><b>Arrange them</b>: bring to the front, iconise, restore, move to another workspace, or show another workspace. <b>Undo
@@ -231,7 +233,7 @@ have said yes to OSSys's own question, and leaves a line saying when. Logging ou
 
 <h2 id="where">Where your words go</h2>
 <p>With a company's model, what you write, the files you show, what Angus's actions found and the conversation so far go to that company with every question, and its own rules
-say what it does with them. With the model inside OSSys they go nowhere. The line along the bottom of Angus's window always says
+say what it does with them. With the model inside OSSys they go nowhere, and with OSSys Helper they stay on this computer. The line along the bottom of Angus's window always says
 which.</p>
 <p>The key is sealed in this browser. No program in OSSys can read it, Angus included, and it is sent only to the address it was
 given for. Turning Angus off, choosing another provider or logging out of OSSys forgets it.</p>

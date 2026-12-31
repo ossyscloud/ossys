@@ -331,13 +331,15 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:helper/pairing@0.1.0": {
+    "ossys:helper/pairing@0.2.0": {
         "funcs": {
             "status": ("status", [], ("record", [("paired", "bool"), ("connected", "bool"), ("number", "string"), ("message", "string")])),
             "pair": ("pair", [], ("result", "string", "string")),
             "outcome": ("outcome", [], ("result", None, "string")),
             "cancel": ("cancel", [], None),
             "forget": ("forget", [], ("result", None, "string")),
+            "pair_for": ("pair-for", ["string"], ("result", "string", "string")),
+            "status_for": ("status-for", ["string"], ("record", [("paired", "bool"), ("connected", "bool"), ("number", "string"), ("message", "string")])),
         },
         "resources": {
         },
@@ -443,23 +445,23 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:model/types@0.5.0": {
+    "ossys:model/types@0.6.0": {
         "funcs": {
         },
         "resources": {
             "answer": {
-                "read": ("read", ["u32"], ("result", ("list", "u8"), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+                "read": ("read", ["u32"], ("result", ("list", "u8"), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
             },
             "request": {
-                "add": ("add", [("list", "u8")], ("result", None, ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
-                "ask": ("ask", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+                "add": ("add", [("list", "u8")], ("result", None, ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
+                "ask": ("ask", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
             },
         },
     },
-    "ossys:model/keeper@0.5.0": {
+    "ossys:model/keeper@0.6.0": {
         "funcs": {
-            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
-            "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
+            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
+            "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
             "forget": ("forget", [], None),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
             "set_choice": ("set-choice", ["string", "bool"], ("result", None, "string")),
@@ -467,23 +469,31 @@ INTERFACES = {
             "set_rule": ("set-rule", ["string", ("enum", ["never", "once", "always"])], ("result", None, "string")),
             "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
             "clear_record": ("clear-record", [], ("result", "bool", "string")),
-            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
-            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
+            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
         },
         "resources": {
         },
     },
-    "ossys:model/asker@0.5.0": {
+    "ossys:model/asker@0.6.0": {
         "funcs": {
-            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
+            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
             "rules": ("rules", [], ("list", ("record", [("name", "string"), ("asking", ("enum", ["never", "once", "always"]))]))),
             "note": ("note", ["string", "string", "string"], ("result", None, "string")),
             "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
             "clear_record": ("clear-record", [], ("result", "bool", "string")),
-            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
-            "begin": ("begin", [], ("own", "ossys:model/types@0.5.0#request")),
-            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.5.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
+            "begin": ("begin", [], ("own", "ossys:model/types@0.6.0#request")),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
+        },
+        "resources": {
+        },
+    },
+    "ossys:model/local@0.6.0": {
+        "funcs": {
+            "model": ("model", [], "string"),
+            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.6.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr", "not-paired"]))),
         },
         "resources": {
         },
