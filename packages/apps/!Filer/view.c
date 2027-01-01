@@ -1193,6 +1193,14 @@ bool view_handle(const event_t *e) {
         clip_take(v->path, names, n, e->text[5] == 'x');
         free(names);
       } else if (!strcmp(e->text, "Ctrl+v")) clip_paste(v->path);
+      else if (!strcmp(e->text, "Delete")) {
+        /* (A key is easily pressed by accident: it asks whatever "Confirm deletes" says.) */
+        struct entries chosen = { grab((size_t)(v->selected + 1) * sizeof *chosen.items), 0 };
+        for (int i = 0; i < v->selected; i++)
+          if (v->selection[i] >= 0 && v->selection[i] < v->entries.len) chosen.items[chosen.len++] = entry_copy(&v->entries.items[v->selection[i]]);
+        delete_asked(v->path, &chosen);
+        entries_free(&chosen);
+      }
       else if (!strcmp(e->text, "Escape") && clip.cut) clip_set(NULL, NULL, false, true);
       break;
     case EVENT(CLOSE_MENU): {

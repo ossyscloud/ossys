@@ -1257,6 +1257,11 @@ export class Desktop {
           return;
         }
         if (event.key === "F5" || event.key === "F4") { event.preventDefault(); return this.#send({ type: "key", id: this.#focused!, key: event.key }); }
+        // Delete is the owner's too, where something is selected: the Filer asks, then deletes.
+        if (event.key === "Delete" && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !this.#menu && focused.selected?.size) {
+          event.preventDefault();
+          return this.#send({ type: "key", id: this.#focused!, key: "Delete" });
+        }
         // Ctrl-C, Ctrl-X and Ctrl-V are the owner's (the Filer's copy, cut and paste of files). Ctrl-V is let through
         // to the browser first: a paste that carries files from the computer is those files (the paste listener),
         // otherwise the owner hears the key once the browser has had its paste (within the same task, so a timer of

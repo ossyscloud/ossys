@@ -2432,6 +2432,12 @@ test("!Configure sets the desktop up: panes with Default, Cancel and Set; settin
   await page.keyboard.press("Escape");
   await expect(box(page)).toHaveCount(0);
   await expect(item(home, "Gone")).toBeVisible();
+  // The Delete key asks the same of what is selected, and a yes deletes it.
+  await item(home, "Gone").click();
+  await page.keyboard.press("Delete");
+  await expect(box(page).locator("p")).toHaveText("Delete 'Gone'?");
+  await box(page).getByRole("button", { name: "Delete" }).click();
+  await expect(item(home, "Gone")).toHaveCount(0);
 });
 
 test("a choice field opens the desktop's own menu: value ticked, keys move and choose, Escape closes", async ({ page }) => {

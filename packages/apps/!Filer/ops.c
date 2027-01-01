@@ -1738,6 +1738,13 @@ static void remove_now(const char *dir, const struct entries *chosen) {
   action_end(a, summary);
 }
 
+/* Asks whether to delete them, and does on a yes. */
+void delete_asked(const char *dir, struct entries *chosen) {
+  static const char *const buttons[] = { "Cancel", "Delete" };
+  const char *what = chosen->len == 1 ? text("'%s'", chosen->items[0].name) : text("%d items", chosen->len);
+  if (chosen->len > 0) box("Message from Filer", text("Delete %s?", what), buttons, 2, true, dir, chosen);
+}
+
 /* ---- Menus ---------------------------------------------------------------------------------------------- */
 
 #define MENU_MOST 128
@@ -2066,11 +2073,8 @@ static void choose(int index, const char *typed_) {
     }
     case DELETE:
       /* With "Confirm deletes" set in Configure, ask first. */
-      if (subject.chosen.len > 0 && option_on("filer.confirm-deletes")) {
-        static const char *const buttons[] = { "Cancel", "Delete" };
-        const char *what = subject.chosen.len == 1 ? text("'%s'", subject.chosen.items[0].name) : text("%d items", subject.chosen.len);
-        box("Message from Filer", text("Delete %s?", what), buttons, 2, true, dir, &subject.chosen);
-      } else remove_now(dir, &subject.chosen);
+      if (subject.chosen.len > 0 && option_on("filer.confirm-deletes")) delete_asked(dir, &subject.chosen);
+      else remove_now(dir, &subject.chosen);
       break;
     case DISCONNECT: {
       static const char *const buttons[] = { "Cancel", "Disconnect" };

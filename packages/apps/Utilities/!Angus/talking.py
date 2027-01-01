@@ -38,6 +38,7 @@ class Work(threading.Thread):
 
     def __init__(self, app, talk, model, fetch, budget=None, code=False, again=False):
         super().__init__(daemon=True)
+        self.program = False     # (the question is about programming)
         self.code, self.again = code, again     # (by the model for programming; the last question once more)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
@@ -372,7 +373,7 @@ class Talker:
         else:
             some = [] if pictures else [n for n in (self.settings["model"], self.code_model()) if n]
         last, can = said[-1].get("model"), {h[0] for h in a.Provider.HERE if h[3]} if p == "helper" else set()
-        return [(n, title.get(n, n), False) for n in dict.fromkeys(some) if a.one_line(n, 80) != last] + \
+        return [(n, title.get(n, n), False) for n in dict.fromkeys(some) if a.one_line(n, 80) != last or said[-1].get("think")] + \
                [(n, f"{title.get(n, n)}, thinking first", True) for n in dict.fromkeys(some) if n in can and not (a.one_line(n, 80) == last and said[-1].get("think"))]
 
     def think_first(self):
@@ -409,16 +410,17 @@ class Talker:
                 return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
             if not self.ready(lambda: self.ask(again=again, think=think)):
                 return
-        code = False
+        code = program = False
         if self.settings["provider"] == "inside":
             model = self.within()
         else:
             # (Not where pictures were shown: it was the model set that was found to take them.)
-            name = self.code_model()
-            code = bool(name) and (again == name or not again and not any(f.get("pictures") for m in self.talk.messages for f in m.get("files") or ()) and a.about_code(self.talk.messages))
+            name, program = self.code_model(), a.about_code(self.talk.messages)
+            code = bool(name) and (again == name or not again and not any(f.get("pictures") for m in self.talk.messages for f in m.get("files") or ()) and program)
             name = again or (name if code else "")
             model = a.Provider(self.asker, {**self.settings, "model": name} if name else self.settings)
-            model.think = self.think_first() if think is None else think
+            # (About programming it thinks first whatever the tick says: there it is worth the wait.)
+            model.think = program or self.think_first() if think is None else think
         self.why.pop(self.talk.name, None)
         limit = self.limit()
         try:
@@ -426,7 +428,7 @@ class Talker:
         except OSError as e:
             return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
         self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None, code, bool(again))
-        self.work.note = "Asking..."
+        self.work.program, self.work.note = program, "Asking..."
         self.work.start()
         self.follow()
 
@@ -464,7 +466,7 @@ class Talker:
             result["nothing"] = said
         self.ended(work, result, steps)
         if result["text"].strip() or did or steps or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("code", work.code), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("code", work.code), ("program", work.program), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(work.model.model or work.model.who, 80), **more)
                 if work.actions and work.actions.before:

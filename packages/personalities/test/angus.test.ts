@@ -280,7 +280,7 @@ for t in ("produce me a Fortran code with MPI that does Jacobi iteration", "Writ
     assert a.about_code(q(t)), t
 for t in ("What is my postal code?", "make me a yoga class plan", "What is Java like in summer?", "list all files in /bin", "Vitamin C is good?", "write a letter to my bank", "explain the Rust belt"):
     assert not a.about_code(q(t)), t
-print(a.about_code(q("What does it do?", "/home/x.f90")), a.about_code(q("And now?", "/home/x.txt")), a.about_code(q("And now?", code=True)), a.about_code([]))
+print(a.about_code(q("What does it do?", "/home/x.f90")), a.about_code(q("And now?", "/home/x.txt")), a.about_code(q("And now?", code=True)) and a.about_code(q("And now?", program=True)), a.about_code([]))
 talk = [{"role": "user", "text": "1"}, {"role": "assistant", "text": "a"}, {"role": "assistant", "text": "b", "again": True}]
 print([m["text"] for m in a.standing(talk)], [m["text"] for m in a.standing(talk, True)], [m["text"] for m in a.standing(q("x"))])
 `)).toBe("True False True False\n['1', 'b'] ['1'] ['Hi', 'Hello', 'x']\n");

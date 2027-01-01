@@ -602,13 +602,13 @@ NOT_CODE = re.compile(r"\b(?:zip|post|postal|area|dress|dial+ing|country|bar|qr|
 
 
 def about_code(messages):
-    """Whether the conversation's last message is about programming, or goes on from an answer by the model for that."""
+    """Whether the conversation's last message is about programming, or goes on from an answer to one that was."""
     last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "user"), None)
     if last is None:
         return False
     before = next((m for m in reversed(messages[:last]) if m["role"] == "assistant"), {})
     m = messages[last]
-    return before.get("code") is True or bool(CODE_WORDS.search(NOT_CODE.sub(" ", m["text"][:20_000]))) or any(CODE_FILES.search(f["path"]) for f in m.get("files") or ())
+    return before.get("code") is True or before.get("program") is True or bool(CODE_WORDS.search(NOT_CODE.sub(" ", m["text"][:20_000]))) or any(CODE_FILES.search(f["path"]) for f in m.get("files") or ())
 
 
 def standing(messages, again=False):
