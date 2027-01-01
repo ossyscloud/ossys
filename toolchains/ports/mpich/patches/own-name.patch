@@ -1,0 +1,16 @@
+The machine's own name is known without asking the network (written for this port).
+
+--- a/src/mpl/src/sock/mpl_host.c
++++ b/src/mpl/src/sock/mpl_host.c
+@@ -92,6 +92,11 @@
+     int i;
+     char ip_str[INET_ADDRSTRLEN] = "";
+ 
++    /* OSSys: this machine's own name needs no looking up (where there is no network that took 15 seconds). */
++    char own[MAX_HOSTNAME_LEN];
++    if (!strcmp(host, "localhost") || (gethostname(own, sizeof own) == 0 && !strcmp(own, host)))
++        return 1;
++
+     init_lhost_list();
+ 
+     /* we also try the IP address in case of inconsistent use of FQDN */

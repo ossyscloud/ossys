@@ -73,6 +73,7 @@
     "tunneld",
     "webgpu",
     "llvm/offload/build.sh",
+    "mpich",
     "llama-cpp"
   ],
   "last": [

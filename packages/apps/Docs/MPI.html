@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>MPI: programs of several processes</title></head>
+<body>
+<h1>MPI: programs of several processes</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>MPI is how large scientific programs share their work among processes that send each other messages. OSSys has MPICH 5,
+so such a program can be written and tried out here, in C, C++ or Fortran, before it goes to a larger machine. All its
+processes ("ranks") run on this computer, on as many processor cores as it has.</p>
+
+<h2 id="first">A first program</h2>
+<pre>program first
+  use mpi_f08
+  integer :: me, ranks, total
+  call MPI_Init()
+  call MPI_Comm_rank(MPI_COMM_WORLD, me)
+  call MPI_Comm_size(MPI_COMM_WORLD, ranks)
+  call MPI_Allreduce(me, total, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD)
+  print *, 'rank', me, 'of', ranks, 'total', total
+  call MPI_Finalize()
+end program</pre>
+<p>Save it as <code>first.f90</code>, and in a Terminal:</p>
+<pre>mpifort -O2 first.f90 -o first
+mpiexec -n 4 ./first</pre>
+<p>For C use <code>mpicc -O2 first.c -o first</code>, and for C++ <code>mpicxx</code>. These call OSSys's own compilers with what MPI
+needs added, and take the same options. Older Fortran works too: <code>use mpi</code> and <code>include 'mpif.h'</code>, with
+<code>mpif90</code> and <code>mpif77</code> as other names for <code>mpifort</code>.</p>
+
+<h2 id="running">Running</h2>
+<ul>
+<li><code>mpiexec</code> (or <code>mpirun</code>) takes the number of ranks after <code>-n</code>. Use no more than your computer has cores
+(<code>nproc</code> says how many): more will run, but slower.</li>
+<li>Ctrl-C ends every rank. So does one rank that fails or calls <code>MPI_Abort</code>.</li>
+<li>What you type goes to rank 0. <code>-l</code> puts the rank's number before each line printed.</li>
+<li>A rank waiting for a message soon goes to sleep, and uses no processor until the message comes.</li>
+<li>OpenMP may be used inside each rank: compile with <code>-fopenmp</code>, and set <code>OMP_NUM_THREADS</code>.</li>
+</ul>
+
+<h2 id="not">What is not here</h2>
+<ul>
+<li>Ranks on other computers.</li>
+<li>Starting more ranks from a running program (<code>MPI_Comm_spawn</code>).</li>
+<li>Windows of memory that several ranks read and write directly (<code>MPI_Win_allocate_shared</code> over more than one rank).
+The other one-sided operations work, by messages.</li>
+</ul>
+</body>
+</html>

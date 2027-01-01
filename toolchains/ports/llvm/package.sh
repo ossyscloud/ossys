@@ -51,7 +51,10 @@ if [ "${OSSYS_LLVM:-}" != 0 ] && [ ! -f "$work/.built" ] \
   mkdir -p "$work" && : > "$work/.built"
 fi
 # (A build made before flang -foffload=webgpu, 31 Dec 2026: its one patched file and flang's link, some minutes.)
-if [ "${OSSYS_LLVM:-}" != 0 ] && [ -f "$bin/flang-23" ] && [ -f "$work/wasm/build.ninja" ] && ! grep -q ossys-offload "$work/src/flang/tools/flang-driver/driver.cpp"; then
+# (Likewise one made before COMMON blocks and calls to C with characters, 1 Jan 2027: patches/flang-common.patch, flang-bind-c.patch.)
+if [ "${OSSYS_LLVM:-}" != 0 ] && [ -f "$bin/flang-23" ] && [ -f "$work/wasm/build.ninja" ] \
+    && ! { grep -q ossys-offload "$work/src/flang/tools/flang-driver/driver.cpp" && grep -q "OSSys: WebAssembly's objects have no common" "$work/src/flang/lib/Optimizer/CodeGen/CodeGen.cpp" \
+      && grep -q hasNoHiddenLengths "$work/src/flang/lib/Optimizer/CodeGen/TargetRewrite.cpp"; }; then
   LLVM_PROJECTS="clang;lld;mlir;flang" LLVM_TARGETS=flang "$here/build.sh"
 fi
 if [ ! -f "$bin/llvm" ]; then

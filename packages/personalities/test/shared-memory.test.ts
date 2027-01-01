@@ -16,7 +16,7 @@ describe("the memory of a program with threads", () => {
     expect(sharedMemory({ initial: 100, maximum: 65536 }, giving(65536, tried))).toMatchObject({ maximum: 65536, shared: true });
     expect(tried).toEqual([65536]);
     expect(sharedMemory({ initial: 100, maximum: 65536 }, giving(16384, []))).toMatchObject({ initial: 100, maximum: 16384 });
-    expect(() => sharedMemory({ initial: 9000, maximum: 65536 }, giving(8192, []))).toThrow(/has threads, and the browser cannot give it/);
+    expect(() => sharedMemory({ initial: 9000, maximum: 65536 }, giving(8192, []), () => {})).toThrow(/has threads, and the browser cannot give it/);
   });
 });
 

@@ -42,12 +42,16 @@ int32_t ossys_shared_cas32(int handle, uint32_t offset, int32_t expected, int32_
 
 /* OSSys's own system call for regions, and its operations. */
 #define OSSYS_SYS_SHARED 1103
-enum { OSSYS_SHARED_CREATE, OSSYS_SHARED_OPEN, OSSYS_SHARED_CLOSE, OSSYS_SHARED_TOKEN, OSSYS_SHARED_SIZE, OSSYS_SHARED_WAIT, OSSYS_SHARED_WAKE };
+enum { OSSYS_SHARED_CREATE, OSSYS_SHARED_OPEN, OSSYS_SHARED_CLOSE, OSSYS_SHARED_TOKEN, OSSYS_SHARED_SIZE, OSSYS_SHARED_WAIT, OSSYS_SHARED_WAKE, OSSYS_SHARED_KEYED };
 
 /** A new region of `size` bytes, all zero: its handle, or -1 (errno ENOMEM when the shared buffer is full, ENOSYS where there is none). */
 static inline int ossys_shared_create(uint32_t size) { return (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_CREATE, size); }
 /** The region with this token (ENOENT: none, or no longer). */
 static inline int ossys_shared_open(const char *token) { return (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_OPEN, token); }
+/** The region with this name, made with `size` bytes, all zero, if there is none yet; it goes with its last handle. A name is seen only
+    within a confined program's own tree, or by everything unconfined: the way for a confined program's processes to meet, which may
+    not open by token. */
+static inline int ossys_shared_keyed(const char *name, uint32_t size) { return (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_KEYED, name, size, 0); }
 static inline int ossys_shared_close(int handle) { return (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_CLOSE, handle); }
 /** Writes the region's token and a NUL into `out` (33 bytes). */
 static inline int ossys_shared_token(int handle, char out[33]) { return (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_TOKEN, handle, out); }

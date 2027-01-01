@@ -47,7 +47,7 @@ mkdirSync(out, { recursive: true });
 const t0 = performance.now();
 for (const m of MODULES) {
   await install(s, `tmp/flang-rt/lib/runtime/${m}.f90`, readFileSync(new URL(`flang-rt/lib/runtime/${m}.f90`, src)), 0o644);
-  const said = await s.run(`/usr/bin/flang -cpp -O2 -c -module-dir /usr/include/flang -mmlir -ignore-missing-type-desc /tmp/flang-rt/lib/runtime/${m}.f90 -o /tmp/mods/${m}.o`, 300_000);
+  const said = await s.run(`/usr/bin/flang -cpp -D__wasm32__ -O2 -c -module-dir /usr/include/flang -mmlir -ignore-missing-type-desc /tmp/flang-rt/lib/runtime/${m}.f90 -o /tmp/mods/${m}.o`, 300_000);
   if (/Return code/.test(said)) throw new Error(`modules: ${m} failed:\n${said}`);
   writeFileSync(`${out}/${m}.o`, await readBack(s, `tmp/mods/${m}.o`));
 }

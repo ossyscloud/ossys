@@ -43,6 +43,8 @@ The C library, compilers and runtimes
     flang and its runtime; libc++, libc++abi,
     libunwind, OpenMP's runtime; compiler-rt;
     LLDB, where it is built (/usr/share/doc/lldb)
+  MPICH 5.0.3 (mpicc, mpifort, mpiexec and its     MPICH's own (permissive);            /usr/share/doc/mpich/
+    libraries), modified, with json-c in it          json-c MIT
   CPython 3.14.10 (python, python-sci, the         PSF-2.0 and the terms LICENSE lists  /usr/share/doc/python/LICENSE
     standard library)
   NumPy 2.5.5 (/bin/python's)                      BSD-3-Clause; bundled: their own     /usr/lib/python3.14/site-packages/numpy-2.5.5.dist-info/

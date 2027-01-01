@@ -1936,6 +1936,8 @@ export class Posix {
    * SIGABRT. False if `e` is not the program's exception.
    */
   uncaught(e: unknown): boolean {
+    // (Not even instantiated: nothing of the program's has run, and `e` says why.)
+    if ((this.#exports as WebAssembly.Exports | undefined) === undefined) return false;
     const wa = WebAssembly as unknown as { Exception?: new () => { is(tag: unknown): boolean }; Tag?: new () => unknown };
     const tag = (this.#exports as unknown as Record<string, unknown>).__cpp_exception ?? this.#linker?.cppTag;
     if (!wa.Exception || !wa.Tag || !(e instanceof wa.Exception) || !(tag instanceof wa.Tag) || !e.is(tag)) return false;

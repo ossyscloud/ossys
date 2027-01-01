@@ -1,0 +1,20 @@
+flang's COMMON blocks for WebAssembly (written for this port): LLVM's WebAssembly writer has no common symbols ("common
+symbols are not yet implemented for Wasm"), so a program with a COMMON block that is given no initial values, mpif.h's
+among them, did not compile. They are weak symbols instead, filled with zeros: the files that name a block share it, and
+one that gives it values (BLOCK DATA) is taken before the others, as with common symbols. What differs: the linker takes the first
+file's size, not the largest, so a block should be as long in every file (the standard asks it of named ones), or longest
+in the file linked first.
+
+--- a/flang/lib/Optimizer/CodeGen/CodeGen.cpp
++++ b/flang/lib/Optimizer/CodeGen/CodeGen.cpp
+@@ -3722,8 +3722,9 @@
+         return mlir::LLVM::Linkage::Linkonce;
+       if (name == "linkonce_odr")
+         return mlir::LLVM::Linkage::LinkonceODR;
++      // OSSys: WebAssembly's objects have no common symbols.
+       if (name == "common")
+-        return mlir::LLVM::Linkage::Common;
++        return mlir::LLVM::Linkage::Weak;
+       if (name == "weak")
+         return mlir::LLVM::Linkage::Weak;
+     }

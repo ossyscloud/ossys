@@ -15,7 +15,7 @@ if [ ! -f "$ports/llvm/root/usr/bin/flang" ] || [ ! -f "$build/lib/libFIRDialect
   exit 0
 fi
 webgpu="$ports/dev-threads"
-want="$(cat "$here"/* "$webgpu/lib/libwebgpu.a" "$repo/.cache/sysroot-threads/.built-from" "$build/lib/libFIRDialect.a" | sha256sum | cut -d' ' -f1) $(grep -v '^#' "$repo/toolchains/musl/revision")"
+want="$(cat "$here"/* "$webgpu/lib/libwebgpu.a" "$repo/.cache/sysroot-threads/.built-from" "$build/lib/libFIRDialect.a" "$build/lib/libFIRCodeGen.a" | sha256sum | cut -d' ' -f1) $(grep -v '^#' "$repo/toolchains/musl/revision")"
 [ -x "$to" ] && [ -f "$lib/libossys_offload.a" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ] && exit 0
 work="$ports/llvm-offload-build"
 rm -rf "$work" && mkdir -p "$work" "$lib" "$(dirname "$to")"
