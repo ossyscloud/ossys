@@ -462,6 +462,8 @@ INTERFACES = {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
+            "code_model": ("code-model", [], "string"),
+            "set_code_model": ("set-code-model", ["string"], ("result", None, "string")),
             "forget": ("forget", [], None),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
             "set_choice": ("set-choice", ["string", "bool"], ("result", None, "string")),
@@ -478,6 +480,7 @@ INTERFACES = {
     "ossys:model/asker@0.6.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside", "helper"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
+            "code_model": ("code-model", [], "string"),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
             "rules": ("rules", [], ("list", ("record", [("name", "string"), ("asking", ("enum", ["never", "once", "always"]))]))),
             "note": ("note", ["string", "string", "string"], ("result", None, "string")),

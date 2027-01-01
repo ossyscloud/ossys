@@ -50,6 +50,7 @@ type question struct {
 	Most     int       `json:"most"` // tokens of the answer; 0: as many as fit
 	Messages []message `json:"messages"`
 	Tools    []tool    `json:"tools"`
+	Think    bool      `json:"think"` // first, where the model can: a better answer, and a later one
 }
 
 type message struct {
@@ -175,11 +176,12 @@ func (j *Job) listed(ctx context.Context) any {
 		Context  int    `json:"context"`
 		Tools    bool   `json:"tools"`
 		Pictures bool   `json:"pictures"`
+		Thinks   bool   `json:"thinks"`
 	}
 	list, ollama := []one{}, j.hasOllama()
 	for i := range offered {
 		if m := &offered[i]; ollama && j.has(m) {
-			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, m.Context, m.Tools, m.Pictures})
+			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, m.Context, m.Tools, m.Pictures, m.Thinks})
 		}
 	}
 	return map[string]any{"ollama": ollama, "models": list, "loaded": j.engine.loaded(ctx)}
@@ -278,6 +280,8 @@ func sayable(body []byte) (*model, map[string]any, error) {
 		return bad("too many tools")
 	case len(q.Tools) > 0 && !m.Tools:
 		return bad("this model uses no tools")
+	case q.Think && !m.Thinks:
+		return bad("this model does not think first when it is asked to")
 	case q.Most < 0:
 		return bad("a length that is not one")
 	}
@@ -328,7 +332,9 @@ func sayable(body []byte) (*model, map[string]any, error) {
 	// (What does not fit is an error, never a conversation cut without a word; and it does not think first, so that it begins to answer at
 	// once. One that cannot help it thinks as little as it can, and what it thinks is not counted in the length asked for.)
 	think := m.think
-	if think == nil {
+	if q.Think && m.Thinks {
+		think, most = true, m.Context/2
+	} else if think == nil {
 		think = false
 	} else {
 		most = min(most+thinkMost, m.Context/2)

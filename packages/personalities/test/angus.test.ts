@@ -229,6 +229,11 @@ ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small
     expect(first).toMatchObject({ model: "small:4b", tools: [{ name: "look", description: "Looks", parameters: { type: "object" } }] });
     expect(first!.messages.at(-1)).toMatchObject({ role: "user", pictures: ["/9j/"] });
     expect(second!.messages.slice(-2)).toEqual([{ role: "assistant", text: "Let me look.", calls: [{ id: "c1", name: "look", arguments: { at: "x" } }] }, { role: "tool", text: "a cat", call: "c1", tool: "look" }]);
+    // To think first, where the app says that the model can.
+    expect(await python(ANGUS, `${ask}
+p = a.Provider(asker, asker.status()); p.think = True
+print(a.converse(p, [{"role": "user", "text": "Hard"}], lambda t: None, stop)["text"], a.Provider.HERE)`)).toBe("It is blue. [('small:4b', 'Small', True, True)]\n");
+    expect([app.asked.at(-2)!.think, app.asked.at(-1)!.think]).toEqual([undefined, true]);
     // Stopped: the connection is closed, which ends the answer.
     app.answer = () => [[0x91, { text: "On and on" }]];
     const left = app.left;
@@ -252,6 +257,19 @@ except LookupError as e: print("refused" if "denied" in str(e) else e)`)).toBe("
     expect(await python("/tmp", `import subprocess; print(subprocess.run(["/bin/python", "/bin/ask", "x"], capture_output=True, text=True, stdin=subprocess.DEVNULL, start_new_session=True).stderr)`)).toContain("ask needs a language model");
     expect(asked.length).toBe(before);
   }, 120_000);
+
+  it("tells a question about programming by plain rules, and gives a model one answer to each question (ADR 0206)", async () => {
+    expect(await python(ANGUS, String.raw`
+q = lambda text, *files, **more: [{"role": "user", "text": "Hi"}, {"role": "assistant", "text": "Hello", **more}, {"role": "user", "text": text, "files": [{"path": f} for f in files]}]
+for t in ("produce me a Fortran code with MPI that does Jacobi iteration", "Write a Python script that renames files", "fix this:\n\x60\x60\x60\nx\n\x60\x60\x60", "How do I write a loop in C?", "I get a syntax error in my shell script"):
+    assert a.about_code(q(t)), t
+for t in ("What is my postal code?", "make me a yoga class plan", "What is Java like in summer?", "list all files in /bin", "Vitamin C is good?", "write a letter to my bank", "explain the Rust belt"):
+    assert not a.about_code(q(t)), t
+print(a.about_code(q("What does it do?", "/home/x.f90")), a.about_code(q("And now?", "/home/x.txt")), a.about_code(q("And now?", code=True)), a.about_code([]))
+talk = [{"role": "user", "text": "1"}, {"role": "assistant", "text": "a"}, {"role": "assistant", "text": "b", "again": True}]
+print([m["text"] for m in a.standing(talk)], [m["text"] for m in a.standing(talk, True)], [m["text"] for m in a.standing(q("x"))])
+`)).toBe("True False True False\n['1', 'b'] ['1'] ['Hi', 'Hello', 'x']\n");
+  }, 60_000);
 
   it("shows a model's text only escaped, its links as numbers; keeps conversations a line a message, for their owner alone", async () => {
     expect(await python(ANGUS, String.raw`

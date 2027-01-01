@@ -31,6 +31,10 @@ Not yet released. This section is not shown on the public page.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
 - If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not. Asked for a program or a text, it is told to save it as a file and open that, not an empty Edit.
 - Angus can export a whole conversation as a Markdown file, and shows below the answer that it is working, at what and for how long.
+- Angus shows how long the conversation is, in tokens, and how many the model can hold.
+- Ask again with another model: below Angus's answer are the other models that could answer the same question. Only ones of the same company, or on your own computer as the first was, so your words go nowhere new.
+- A model for programming: choose one in Configure ▸ Angus, and Angus asks it when your question is about code, and says so.
+- Think first: with Qwen4 in OSSys Helper, tick it in Angus's window for harder questions. The answer is better and comes later.
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
 - A session you suspend comes back whole in another browser even if you opened a Terminal the moment its icon appeared.
 - Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.

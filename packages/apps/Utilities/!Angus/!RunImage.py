@@ -134,7 +134,8 @@ class Main(Window):
             {"kind": "button", "name": "show", "label": "Show a file..."},
             {"kind": "button", "name": "window", "label": "Show a window..."},
             {"kind": "button", "name": "new", "label": "New"},
-            {"kind": "button", "name": "talks", "label": "Conversations"}])
+            {"kind": "button", "name": "talks", "label": "Conversations"},
+            *([{"kind": "tick", "name": "think", "label": "Think first", "value": "on" if self.app.think_first() else "off"}] if self.app.may_think() else [])])
 
     def web_link(self, url, label):
         return self.href(label, lambda: self.app.open_web(url))
@@ -274,7 +275,8 @@ class Main(Window):
             return (f"{'' if m is self.app.talk.messages[0] else '<hr>'}<p><b>You</b> <small>{esc(when)}</small></p><p>{esc(m['text']).replace(chr(10), '<br>')}</p>"
                     + (f"<ul>{''.join(shown)}</ul>" if shown else ""))
         uses = self.uses(m["text"], back) if m["text"].strip() else ""
-        out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {uses}</small></p>",
+        by = esc(a.one_line(m.get('model', ''), 80)) + (", for code" if m.get("code") is True else "") + (", thinking first" if m.get("think") is True else "") + (", asked again" if m.get("again") is True else "")
+        out = [f"<p><b>Angus</b> <small>{by} &nbsp; {uses}</small></p>",
                self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()),
                f"<p><small>{within.NO_FILE if m['nothing'] == 'files' else within.NOTHING}</small></p>" if m.get("nothing") else "",
                a.render(m["text"], self.web_link, code=lambda text, word: f"<p><small>{self.uses(text, back, word)}</small></p>")]
@@ -289,6 +291,8 @@ class Main(Window):
             out.append(f"<p><small><i>{esc(m['note'])}</i></small></p>")
         if m.get("end") in talking.ENDS:
             out.append(f"<p><small><i>{talking.ENDS[m['end']]}</i></small></p>")
+        if m is self.app.talk.messages[-1] and not self.app.work and (others := self.app.others()):
+            out.append(f"<p><small>Ask again with: {' &nbsp; '.join(self.href(esc(title), lambda n=n, think=think: self.app.ask_again(n, think)) for n, title, think in others[:10])}</small></p>")
         return "".join(out)
 
     def status(self):
@@ -302,7 +306,8 @@ class Main(Window):
             limit, provider = app.settings["daily_limit"], app.settings["provider"]
             if provider not in ("none", "inside", "helper"):
                 note += f" Used today: {app.used.today():,}{f' of {limit:,}' if limit else ''} tokens."
-        self.window.set_status(note)
+        size = self.app.talk.size()
+        self.window.set_status(note + (f"\t{size}" if size else ""))
 
 
 class Talks(Window):
@@ -998,6 +1003,8 @@ class Angus(talking.Talker):
                 self.close_ask()
             else:
                 win.chosen()
+        elif kind == "form-changed" and event["text"] == "think" and win is self.main and win:
+            wimp.set_option(talking.THINK, dict(win.window.get_values()).get("think", "off"))
         elif kind == "form-button" and win is self.main and win:
             self.button(event["text"])
         elif kind == "key-press" and event["text"] == "Escape" and win is self.main and win:

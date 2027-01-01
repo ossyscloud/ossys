@@ -139,6 +139,10 @@ interface keeper {
   /// with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else
   /// is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing.
   set: func(provider: provider, address: string, model: string, daily-limit: u32, key: list<u8>) -> result<_, string>;
+  /// The model of the same provider that is asked what is about programming, where it is another than the one set; "": none (0.6).
+  code-model: func() -> string;
+  /// Sets it. `set` forgets it with a new provider or address.
+  set-code-model: func(model: string) -> result<_, string>;
   /// Forgets everything set, the key first.
   forget: func();
   /// What Angus may do, every choice there is (0.2).
@@ -166,6 +170,8 @@ interface asker {
   use types.{settings, choice, rule, entry, failure, reply, request};
 
   status: func() -> settings;
+  /// The model of the same provider that is asked what is about programming; "": the one set (0.6).
+  code-model: func() -> string;
   /// What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else.
   choices: func() -> list<choice>;
   /// When Angus asks before each kind of action, as the user chose it in Configure (0.4): read before each use.

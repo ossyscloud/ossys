@@ -646,7 +646,7 @@ interface wimp {
     set-bottom-bar: func(controls: list<control>);
     /// A line of text along the bottom of the window ("" takes it away): what the window is
     /// doing, or why. In a document window the target of the link under the pointer shows
-    /// there while the pointer is on it.
+    /// there while the pointer is on it. What follows a tab stands at the line's right.
     set-status: func(text: string);
     /// For a document window: replaces what it shows with `html`, which the desktop cleans
     /// to a plain subset (text, headings, paragraphs, lists, links, emphasis, code,

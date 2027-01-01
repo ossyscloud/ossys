@@ -39,7 +39,7 @@ export class HelperStandIn {
       const b = Buffer.from(data as Uint8Array), id = b.readUInt32LE(1), payload = b.subarray(5);
       if (b[0] === 0x0c) frame(0x8c, 0, createHmac("sha256", createHash("sha256").update(TOKEN).digest()).update("OSSys Helper proof 1\0").update(payload.subarray(0, 32)).digest());
       else if (b[0] === 0x01) { good = payload.subarray(1).toString() === TOKEN && this.jobs.includes(url.includes("models") ? "models" : "network"); if (good) frame(0x81, 0, '{"version":1,"name":"stand-in"}'); else frame(0x8f, 0, "\x09\0no"); }
-      else if (good && b[0] === 0x10) frame(0x90, id, JSON.stringify({ ollama: true, loaded: null, models: [{ name: "small:4b", title: "Small", maker: "nobody", size: 5, context: 4096, tools: true, pictures: true }] }));
+      else if (good && b[0] === 0x10) frame(0x90, id, JSON.stringify({ ollama: true, loaded: null, models: [{ name: "small:4b", title: "Small", maker: "nobody", size: 5, context: 4096, tools: true, pictures: true, thinks: true }] }));
       else if (good && b[0] === 0x11) {
         parts.push(payload.subarray(1));
         if (payload[0]! & 1) return;

@@ -16,8 +16,8 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 | | | `0x93` FAILED | in place of an answer, or in the middle of one: a code (2 bytes, little-endian), then why, in words |
 | | | `0x8f` ERROR | the connection is over: a code, then why |
 
-- **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures"}],"loaded":null or {"name","size","card","until"}}`. Only models that are here whole.
-- **ASK**: `{"model","most","messages","tools"}`. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
+- **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures","thinks"}],"loaded":null or {"name","size","card","until"}}`. Only models that are here whole. `thinks` (since 0.2.3): it can think before it answers, if the question asks for that.
+- **ASK**: `{"model","most","messages","tools","think"}`. `think` (since 0.2.3, and only for a model whose `thinks` is true): it is to think first. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
   `pictures` are JPEGs or PNGs in base64; `calls` are what the assistant asked for, `{"id","name","arguments"}`; `call` and `tool` say which of them a `tool` message
   answers; `thought` is what an assistant message came with, sent back only if the app gave it. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.
 - **PIECE**: `{"text"}` or `{"calls"}`; since 0.2.1 also `{"thought"}`, what the model thinks before it answers, never part of the answer, and `{"doing"}`, what is

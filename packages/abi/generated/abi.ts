@@ -626,7 +626,7 @@ export interface DesktopWindow extends Handle {
   /** The same along the bottom of the window, below its contents and above its status line (0.45). A window may have both: their controls' names are then all different, and get-values gives them all. */
   setBottomBar(controls: DesktopControl[]): void;
   setBottomBarAsync(controls: DesktopControl[]): Promise<void>;
-  /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
+  /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. What follows a tab stands at the line's right. */
   setStatus(text: string): void;
   setStatusAsync(text: string): Promise<void>;
   /** For a document window: replaces what it shows with `html`, which the desktop cleans to a plain subset (text, headings, paragraphs, lists, links, emphasis, code, quotations, tables, pictures from data: URLs, rules) and shows where nothing in it can run: no scripts, styles, frames, forms or fetches. `base` is what links are made whole against (a URL, or a path in the filing system). `at` says where to show from: "" the top, "#name" an anchor, or a number of pixels down. */
@@ -788,7 +788,7 @@ export interface DesktopWindowImpl {
   setToolbar(controls: DesktopControl[], caller: Caller): MaybePromise<void>;
   /** The same along the bottom of the window, below its contents and above its status line (0.45). A window may have both: their controls' names are then all different, and get-values gives them all. */
   setBottomBar(controls: DesktopControl[], caller: Caller): MaybePromise<void>;
-  /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
+  /** A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. What follows a tab stands at the line's right. */
   setStatus(text: string, caller: Caller): MaybePromise<void>;
   /** For a document window: replaces what it shows with `html`, which the desktop cleans to a plain subset (text, headings, paragraphs, lists, links, emphasis, code, quotations, tables, pictures from data: URLs, rules) and shows where nothing in it can run: no scripts, styles, frames, forms or fetches. `base` is what links are made whole against (a URL, or a path in the filing system). `at` says where to show from: "" the top, "#name" an anchor, or a number of pixels down. */
   setDocument(html: string, base: string, at: string, caller: Caller): MaybePromise<void>;
@@ -2523,6 +2523,12 @@ export interface ModelKeeper extends Handle {
   /** Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
   set(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array): Result<void, string>;
   setAsync(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array): Promise<Result<void, string>>;
+  /** The model of the same provider that is asked what is about programming, where it is another than the one set; "": none (0.6). */
+  codeModel(): string;
+  codeModelAsync(): Promise<string>;
+  /** Sets it. `set` forgets it with a new provider or address. */
+  setCodeModel(model: string): Result<void, string>;
+  setCodeModelAsync(model: string): Promise<Result<void, string>>;
   /** Forgets everything set, the key first. */
   forget(): void;
   forgetAsync(): Promise<void>;
@@ -2555,6 +2561,10 @@ export interface ModelKeeperImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
   /** Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
   set(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array, caller: Caller): MaybePromise<Result<void, string>>;
+  /** The model of the same provider that is asked what is about programming, where it is another than the one set; "": none (0.6). */
+  codeModel(caller: Caller): MaybePromise<string>;
+  /** Sets it. `set` forgets it with a new provider or address. */
+  setCodeModel(model: string, caller: Caller): MaybePromise<Result<void, string>>;
   /** Forgets everything set, the key first. */
   forget(caller: Caller): MaybePromise<void>;
   /** What Angus may do, every choice there is (0.2). */
@@ -2581,6 +2591,9 @@ export interface ModelKeeperImpl {
 export interface ModelAsker extends Handle {
   status(): ModelSettings;
   statusAsync(): Promise<ModelSettings>;
+  /** The model of the same provider that is asked what is about programming; "": the one set (0.6). */
+  codeModel(): string;
+  codeModelAsync(): Promise<string>;
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(): ModelChoice[];
   choicesAsync(): Promise<ModelChoice[]>;
@@ -2608,6 +2621,8 @@ export interface ModelAsker extends Handle {
 }
 export interface ModelAskerImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
+  /** The model of the same provider that is asked what is about programming; "": the one set (0.6). */
+  codeModel(caller: Caller): MaybePromise<string>;
   /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
   choices(caller: Caller): MaybePromise<ModelChoice[]>;
   /** When Angus asks before each kind of action, as the user chose it in Configure (0.4): read before each use. */
@@ -4390,6 +4405,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
+      { name: "code-model", js: "codeModel", params: [], result: "string", names: [] },
+      { name: "set-code-model", js: "setCodeModel", params: ["string"], result: { k: "result", ok: null, err: "string" }, names: ["model"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
@@ -4407,6 +4424,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:model/asker@0.6.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "code-model", js: "codeModel", params: [], result: "string", names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "rules", js: "rules", params: [], result: { k: "list", t: T_model_types_rule }, names: [] },
       { name: "note", js: "note", params: ["string", "string", "string"], result: { k: "result", ok: null, err: "string" }, names: ["answer", "what", "sent"] },

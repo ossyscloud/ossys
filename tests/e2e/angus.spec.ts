@@ -58,6 +58,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await button(form, "list").click();
   await expect(form).toContainText("OpenAI has 2 models", { timeout: 30_000 });
   await form.locator('select[data-name="found"]').selectOption("small-dog");
+  await form.locator('input[data-name="code"]').fill("big-dog");
   await expect(form.locator('input[data-name="model"]')).toHaveValue("small-dog");
   await button(form, "test").click();
   await expect(form).toContainText("It works: OpenAI answered.", { timeout: 30_000 });
@@ -73,6 +74,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await expect(reader(main)).toContainText(/[◐◓◑◒] Thinking\.\.\. [1-9] s/, { timeout: 20_000 });
   await expect(reader(main)).toContainText('A Samoyed is a dog. <img src=x onerror="parent.CANARY=1"> more (dogs.example) [key]', { timeout: 60_000 });
   await expect(main.locator(":scope > .status")).toContainText("is sent to OpenAI (small-dog). Used today: 1,234 of 200,000 tokens.");
+  await expect(main.locator(":scope > .status.split > span").last()).toHaveText("1,234 tokens");
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   for (const l of await reader(main).locator("a").evaluateAll((all) => all.map((a) => a.getAttribute("data-href") ?? ""))) expect(l).toMatch(/^\/angus\/\d+$/);
@@ -83,6 +85,14 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   expect(asked.map((q) => q.body).join()).not.toContain(KEY);
 
   await expect(reader(main)).not.toContainText("Thinking...");
+
+  // The same question again, of the other model of the same provider: it is not given the first's answer.
+  await reader(main).locator("a", { hasText: /^big-dog$/ }).click();
+  await expect(reader(main)).toContainText("big-dog, for code, asked again", { timeout: 60_000 });
+  const again = JSON.parse(asked.at(-1)!.body) as { model: string; messages: { role: string; content: string }[] };
+  expect([again.model, again.messages.slice(1)]).toEqual(["big-dog", [{ role: "user", content: "What is a Samoyed?" }]]);
+  await expect(reader(main)).toContainText("Ask again with: small-dog");
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/again.png` });
 
   // The whole conversation as Markdown, by the menu.
   await page.locator('#iconbar .icon[data-icon-name="Angus"]').click({ button: "right" });
@@ -125,7 +135,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await expect(term).toBeVisible({ timeout: 30_000 });
   await term.click();
   await page.keyboard.type("grep -c '^## You, \\|^## Angus, .*small-dog\\|^A \\*\\*Samoyed' ~/talk.md; grep -rlF sk-stand'-'in-0123 /home /tmp /var/log /proc/[0-9]*/{cmdline,environ,status} 2>/dev/null; stat -c '%a %n' ~/.local/share/angus; echo looked=$?\n", { delay: 5 });
-  await expect.poll(() => term.innerText(), { timeout: 60_000 }).toMatch(/\n3\s+700 \/home\/\.local\/share\/angus\s+looked=0/);
+  await expect.poll(() => term.innerText(), { timeout: 60_000 }).toMatch(/\n4\s+700 \/home\/\.local\/share\/angus\s+looked=0/);
   expect(await term.innerText()).not.toMatch(/^\/(home|tmp|var|proc)\S*$/m);
 
   await page.locator('#iconbar .icon[data-icon-name="Angus"]').click();

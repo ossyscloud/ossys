@@ -24,6 +24,18 @@ downloads it. There are <a href="#inside">seven to choose from</a>. It is slower
 <p>Paste the key, press <b>List models</b> and choose one (or type a model's name), then <b>Test</b>, which asks one very short
 question. If a company's list is long, type part of a name in Model first.</p>
 
+<h3 id="again">Another model for the same question</h3>
+<p>Below the last answer, <b>Ask again with</b> lists the other models that could answer. Press one, and it is given the same question, without the
+answer before. Both answers stay in the window, each with its model's name; if you go on, the model is given the newer one. The list holds only models of the
+company you already use, or those in OSSys Helper on your computer, so what you wrote goes nowhere new. It is not there with the model inside OSSys.</p>
+<h3 id="code">A model for programming</h3>
+<p>Some models are better at programs than at the rest. In Configure &#9656; Angus give one as the model for programming, and Angus asks it when you
+write about code or show it a program, and until you go on to something else in a new conversation. Its answers say "for code". Angus decides by plain rules, such as the name of a
+language or a block of code in what you write. If it misses one, use Ask again with. A model on your own computer has to be loaded first, which can take a minute or more.</p>
+<h3 id="think">Think first</h3>
+<p>Some models in OSSys Helper can work a question through before they answer. Tick <b>Think first</b> beside the buttons for that. It helps most with programs,
+sums and anything of several steps, and the answer takes much longer to begin. What the model thinks is not shown or kept.</p>
+
 <h2 id="inside">The models inside OSSys</h2>
 <p>Choose one in Configure &#9656; Angus. <code>ask</code> uses the same one. All are under the Apache-2.0 licence, which lets anyone use them for anything. The first is what you have unless you choose. The memory is what must be free while Angus's window is open.</p>
 <table>
@@ -263,6 +275,8 @@ home folder (<code>.local/share/angus</code>), kept wherever that is kept, Dropb
 confined cannot see them; other programs of yours can, as they can the rest of your files.</p>
 <p><b>Export as Markdown...</b>, in the menu of Angus's window or icon, saves the whole conversation you are in as one file: what you and Angus wrote, which model
 answered, and a line for each thing it read or did. What was in the files it read is not put in.</p>
+<p>At the right of the line along the bottom is how long the conversation is, in tokens (about three quarters of a word each), and how many the model can hold,
+where its provider says. Each question sends the whole conversation again, so a long one is slower, and with an online model costs more.</p>
 <p>When a conversation is too long for the model, its oldest messages are left out of what is sent, and the window says so.</p>
 
 <h2 id="terminal">In the Terminal</h2>

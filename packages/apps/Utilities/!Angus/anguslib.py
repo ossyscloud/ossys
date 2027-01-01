@@ -235,6 +235,13 @@ class Talk:
         self.history.write(self.name, {"asked": who, "count": len(self.messages)})
         self.asked.append((who, len(self.messages)))
 
+    def size(self):
+        """How long the conversation was at its last answer, in tokens, and what the model that gave it holds, where that is known; "" before one."""
+        n = next((m["context"] for m in reversed(self.messages) if isinstance(m.get("context"), list)), ())
+        if len(n) != 2 or not all(type(x) is int and x >= 0 for x in n) or not n[0]:
+            return ""
+        return f"{n[0]:,}{f' of {n[1]:,}' if n[1] else ''} tokens"
+
     def went_to(self, m):
         """Whom one of the messages was sent to, each once."""
         i = next((i for i, x in enumerate(self.messages) if x is m), len(self.messages))
@@ -582,6 +589,38 @@ def args_of(given):
 DOING = {"starting": "Starting Ollama...", "loading": "Loading the model into memory. This can take some minutes...", "reading": "Reading what you asked...", "waiting": "Waiting for another question to be answered..."}
 
 
+# Whether a question is about programming, for the model set for that (ADR 0206): by its words and what is shown with it, in plain rules. What is missed is asked of the
+# usual model, and "Ask again with" is there.
+CODE_FILES = re.compile(r"\.(py|js|mjs|ts|tsx|jsx|c|h|cc|cpp|hpp|cs|java|kt|rs|go|rb|php|pl|lua|swift|f|f90|f95|f03|f08|for|sh|bash|sql|bas|asm|s|m|r|jl|hs|ml|css|wgsl|glsl|cmake|patch|diff)$", re.I)
+LANGUAGE = (r"(?:python|java ?script|typescript|fortran|java|kotlin|rust|golang|ruby|php|perl|lua|swift|haskell|julia|cobol|pascal|basic|assembl(?:y|er)|sql|css|bash|shell|awk|sed|regex|matlab"
+            r"|mpi|openmp|openacc|cuda|opencl|numpy|pandas|pytorch|react|(?<!\w)c\+\+|(?<!\w)c#|(?-i:(?<!\w)C(?!\w)))")
+CODE_WORDS = re.compile(r"```|\b(?:source code|stack ?trace|traceback|segfault|segmentation fault|syntax error|compiler? error|unit tests?|refactor|regular expression|pull request|git (?:commit|rebase|merge))\b"
+                        r"|\b(?:write|make|produce|create|give|show|generate|need|want|fix|debug|finish|complete|improve|optimi[sz]e|port|convert|translate|review|explain|test|compile)\b[^.?!\n]{0,60}?"
+                        r"\b(?:code|script|function|subroutine|algorithm|class|macro|makefile|" + LANGUAGE + r" (?:program|code|script|function|version|module|library|query|command|one-liner|example))\b"
+                        r"|\b(?:program|code|script|function|query|loop|module)\b[^.?!\n]{0,20}\b(?:in|using|with) " + LANGUAGE + r"|\b(?:bug|error|exception)\b[^.?!\n]{0,40}\b(?:code|script|function|" + LANGUAGE + r")(?!\w)", re.I)
+NOT_CODE = re.compile(r"\b(?:zip|post|postal|area|dress|dial+ing|country|bar|qr|building|highway|morse|voucher|discount|promo(?:tional)?|tax) codes?\b|\bcode of (?:conduct|practice)\b|\b(?:yoga|dance|evening) class\b", re.I)
+
+
+def about_code(messages):
+    """Whether the conversation's last message is about programming, or goes on from an answer by the model for that."""
+    last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "user"), None)
+    if last is None:
+        return False
+    before = next((m for m in reversed(messages[:last]) if m["role"] == "assistant"), {})
+    m = messages[last]
+    return before.get("code") is True or bool(CODE_WORDS.search(NOT_CODE.sub(" ", m["text"][:20_000]))) or any(CODE_FILES.search(f["path"]) for f in m.get("files") or ())
+
+
+def standing(messages, again=False):
+    """The conversation as a model is given it: of the answers to one question, where it was asked again, the last; none of them if it is now (`again`)."""
+    out = []
+    for m in messages:
+        if m["role"] == "assistant" and m.get("again") and out and out[-1]["role"] == "assistant":
+            out.pop()
+        out.append(m)
+    return out[:-1] if again and out and out[-1]["role"] == "assistant" else out
+
+
 class Provider:
     """The model Configure has set, asked through the Net module, which adds the key and chooses the address.
 
@@ -590,9 +629,12 @@ class Provider:
     model's own words back, "calls": [(id, name, arguments)], "results": [(text, refused)]}."""
 
     LEARNT = {}
+    SIZES = {}      # the tokens each model holds, as its provider says; 0: it does not
+    HERE = []       # OSSys Helper's models as it last listed them: (its name for one, its title, whether it takes pictures, whether it can think first when asked)
     SEES = {}       # why each model asked about is given no pictures; "": it is
 
     def __init__(self, asker, settings):
+        # (`settings`' model may be another of the same provider's than the one set: the one for programming, or one the user asks again.)
         self.asker, self.settings, self.answer, self.tell = asker, settings, None, lambda note: None    # (`tell`: as Inside's)
         self.who, self.model = NAMES[settings["provider"]], settings["model"]
         if settings["provider"] == "compatible":
@@ -601,6 +643,7 @@ class Provider:
         self.free = settings["provider"] == "helper"      # (on this computer: nothing of it is counted against the day's limit)
         self.name = (settings["provider"], settings["address"], self.model)
         self.how = self.LEARNT.get(self.name, 0)
+        self.think = False      # (that it is to think before it answers: OSSys Helper's alone, and those of its models that can)
 
     def acts(self):
         """Whether it is to be offered tools."""
@@ -623,6 +666,26 @@ class Provider:
                 f"OSSys does not know the model '{one_line(self.model)}' as one that takes pictures: OpenAI named those on 30 December 2026, and a newer one is not among them. Choose another in {SETUP}." if provider == "openai"
                 else f"{who} does not say that the model '{one_line(self.model)}' takes pictures, so none is sent to it. Choose another in {SETUP}.")
         return self.SEES[self.name]
+
+    def size(self):
+        """The tokens the model holds in all, or 0 where that is not known. Asked once; never of OpenAI, whose list does not say."""
+        if self.name not in self.SIZES:
+            self.SIZES[self.name] = 0
+            try:
+                some = [m for m in (self.listed() if self.settings["provider"] != "openai" else ()) if isinstance(m, dict)]
+                if self.free:
+                    Provider.HERE = [(m["id"], one_line(m.get("title") or m["id"], 60), sees(m), (m.get("capabilities") or {}).get("reasoning") is True) for m in some if isinstance(m.get("id"), str)]
+                m = next((m for m in some if m.get("id") == self.model), {})
+                self.SIZES[self.name] = next((n for k in ("context", "context_length", "max_input_tokens", "max_model_len") if type(n := m.get(k)) is int and n > 0), 0)
+            except Failure:
+                pass
+        return self.SIZES[self.name]
+
+    def thinks(self):
+        """Whether this model can think first when it is asked to. (Asks the app what it has, the first time.)"""
+        if self.free and not self.HERE:
+            self.size()
+        return self.free and any(thinks for name, _, _, thinks in self.HERE if name == self.model)
 
     def listed(self):
         """The provider's own list of its models. Raises Failure."""
@@ -699,6 +762,8 @@ class Provider:
             body["tools"] = [{"type": "function", "function": {"name": n, "description": d, "parameters": schema}} for n, d, schema in tools]
             if self.how == 1:
                 body["reasoning_effort"] = "none"
+        if self.think and self.thinks():
+            body["reasoning_effort"] = "high"
         # (OpenAI's own words, which others may refuse: a limit to the answer, and that it is not to be stored for the account.)
         return {**body, "max_completion_tokens": ANSWER_MOST, "store": False} if self.settings["provider"] == "openai" else body
 
@@ -854,6 +919,9 @@ class Inside:
     def holds(self):
         """The tokens it is to hold: more where files are to be read, and what they were is kept beside the tools."""
         return localmodel.HOLDS_ACTING if self.acts() else localmodel.HOLDS
+
+    def size(self):
+        return self.talk.holds if self.talk else self.holds()
 
     def fits(self, text):
         """How many characters of a text there is room for now, beside what has been read and an answer."""
@@ -1022,12 +1090,13 @@ class Off:
 
 
 def converse(model, messages, say, stop, actions=None, budget=None):
-    """Answers the last of `messages`. Returns {"text", "end", "left_out", "used", "why", "unable"}: `end` is "stop", "length",
+    """Answers the last of `messages`. Returns {"text", "end", "left_out", "used", "why", "unable", "context"}: `end` is "stop", "length",
     "refused", "stopped" (by the user), "failed" (`why` is then the Failure), "actions" (as many as may be done, and the user has not said to go on),
     "refusals" (the user said no twice), "budget", or one of within.py's; `text` is what came, all the same. `actions` (actions.Actions; None: talk alone): the tools the model is
     offered; what it asks for is done, or refused, there, and it is asked again with what came of it. `budget`: the tokens
-    left today, looked at before each request after the first. `unable`: it was found not to take tools."""
-    text, most, tries, left_out, used, sent, steps, unable, start = [], SENT_MOST, 0, 0, 0, [], [], False, 0
+    left today, looked at before each request after the first. `unable`: it was found not to take tools. `context`: the tokens of the conversation now,
+    with this answer (the last request's, as counted where the model answers), or 0."""
+    text, most, tries, left_out, used, sent, steps, unable, start, context = [], SENT_MOST, 0, 0, 0, [], [], False, 0, 0
 
     def take(words):
         # (What is said after an action stands apart from what was said before it.)
@@ -1045,14 +1114,15 @@ def converse(model, messages, say, stop, actions=None, budget=None):
 
     def result(end, why=None):
         cut = guess() if end in ("stopped", "failed") and len(text) > start else 0
-        return {"text": "".join(text), "end": end, "left_out": left_out, "used": used + cut, "why": why, "unable": unable}
+        return {"text": "".join(text), "end": end, "left_out": left_out, "used": used + cut, "why": why, "unable": unable, "context": context}
 
     while True:
         tools = actions.tools() if actions and model.acts() else ()
         try:
             sent, left_out = fit(messages, most)
             done = model.ask(sent, take, stop, steps, tools)
-            used += done["used"] if done["used"] is not None else guess()
+            last = done["used"] if done["used"] is not None else guess()
+            used, context = used + last, model.spent if isinstance(model, Inside) else last
             if done["end"] != "tools":
                 return result(done["end"])
             results, pictures = [], []

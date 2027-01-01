@@ -65,7 +65,7 @@ const json = (f: Frame) => JSON.parse(text.decode(f.payload)) as Record<string, 
 interface Call { id: string; type?: string; function: { name: string; arguments: string } }
 interface Part { type: string; text?: string; image_url?: { url: string } }
 interface Said { role: string; content?: string | Part[] | null; tool_calls?: Call[]; tool_call_id?: string; reasoning_content?: string }
-interface Asked { model: string; messages: Said[]; stream?: boolean; tools?: { function: { name: string; description?: string; parameters: unknown } }[]; max_completion_tokens?: number; max_tokens?: number }
+interface Asked { model: string; messages: Said[]; stream?: boolean; tools?: { function: { name: string; description?: string; parameters: unknown } }[]; max_completion_tokens?: number; max_tokens?: number; reasoning_effort?: string }
 
 /** A question in OpenAI's format, in the app's words. Throws where it is not one. */
 export function question(a: Asked): unknown {
@@ -85,7 +85,7 @@ export function question(a: Asked): unknown {
     };
   });
   const tools = (a.tools ?? []).map((t) => ({ name: t.function.name, description: t.function.description ?? "", parameters: t.function.parameters }));
-  return { model: a.model, most: a.max_completion_tokens ?? a.max_tokens ?? 0, messages, ...(tools.length ? { tools } : {}) };
+  return { model: a.model, most: a.max_completion_tokens ?? a.max_tokens ?? 0, messages, ...(tools.length ? { tools } : {}), ...(a.reasoning_effort && a.reasoning_effort !== "none" ? { think: true } : {}) };
 }
 
 const failed = (code: string, message: string) => ({ error: { type: "ossys_helper", code, message } });
@@ -171,8 +171,8 @@ export function models(port: NetPort | undefined, needs: HelperModelsNeeds) {
         l.ws.send(frame(ASK.MODELS, 1));
         const f = await l.next(ANSWER_MS);
         if (f?.op !== ASK.LISTED) return reply(503, failed("lost", "it did not answer as expected"));
-        const said = json(f) as { models?: { name: string; title: string; size: number; context: number; tools: boolean; pictures: boolean }[] };
-        return reply(200, { object: "list", data: (said.models ?? []).map((m) => ({ id: m.name, object: "model", title: m.title, size: m.size, context: m.context, capabilities: { vision: m.pictures, function_calling: m.tools } })) });
+        const said = json(f) as { models?: { name: string; title: string; size: number; context: number; tools: boolean; pictures: boolean; thinks?: boolean }[] };
+        return reply(200, { object: "list", data: (said.models ?? []).map((m) => ({ id: m.name, object: "model", title: m.title, size: m.size, context: m.context, capabilities: { vision: m.pictures, function_calling: m.tools, reasoning: m.thinks === true } })) });
       } finally { stop(); l.ws.close(); }
     },
     /** Asks. A stream begins at once, before the model does (it may take a minute to be read from the disc), so that closing it is always a way to stop. */

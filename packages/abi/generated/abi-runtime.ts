@@ -627,6 +627,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
+      { name: "code-model", js: "codeModel", params: [], result: "string", names: [] },
+      { name: "set-code-model", js: "setCodeModel", params: ["string"], result: { k: "result", ok: null, err: "string" }, names: ["model"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
@@ -644,6 +646,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:model/asker@0.6.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "code-model", js: "codeModel", params: [], result: "string", names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "rules", js: "rules", params: [], result: { k: "list", t: T_model_types_rule }, names: [] },
       { name: "note", js: "note", params: ["string", "string", "string"], result: { k: "result", ok: null, err: "string" }, names: ["answer", "what", "sent"] },

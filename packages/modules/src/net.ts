@@ -1351,6 +1351,7 @@ export default {
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
         "ossys:model/keeper@0.6.0": {
+          codeModel: async () => (await model()).codeModel(), setCodeModel: async (name) => (await model()).setCodeModel(name),
           status: async () => (await model()).status(),
           set: async (provider, address, name, limit, key) => (await model()).set(provider, address, name, limit, key),
           forget: async () => (await model()).forget(),
@@ -1360,6 +1361,7 @@ export default {
           models: async (caller) => (await model()).models(caller), test: async (caller) => (await model()).test(caller),
         },
         "ossys:model/asker@0.6.0": {
+          codeModel: async () => (await model()).codeModel(),
           status: async () => (await model()).status(), choices: async () => (await model()).choices(), rules: async () => (await model()).rules(), ask: async (body, caller) => (await model()).ask(body, caller),
           begin: async () => (await model()).begin(), models: async (caller) => (await model()).models(caller),
           note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),

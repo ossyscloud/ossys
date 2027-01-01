@@ -642,6 +642,9 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 .window > .status { grid-column: 1 / -1; grid-row: 9; width: 0; min-width: 100%; box-sizing: border-box; display: none; padding: 0 22px 0 8px; border-top: 1px solid var(--edge-colour);
   background: var(--status-bg); font: var(--small-font-size)/18px var(--font, var(--desktop-font)), sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .window.has-status > .status { display: block; }
+.window.has-status > .status.split { display: flex; gap: 16px; }
+.status.split > span { flex: none; }
+.status.split > span:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Document windows: a frame showing a cleaned document (or a framed site), with one scroll bar, as a terminal has. */
 .window[data-kind="document"] .content { background: var(--paper-bg); padding: 0; width: 720px; height: 440px; display: grid; }
 .window[data-kind="document"] iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; display: block; background: #fff; }

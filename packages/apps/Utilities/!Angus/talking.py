@@ -36,8 +36,9 @@ def say_whether(provider):
 class Work(threading.Thread):
     """A question being answered: the thread that asks, and what has come. `over`: the window has done with it."""
 
-    def __init__(self, app, talk, model, fetch, budget=None):
+    def __init__(self, app, talk, model, fetch, budget=None, code=False, again=False):
         super().__init__(daemon=True)
+        self.code, self.again = code, again     # (by the model for programming; the last question once more)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
         self.waiting = False      # (the page asks the user something)
@@ -107,7 +108,13 @@ class Work(threading.Thread):
         return f"Step {now} of {len(steps)}: {steps[now - 1]['text']}" if now else ""
 
     def answer(self):
-        return a.converse(self.model, self.talk.messages, self.say, self.halt, self.actions, self.budget)
+        result = a.converse(self.model, a.standing(self.talk.messages, self.again), self.say, self.halt, self.actions, self.budget)
+        if result["context"] and not self.halt.is_set():
+            result["context"] = [result["context"], self.model.size()]
+        return result
+
+
+THINK = "angus.think"     # (the option: how the tick was left)
 
 
 class Talker:
@@ -116,7 +123,7 @@ class Talker:
     HOW = "To show it the file, drop it on this window or press Show a file..."     # (said where a file was named in a message that was pasted)
 
     def __init__(self):
-        self.asker = ossys.lookup("ossys:model/asker@0.5")
+        self.asker = ossys.lookup("ossys:model/asker@0.6")
         self.history, self.used = a.History(), a.Used()
         self.work = self.inside = self.reading = self.looking = None
         self.found = queue.SimpleQueue()
@@ -346,27 +353,72 @@ class Talker:
         fetch, self.fetch = self.fetch, None
         return fetch if fetch and not fetch.here() else None
 
-    def ask(self, ready=False):
-        """Asks for an answer to the conversation's last message."""
-        if self.work or not self.talk.messages or self.talk.messages[-1]["role"] != "user":
+    def others(self):
+        """The models the last question may be asked again with: [(name, title, whether it is to think first)]. Only the same provider's, so that the conversation goes nowhere new: of OSSys
+        Helper's all it has, of another's the one set and the one for programming."""
+        p, said = self.settings["provider"], self.talk.messages
+        if p in ("none", "inside") or not said or said[-1]["role"] != "assistant":
+            return []
+        pictures, title = any(f.get("pictures") for m in said for f in m.get("files") or ()), {h[0]: h[1] for h in a.Provider.HERE}
+        if p == "helper" and a.Provider.HERE:
+            some = [h[0] for h in a.Provider.HERE if h[2] or not pictures]
+        else:
+            some = [] if pictures else [n for n in (self.settings["model"], self.code_model()) if n]
+        last, can = said[-1].get("model"), {h[0] for h in a.Provider.HERE if h[3]} if p == "helper" else set()
+        return [(n, title.get(n, n), False) for n in dict.fromkeys(some) if a.one_line(n, 80) != last] + \
+               [(n, f"{title.get(n, n)}, thinking first", True) for n in dict.fromkeys(some) if n in can and not (a.one_line(n, 80) == last and said[-1].get("think"))]
+
+    def think_first(self):
+        """Whether the user has ticked that the model is to think before it answers."""
+        return self.may_think() and wimp.get_option(THINK) == "on"
+
+    def code_model(self):
+        """The model of the same provider set for programming; "": the one set does it all."""
+        try:
+            return "" if self.settings["provider"] in ("none", "inside") else self.asker.code_model()
+        except (ossys.Error, ossys.CallError):
+            return ""
+
+    def ask_again(self, name, think=False):
+        """The last question once more, by another model. Its answer stands in the conversation in place of the one before, which is still shown."""
+        self.look()
+        if (name, think) in [(n, t) for n, _, t in self.others()]:
+            self.ask(again=name, think=think)
+
+    def may_think(self):
+        """Whether the model set may be able to think first: one of OSSys Helper's, until the app has said that it cannot."""
+        if self.settings["provider"] != "helper":
+            return False
+        names = {self.settings["model"], self.code_model()}
+        return not a.Provider.HERE or any(h[3] for h in a.Provider.HERE if h[0] in names)
+
+    def ask(self, ready=False, again="", think=None):
+        """Asks for an answer to the conversation's last message; `again`: by this model, though there is one. `think`: whether it is to think first (None: as the user has it)."""
+        if self.work or not self.talk.messages or (self.talk.messages[-1]["role"] != "user" and not again):
             return
         if not ready:
             self.look()
             if self.settings["provider"] == "none":
                 return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
-            if not self.ready(self.ask):
+            if not self.ready(lambda: self.ask(again=again, think=think)):
                 return
+        code = False
         if self.settings["provider"] == "inside":
             model = self.within()
         else:
-            model = a.Provider(self.asker, self.settings)
+            # (Not where pictures were shown: it was the model set that was found to take them.)
+            name = self.code_model()
+            code = bool(name) and (again == name or not again and not any(f.get("pictures") for m in self.talk.messages for f in m.get("files") or ()) and a.about_code(self.talk.messages))
+            name = again or (name if code else "")
+            model = a.Provider(self.asker, {**self.settings, "model": name} if name else self.settings)
+            model.think = self.think_first() if think is None else think
         self.why.pop(self.talk.name, None)
         limit = self.limit()
         try:
             self.talk.asking(model.who)
         except OSError as e:
             return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
-        self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None)
+        self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None, code, bool(again))
         self.work.note = "Asking..."
         self.work.start()
         self.follow()
@@ -405,14 +457,14 @@ class Talker:
             result["nothing"] = said
         self.ended(work, result, steps)
         if result["text"].strip() or did or steps or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing"))) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("code", work.code), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
             try:
-                m = work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
+                m = work.talk.add("assistant", result["text"], model=a.one_line(work.model.model or work.model.who, 80), **more)
                 if work.actions and work.actions.before:
                     self.arranged(m, work.actions)
             except OSError as e:
                 self.box(f"The answer could not be kept: {e.strerror or e}.")
-        if result["end"] == "failed" and result["text"].strip():
+        if result["end"] == "failed" and (result["text"].strip() or work.again):
             self.box(str(result["why"]))
         self.render()
 

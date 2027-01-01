@@ -1782,7 +1782,7 @@ static inline int ossys_desktop_window_set_bottom_bar(ossys_handle self, ossys_d
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
+/* A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. What follows a tab stands at the line's right. */
 static inline int ossys_desktop_window_set_status(ossys_handle self, const char *text) {
   static uint32_t method_;
   if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.48.0", "window.set-status"))) return -1;
@@ -4163,6 +4163,26 @@ static inline int ossys_model_keeper_set(ossys_handle self, ossys_model_provider
   return ossys_r_ok() ? 0 : -1;
 }
 
+/* The model of the same provider that is asked what is about programming, where it is another than the one set; "": none (0.6). */
+static inline int ossys_model_keeper_code_model(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "code-model"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Sets it. `set` forgets it with a new provider or address. */
+static inline int ossys_model_keeper_set_code_model(ossys_handle self, const char *model, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/keeper@0.6.0", "set-code-model"))) return -1;
+  ossys_w_reset(); ossys_w_string(model);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
 /* Forgets everything set, the key first. */
 static inline int ossys_model_keeper_forget(ossys_handle self) {
   static uint32_t method_;
@@ -4267,6 +4287,16 @@ static inline int ossys_model_asker_status(ossys_handle self, ossys_model_settin
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_model_settings_t got; ossys_get_model_settings(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The model of the same provider that is asked what is about programming; "": the one set (0.6). */
+static inline int ossys_model_asker_code_model(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:model/asker@0.6.0", "code-model"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

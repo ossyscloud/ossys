@@ -268,6 +268,14 @@ func TestRefused(t *testing.T) {
 	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":"low"`) || !strings.Contains(string(text), `"num_predict":4196`) || !strings.Contains(string(text), `"thinking":"hm"`) {
 		t.Errorf("%v %s", err, text)
 	}
+	// One that can is told to think when the question asks for it, with room for that; one that cannot is not asked.
+	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`))
+	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) {
+		t.Errorf("%v %s", err, text)
+	}
+	if ask(`{"model":"qwen3.5:4b","think":true,"messages":[{"role":"user","text":"x"}]}`) == nil {
+		t.Error("taken: thinking, of a model that does not")
+	}
 	if m := find("gpt-oss:120b"); !m.tight(64<<30) || m.tight(125<<30) || m.tight(0) {
 		t.Error("which computers are too small for it")
 	}

@@ -518,6 +518,14 @@ const CREDENTIALLESS = typeof HTMLIFrameElement !== "undefined" && "credentialle
 /** How long a click or key counts as the user's say-so for opening a browser tab (the browser's own limit is about five seconds). */
 const GESTURE_MS = 3000;
 
+/** A status line's words; those after a tab stand at its right, and give way last. */
+function statusWords(line: HTMLElement, text: string): void {
+  const at = text.indexOf("\t"), part = (words: string) => { const s = document.createElement("span"); s.textContent = words; return s; };
+  line.classList.toggle("split", at >= 0);
+  if (at < 0) line.textContent = text;
+  else line.replaceChildren(part(text.slice(0, at)), "\t", part(text.slice(at + 1)));
+}
+
 /** The unstored option by which the Wimp says a start the user waits for is under way, and how long one goes on before the busy dots show. */
 const STARTING = "desktop.starting";
 const STARTING_DELAY_MS = 250;
@@ -2903,7 +2911,7 @@ export class Desktop {
       win.el.append(line);
     }
     line.dataset.text = text;
-    line.textContent = text;
+    statusWords(line, text);
     win.el.classList.toggle("has-status", text !== "");
   }
 
@@ -4471,7 +4479,7 @@ export class Desktop {
       const link = linkOf(event.target)?.dataset.href;
       if (link && !line) this.#setStatus(id, "");
       const now = status();
-      if (now) now.textContent = link ?? now.dataset.text ?? "";
+      if (now) statusWords(now, link ?? now.dataset.text ?? "");
       if (now) win.el.classList.toggle("has-status", now.textContent !== "");
     });
     // Leaving the frame altogether puts the owner's status back.
@@ -4479,7 +4487,7 @@ export class Desktop {
       if (event.relatedTarget) return;
       const now = status();
       if (!now || now.textContent === (now.dataset.text ?? "")) return;
-      now.textContent = now.dataset.text ?? "";
+      statusWords(now, now.dataset.text ?? "");
       win.el.classList.toggle("has-status", now.textContent !== "");
     });
     // Return on a link follows it; function keys, and keys with Ctrl, are the owner's shortcuts.

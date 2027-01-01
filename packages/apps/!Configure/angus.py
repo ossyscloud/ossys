@@ -65,6 +65,7 @@ PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), 
              ("compatible", "Another compatible address"), ("helper", "OSSys Helper on this computer"), ("inside", "The model inside OSSys")]
 WORDS = dict(PROVIDERS)
 ONLINE = ("openai", "anthropic", "openrouter", "compatible")     # (those with a key and a limit)
+SAME = "The same one"
 LIMIT = 200_000     # tokens a day, until another number is given
 # (A sentence a line: a form is as wide as its longest.)
 WHERE = {
@@ -95,7 +96,7 @@ class Form:
 
     def __init__(self):
         self.pane, self.said, self.found, self.busy, self.rights, self.record = None, "", [], False, False, None
-        self.keeper = ossys.lookup("ossys:model/keeper@0.4")
+        self.keeper = ossys.lookup("ossys:model/keeper@0.6")
         self.pairing = pairing.Pairing("models", lambda: wimp.offer_file(PAIRED, CLAIM))
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
@@ -104,7 +105,7 @@ class Form:
         """What is kept, as what the pane shows."""
         s = self.keeper.status()
         self.has_key = s["has_key"]
-        self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
+        self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"], "code": self.keeper.code_model(),
                     "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
         self.set = dict(self.now)
         on = "" if s["provider"] == "none" else "on"     # (Other programs' menus have "Ask Angus about this" only with a model to answer.)
@@ -179,6 +180,7 @@ class Form:
                 {"kind": "field", "name": "key", "label": "Key (one is kept; type here to replace it)" if has else "Key (if the server wants one)" if provider == "compatible" else "Key", "value": "", "options": ["secret"]},
                 {"kind": "field", "name": "model", "label": "Model", "value": n["model"]},
                 *([{"kind": "choice", "name": "found", "label": "Models it has", "value": n["model"] if n["model"] in self.found else "", "options": self.found}] if self.found else []),
+                {"kind": "field", "name": "code", "label": "Model for programming (empty: the same one)", "value": n["code"]},
                 {"kind": "number", "name": "limit", "label": "Tokens a day at most (0: no limit)", "value": n["limit"], "options": ["0", "100000000"]},
                 *lines("limit-note", [f"Used today: {anguslib.Used().today():,}. A token is about four letters, and the whole conversation counts with each question.",
                                       "This counts tokens, not money: set a limit on the provider's website as well."]),
@@ -244,7 +246,10 @@ class Form:
             return [*out, {"kind": "button", "name": "pair", "label": "Pair", "options": ["here"]}]
         some = [m for m in self.found if m] or ([n["model"]] if n["model"] else [])
         if some:
-            return [*out, {"kind": "choice", "name": "found", "label": "Model", "value": n["model"] if n["model"] in some else "", "options": some}]
+            code = list(dict.fromkeys([SAME, *some, *([n["code"]] if n["code"] else [])]))
+            return [*out, {"kind": "choice", "name": "found", "label": "Model", "value": n["model"] if n["model"] in some else "", "options": some},
+                    *([{"kind": "choice", "name": "code", "label": "For programming", "value": n["code"] or SAME, "options": code},
+                       label("Angus asks this one when your question is about code, and says so. The first answer waits while it is loaded.")] if len(code) > 2 else [])]
         return [*out, label("Press List models to see those the app has.")]
 
     def attach(self, pane):
@@ -261,9 +266,11 @@ class Form:
     def read(self):
         """What the pane holds now, into `now`; the key typed is given back, and kept nowhere here."""
         v = dict(self.pane.get_values())
-        for k in ("address", "model", "limit"):
+        for k in ("address", "model", "limit", "code"):
             if k in v:
                 self.now[k] = v[k].strip()
+        if self.now["code"] == SAME:
+            self.now["code"] = ""
         return v.get("key", "")
 
     def save(self):
@@ -277,6 +284,8 @@ class Form:
             return False
         try:
             self.keeper.set(n["provider"], n["address"], n["model"], limit, key.encode("utf-8", "replace"))
+            if n["provider"] in (*ONLINE, "helper") and n["code"] != self.keeper.code_model():
+                self.keeper.set_code_model(n["code"])
         except ossys.Error as e:
             self.say(str(e.code))
             return False
@@ -370,7 +379,7 @@ class Form:
             chosen = dict(self.pane.get_values()).get("provider", "")
             provider = next((p for p, w in PROVIDERS if w == chosen), "none")
             same = provider == self.set["provider"]
-            self.now.update(provider=provider, model=self.set["model"] if same else "", address=self.set["address"] if same else "")
+            self.now.update(provider=provider, model=self.set["model"] if same else "", code=self.set["code"] if same else "", address=self.set["address"] if same else "")
             self.found, self.said = [], ""
             self.refresh()
         elif kind == "form-changed" and text == "by":

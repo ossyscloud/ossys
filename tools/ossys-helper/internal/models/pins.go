@@ -48,6 +48,7 @@ type model struct {
 	Alone    bool   `json:"alone"`  // or little where the graphics card holds it
 	Sparse   bool   `json:"sparse"` // a mixture of experts: a small part is at work at a time, so that it need not all be on the card
 
+	Thinks   bool   `json:"thinks"` // it can think before it answers, when it is asked to
 	think    any    // what Ollama is told of thinking first; nil: not to
 	digest   string // SHA-256 of the manifest
 	manifest []byte
@@ -71,7 +72,7 @@ var offered = read([]model{
 	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Alone: true,
 		Good:  "Quick on a card of 8 GB, which holds all of it.",
 		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
-	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Sparse: true,
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Sparse: true,
 		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
 		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
 	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Alone: true,

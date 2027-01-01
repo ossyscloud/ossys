@@ -43,6 +43,8 @@ export interface Kept {
   provider: ModelProvider;
   address: string;
   model: string;
+  /** The one for what is about programming, if it is another. */
+  code?: string;
   dailyLimit: number;
   key: { by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer } | null;
 }
@@ -133,6 +135,7 @@ function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBReq
   });
 }
 
+const nameable = (model: string) => model.length <= 300 && !/\p{Cc}/u.test(model);
 const LOOP = Uint8Array.of(127, 0, 0, 1);
 /** The address of a host that plain http: may be used to: this computer, or a private network, written as numbers (or `localhost`). Null for any other. */
 function nearby(host: string): Uint8Array | null {
@@ -470,7 +473,7 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
         const at = provider === "compatible" ? checkAddress(address) : ok(ADDRESSES[provider] ?? "");
         if (!at.ok) return at;
         const name = model.trim();
-        if (name.length > 300 || /\p{Cc}/u.test(name)) return err("That is not a model's name.");
+        if (!nameable(name)) return err("That is not a model's name.");
         if (secret.length > KEY_MOST || secret.some((b) => b < 0x21 || b > 0x7e)) return err("That is not a key: a key has no spaces, line ends or letters outside plain English.");
         if (secret.length && secret.length < 8) return err("That is too short to be a key.");
         let shut = had.address === at.value && at.value ? had.key : null;
@@ -478,13 +481,20 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
           const by = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]), iv = crypto.getRandomValues(new Uint8Array(12));
           shut = { by, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(at.value) }, by, secret) };
         }
-        await keep(provider === "none" ? null : { provider, address: at.value, model: name, dailyLimit, key: shut });
+        await keep(provider === "none" ? null : { provider, address: at.value, model: name, ...(had.code && had.provider === provider && had.address === at.value ? { code: had.code } : {}), dailyLimit, key: shut });
         return ok(undefined);
       } catch {
         return err("This browser would not keep it (its storage may be full or turned off).");
       } finally {
         secret.fill(0);
       }
+    },
+    codeModel: async (): Promise<string> => { const k = await kept(); return k === "unreadable" ? "" : k.code ?? ""; },
+    async setCodeModel(model: string): Promise<Result<void, string>> {
+      const k = await kept(), code = model.trim();
+      if (k === "unreadable" || k.provider === "none" || k.provider === "inside") return err("Choose the model that answers first.");
+      if (!nameable(code)) return err("That is not a model's name.");
+      try { await keep({ ...k, code: code === k.model ? "" : code }); return ok(undefined); } catch { return err("This browser would not keep it (its storage may be full or turned off)."); }
     },
     // (The choices stay: turning Angus off and on again does not make it freer than the user left it.)
     forget: () => keep(null),

@@ -58,13 +58,17 @@ it("keeps the key sealed, shows nobody, and sends it to the address it was set w
   expect(m.asked.length).toBe(1);
   // Another provider, or another address: the key does not go with it. Another model at the same one: it stays.
   const n = made();
+  expect((await n.it.setCodeModel("c")).ok).toBe(false);
   await n.it.set("anthropic", "", "a", 0, enc(KEY));
+  // (The model for programming: kept with its provider, and forgotten with it.)
+  expect([await n.it.setCodeModel("c\n d"), await n.it.setCodeModel(" c "), await n.it.codeModel()]).toEqual([{ ok: false, error: "That is not a model's name." }, { ok: true, value: undefined }, "c"]);
   await n.it.set("anthropic", "", "b", 0, enc(""));
+  expect(await n.it.codeModel()).toBe("c");
   await n.it.ask(enc("{}"), caller);
   expect(new Headers(n.asked[0]!.init.headers).get("x-api-key")).toBe(KEY);
   expect(new Headers(n.asked[0]!.init.headers).get("anthropic-dangerous-direct-browser-access")).toBe("true");
   await n.it.set("compatible", "https://other.example/v1/", "b", 0, enc(""));
-  expect((await n.it.status()).hasKey).toBe(false);
+  expect([(await n.it.status()).hasKey, await n.it.codeModel()]).toEqual([false, ""]);
   await n.it.ask(enc("{}"), caller);
   expect(n.asked[1]!.url).toBe("https://other.example/v1/chat/completions");
   expect(JSON.stringify(n.asked[1]!.init.headers)).not.toContain(KEY);

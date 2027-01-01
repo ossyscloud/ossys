@@ -151,7 +151,7 @@ def export(talk):
     out = [f"# {a.one_line(talk.title, 200) or 'Conversation'}", f"*A conversation with Angus, the assistant of OSSys. Exported {when(time.time())}.*"]
     for m in talk.messages:
         user = m["role"] == "user"
-        out.append(f"## {'You' if user else 'Angus'}, {when(m['at'])}" + (f" ({a.one_line(m['model'], 80)})" if not user and m.get("model") else ""))
+        out.append(f"## {'You' if user else 'Angus'}, {when(m['at'])}" + (f" ({a.one_line(m['model'], 80)}{', asked again' if m.get('again') else ''})" if not user and m.get("model") else ""))
         steps = m.get("plan") or ()
         lines = [f"Shown: {actions.file_words(f)}" for f in m.get("files") or ()] + [n for n in m.get("notes") or () if isinstance(n, str)]
         lines += [f"{plan.MARKS[s['state']]} {i}. {s['text']}" + (f" ({s['why']})" if s["why"] else "") for i, s in enumerate(steps, 1)] + [d["line"] for d in m.get("did") or ()]
