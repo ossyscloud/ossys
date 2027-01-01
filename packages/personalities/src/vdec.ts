@@ -47,7 +47,7 @@ export interface VdecHost {
   memory(): ArrayBuffer | SharedArrayBuffer;
   /** Waits on a word of shared memory, counted as waiting, not running. */
   wait(on: Int32Array, index: number, value: number, ms: number): "ok" | "not-equal" | "timed-out";
-  /** The surface a layer is to go behind: the window this thread draws in by OpenGL ES. */
+  /** The surface a layer is to go behind: the window this thread draws in by OpenGL ES, or else presents pixels to. */
   surface(): { token: number; header: Int32Array } | null;
 }
 
@@ -104,7 +104,7 @@ export class Vdec {
         for (let j = 1; j < LAYERS.WORDS; j++) Atomics.store(w, base + j, 0);
         Atomics.store(w, base + LAYER.SURFACE, s.token);
         Atomics.store(w, base + LAYER.USED, 1 + ((Math.random() * 0x7ffffffe) | 0));
-        Atomics.store(s.header, SURFACE.VIDEO, 1);
+        if (Atomics.load(s.header, SURFACE.VIDEO) === 0) Atomics.store(s.header, SURFACE.VIDEO, 1);
         return i + 1;
       }
       return -EMFILE;
@@ -112,17 +112,28 @@ export class Vdec {
     const base = LAYERS.AT + (a - 1) * LAYERS.WORDS;
     if (a < 1 || a > LAYERS.MOST || Atomics.load(w, base + LAYER.USED) <= 0) return -EBADF;
     const state = Atomics.load(w, base + LAYER.STATE);
-    if (op === OP.LAYER_CLOSE) { Atomics.store(w, base + LAYER.USED, 0); return 0; }
+    if (op === OP.LAYER_CLOSE) { Atomics.store(w, base + LAYER.USED, 0); this.#seen(this.#host.surface()); return 0; }
     if (op === OP.LAYER_STATE) return state === LAYER_STATE.FAILED ? -EIO : state;
     const memory = this.#host.memory();
     if (at + 16 > memory.byteLength) return -EINVAL;
     // (A window's surface may be made again, as SDL makes it at each size: the layer goes with the one shown now.)
     const s = this.#host.surface();
-    if (s && s.token !== Atomics.load(w, base + LAYER.SURFACE)) { Atomics.store(w, base + LAYER.SURFACE, s.token); Atomics.store(s.header, SURFACE.VIDEO, 1); }
+    if (s && s.token !== Atomics.load(w, base + LAYER.SURFACE)) Atomics.store(w, base + LAYER.SURFACE, s.token);
     const from = new Int32Array(memory, at, 4);
     for (let i = 0; i < 4; i++) Atomics.store(w, base + LAYER.X + i, from[i]!);
     Atomics.store(w, base + LAYER.SHOWN, shown ? 1 : 0);
+    this.#seen(s);
     return state === LAYER_STATE.READY ? 0 : state === LAYER_STATE.FAILED ? -EIO : -EAGAIN;
+  }
+
+  /** Says on the surface whether a layer is shown behind it: its pixels' alpha is meant then (surfaces.ts), and otherwise not. */
+  #seen(s: { token: number; header: Int32Array } | null): void {
+    if (!s) return;
+    let video = 1;
+    for (let at = LAYERS.AT; at < LAYERS.AT + LAYERS.MOST * LAYERS.WORDS; at += LAYERS.WORDS) {
+      if (Atomics.load(this.#w, at + LAYER.USED) > 0 && Atomics.load(this.#w, at + LAYER.SHOWN) === 1 && Atomics.load(this.#w, at + LAYER.SURFACE) === s.token) video = 2;
+    }
+    Atomics.store(s.header, SURFACE.VIDEO, video);
   }
 
   #slot(id: number): number {

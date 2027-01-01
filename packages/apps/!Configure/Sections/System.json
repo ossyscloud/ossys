@@ -6,6 +6,7 @@
   "live": false,
   "status": "boot",
   "part": "personalities",
+  "follows": [["video.browser-decoder", "off", "video.pages-direct", "off"], ["video.pages-direct", "on", "video.browser-decoder", "on"]],
   "controls": [
     ["heading", "", "Date and time", "", null],
     ["choice", "time.zone", "Time zone", "Automatic", ["Automatic", "UTC", "Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris", "Europe/Berlin", "Europe/Madrid", "Europe/Rome", "Europe/Amsterdam", "Europe/Stockholm", "Europe/Warsaw", "Europe/Athens", "Europe/Helsinki", "Europe/Kyiv", "Europe/Istanbul", "Europe/Moscow", "America/New_York", "America/Toronto", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Vancouver", "America/Anchorage", "Pacific/Honolulu", "America/Mexico_City", "America/Bogota", "America/Sao_Paulo", "Africa/Lagos", "Africa/Cairo", "Africa/Johannesburg", "Africa/Nairobi", "Asia/Jerusalem", "Asia/Dubai", "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Bangkok", "Asia/Singapore", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Tokyo", "Asia/Seoul", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Sydney", "Australia/Melbourne", "Pacific/Auckland"]],
@@ -16,6 +17,8 @@
     ["heading", "", "Video", "", null],
     ["tick", "video.browser-decoder", "Decode video with the browser's decoder", "on", null],
     ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder does the rest, or takes over if it fails. Untick it to have OSSys's own always. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
+    ["tick", "video.pages-direct", "Let the browser show web pages' video itself (on trial)", "off", null],
+    ["label", "", "A video in a web page then goes from the browser's decoder to the screen without passing through OSSys, which costs much less, most of all on a dense screen. Where a page does something to a video that this cannot show, it is shown as before. It needs the browser's decoder, above. Applies to programs started after the change.", "", null],
     ["heading", "", "Graphics card", "", null],
     ["tick", "compute.graphics-card", "Let programs use the graphics card for computing", "off", null],
     ["label", "", "For programs that compute with it, such as ask (a language model), where the browser has WebGPU and a card to offer: on a good one they may be much faster. It takes the card's time and memory from everything else on the screen, and more power. A program may take up to 4 GB of the card's memory. Confined programs may never use it. Applies to programs started after the change.", "", null],

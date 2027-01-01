@@ -10,7 +10,8 @@
 //   surface_present(token, pixels, stride, rects, n) -> the present's number (> 0), or -errno
 //       copies each rectangle (x, y, width, height as four int32s at `rects`; n = 0 for the whole
 //       surface) from the program's picture at `pixels` (`stride` bytes to a row, the surface's own
-//       pixel coordinates) into the buffer, making each pixel opaque and red first, and counts a present
+//       pixel coordinates) into the buffer, making each pixel opaque (but while a video layer is shown behind
+//       them: SURFACE.VIDEO) and red first, and counts a present
 //   surface_wait(token, number, timeout_ms) -> 1 once the page has taken that present (or let the surface go), 0 if the time ran out
 //   surface_state(token) -> SURFACE_STATE bits (attached to a window, shown), or -errno
 //   surface_frames(token) -> how many frames the page has taken from it
@@ -44,6 +45,9 @@ export interface SurfaceHost {
 export class Surfaces {
   readonly #host: SurfaceHost;
   readonly #all = new Map<number, Surface>();
+  /** The surface last presented to: what a video layer of a program that draws no OpenGL ES goes behind. */
+  #front: Surface | null = null;
+  #frontToken = 0;
   constructor(host: SurfaceHost) { this.#host = host; }
 
   imports(): Record<string, (...args: number[]) => number> {
@@ -98,20 +102,22 @@ export class Surfaces {
     const aligned = (ptr & 3) === 0 && (stride & 3) === 0;
     const src32 = aligned ? new Uint32Array(memory, 0, memory.byteLength >>> 2) : null;
     const src8 = aligned ? null : new Uint8Array(memory);
-    const dst = s.pixels;
+    // (The surface a video layer stood behind made again, at another size: this one is as it was.)
+    if (this.#front !== s) { if (this.#front && Atomics.load(s.header, SURFACE.VIDEO) === 0) Atomics.store(s.header, SURFACE.VIDEO, Atomics.load(this.#front.header, SURFACE.VIDEO)); this.#front = s; this.#frontToken = token; }
+    const dst = s.pixels, solid = Atomics.load(s.header, SURFACE.VIDEO) === 2 ? 0 : 0xff000000;
     for (const [x, y, w, h] of rects) {
       for (let row = y; row < y + h; row++) {
         let d = row * s.width + x;
         const end = d + w;
         if (src32) {
           let i = (ptr + row * stride + x * 4) >>> 2;
-          if (bgr) for (; d < end; d++, i++) { const p = src32[i]!; dst[d] = ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff) | 0xff000000; }
-          else for (; d < end; d++, i++) dst[d] = src32[i]! | 0xff000000;
+          if (bgr) for (; d < end; d++, i++) { const p = src32[i]!; dst[d] = ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff) | (p & 0xff000000) | solid; }
+          else for (; d < end; d++, i++) dst[d] = src32[i]! | solid;
         } else {
           let i = ptr + row * stride + x * 4;
           for (; d < end; d++, i += 4) {
             const r = bgr ? src8![i + 2]! : src8![i]!, b = bgr ? src8![i]! : src8![i + 2]!;
-            dst[d] = r | (src8![i + 1]! << 8) | (b << 16) | 0xff000000;
+            dst[d] = r | (src8![i + 1]! << 8) | (b << 16) | (src8![i + 3]! << 24) | solid;
           }
         }
       }
@@ -136,10 +142,10 @@ export class Surfaces {
     return 1;
   }
 
-  /** A surface's header, for a video layer to go behind it (vdec.ts). */
+  /** A surface's header, for a video layer to go behind it (vdec.ts); of token 0, the one whose pixels were last presented. */
   header(token: number): { token: number; header: Int32Array } | null {
-    const s = this.#all.get(token);
-    return s ? { token, header: s.header } : null;
+    const s = this.#all.get(token || this.#frontToken);
+    return s ? { token: token || this.#frontToken, header: s.header } : null;
   }
 
   /** A frame surface's header and port, for EGL; null if `token` is not one of this thread's. */

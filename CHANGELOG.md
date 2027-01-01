@@ -35,6 +35,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
+- On trial: the browser can show web pages' video itself, which takes much less of the processor, most of all on a dense screen. Turn it on in Configure ▸ System, under Video; WebDog uses it from its next start.
+- WebDog: half-clear bars no longer grow darker as a page is redrawn.
 - WebDog: pages with an empty style element no longer lose the scripts after it.
 - Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
 - Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).

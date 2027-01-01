@@ -126,7 +126,8 @@ static inline int ossys_vdec_show(int layer, int ticket, const struct ossys_vdec
   int32_t w[6] = { from->x, from->y, from->width, from->height, width, height };
   return __ossys_vdec_r(__ossys_vdec(14, layer, ticket, (int)(intptr_t)w, 0, 0, 0));
 }
-/** A layer behind the window this thread draws in: its number (> 0), or -1 (errno: EBADF, it draws in none). */
+/** A layer behind the window this thread draws in by OpenGL ES, or else last presented pixels to (ossys/surface.h): its number (> 0), or -1 (errno: EBADF, neither).
+    Behind pixels, it is seen where their alpha is less than 255, which counts only while a layer is shown (straight, not premultiplied). */
 static inline int ossys_vdec_layer(void) { return __ossys_vdec_r(__ossys_vdec(15, 0, 0, 0, 0, 0, 0)); }
 /** 1 once it can be shown in, 0 while the page has yet to give it a canvas, -1 (errno) once it has failed or its window has gone. */
 static inline int ossys_vdec_layer_ready(int layer) { return __ossys_vdec_r(__ossys_vdec(16, layer, 0, 0, 0, 0, 0)); }
