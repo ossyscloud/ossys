@@ -437,7 +437,8 @@ const SI = { USER: 0, KERNEL: 0x80, QUEUE: -1, TIMER: -2, TKILL: -6 };
 /** sigaltstack's flags. */
 const SS_ONSTACK = 1, SS_DISABLE = 2, MINSIGSTKSZ = 2048;
 /** Where a signal came from, as far as this process knows (it sent it itself, or a timer of its own did). */
-interface Origin { code: number; pid: number; value?: number; timer?: number }
+/** (`overrun`: a timer's expiries missed as its signal was taken; the timer counts on for its next one.) */
+interface Origin { code: number; pid: number; value?: number; timer?: number; overrun?: number }
 /**
  * A timer kept here: the ITIMER_VIRTUAL and ITIMER_PROF interval timers (ids -1 and -2) and
  * the timers of timer_create (ids from 0). A "real" one counts in performance.now()
@@ -451,6 +452,8 @@ interface Timer {
   /** A real-time signal of its, or one for its thread, sent and not yet taken: it is not sent again meanwhile, its expiries
    * counted as overruns instead (as Linux does); `queued` is when it was sent (a count), so that the first is taken first. */
   queued?: number;
+  /** What timer_getoverrun answers: `overrun` as it was when such a signal was last taken. */
+  told?: number;
 }
 /** Resource limits, by RLIMIT_ number: soft, then hard. Those not listed are unlimited. */
 const RLIM_INFINITY = 0xffffffffffffffffn;
@@ -464,6 +467,8 @@ const highBit = (sig: number) => (1 << (sig - 33)) | 0;
 const RT_WAITING = 1 << 31;
 /** What #claim and #deliver call bit 31 once taken: not a signal, but "take one from the kernel's queue". */
 const QUEUED = 65;
+/** As QUEUED, with bit 31 left set for a thread that handles what waits there (#claim). */
+const LOOK = 66;
 /**
  * A program's memory once it is over 2 GiB: an address in its upper half comes from WebAssembly as a negative number, which a DataView refuses.
  * (Below that, a plain DataView: no call pays for this.)
@@ -2921,7 +2926,7 @@ export class Posix {
         if (sig === 32) sig = QUEUED;
       }
       let origin: Origin | undefined;
-      if (sig === QUEUED) {
+      if (sig === QUEUED || sig === LOOK) {
         // (Bit 31: real-time signals wait in the kernel's queue. One that this thread blocks is left there.)
         const mark = this.#group?.mark() ?? 0;
         const q = this.#o.process.takeHighSignal(~this.#blockedHigh >>> 0);
@@ -2930,7 +2935,7 @@ export class Posix {
         if (!q) {
           if (mark) this.#group?.thawed(mark);
           // (With threads: one this thread blocks waits for another that does not, which must still see bit 31, taken here.)
-          if (this.#group && this.#o.process.highPending() !== 0) { Atomics.or(this.#o.signals, SIGNAL_WORD, RT_WAITING); Atomics.notify(this.#o.signals, SIGNAL_WORD); }
+          if (this.#group && sig === QUEUED && this.#o.process.highPending() !== 0) { Atomics.or(this.#o.signals, SIGNAL_WORD, RT_WAITING); Atomics.notify(this.#o.signals, SIGNAL_WORD); }
           return outcome;
         }
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
@@ -3068,7 +3073,7 @@ export class Posix {
     v.setInt32(info + 8, origin?.code ?? SI.USER, true);
     if (origin?.timer !== undefined && origin.code === SI.TIMER) {
       v.setInt32(info + 12, origin.timer, true);
-      v.setInt32(info + 16, this.#timers.get(origin.timer)?.overrun ?? 0, true);
+      v.setInt32(info + 16, origin.overrun ?? this.#timers.get(origin.timer)?.overrun ?? 0, true);
     } else {
       v.setInt32(info + 12, origin?.pid ?? 0, true);
       v.setInt32(info + 16, origin?.code === SI.KERNEL ? 0 : this.#userId, true);
@@ -3549,7 +3554,7 @@ export class Posix {
     this.#perProcess(() => {
       let best: [number, Timer] | null = null;
       for (const [id, t] of this.#timers) if (id >= 0 && t.queued !== undefined && t.sig === q.signal && t.value === q.value && (!best || t.queued < best[1].queued!)) best = [id, t];
-      if (best) { best[1].queued = undefined; found = { code: SI.TIMER, pid: 0, value: q.value, timer: best[0] }; }
+      if (best) { const t = best[1]; t.queued = undefined; t.told = t.overrun; found = { code: SI.TIMER, pid: 0, value: q.value, timer: best[0], overrun: t.overrun }; }
     });
     return found;
   }
@@ -3558,7 +3563,9 @@ export class Posix {
   #takenOrigin(sig: number): Origin | undefined {
     const origin = this.#origin.get(sig);
     if (origin?.code === SI.TIMER && origin.timer !== undefined) {
-      this.#perProcess(() => { const t = this.#timers.get(origin.timer!); if (t) t.queued = undefined; this.#origin.delete(sig); });
+      let overrun = 0;
+      this.#perProcess(() => { const t = this.#timers.get(origin.timer!); if (t) { if (t.queued !== undefined) t.told = t.overrun; t.queued = undefined; overrun = t.overrun; } this.#origin.delete(sig); });
+      return { ...origin, overrun };
     } else this.#origin.delete(sig);
     return origin;
   }
@@ -3688,6 +3695,7 @@ export class Posix {
       const now = t.clock === "real" ? performance.now() : cpuTime() / 1000;
       t.every = every;
       t.overrun = 0;
+      t.told = undefined;
       // TIMER_ABSTIME: a moment on the timer's own clock, which may already have passed.
       const reading = t.clock === "cpu" ? now : [0, 5, 8, 11].includes(t.clockId) ? Date.now() : this.#uptime() + (t.clockId >= 7 ? this.#asleep : 0);
       t.at = value === 0 ? 0 : flags & 1 ? now + Math.max(value - reading, 0.001) : now + value;
@@ -8316,9 +8324,19 @@ export class Posix {
       const due = this.#mayTake();
       if (due === 0) return 0;
       const sig = 32 - Math.clz32(due & -due);
+      // (Real-time signals wait, and this thread handles none it does not block: it asks the kernel, as it may be a freeze
+      // or a tracer, but leaves the bit. Taken here and put back after the answer, it was missing meanwhile for the thread
+      // the signal is for, which slept on: up to 15 ms late on a quiet machine, more on a busy one.)
+      if (sig === 32 && !this.#handlesHigh() && this.#o.process.highPending() !== 0) return LOOK;
       // (Another thread may take it first.)
       if (Atomics.and(this.#o.signals, SIGNAL_WORD, ~bit(sig)) & bit(sig)) return sig === 32 ? QUEUED : sig;
     }
+  }
+
+  /** Whether this thread could run a handler of a real-time signal: the process has one, and it is not blocked here. */
+  #handlesHigh(): boolean {
+    for (const [sig, a] of this.#actions) if (sig > 32 && a.handler !== SIG_DFL && a.handler !== SIG_IGN && !(this.#blockedHigh & highBit(sig))) return true;
+    return false;
   }
 
   /** As #claim, for sigtimedwait: a signal of `set` (blocked, so not delivered), this thread's own first; 0 if none. */
@@ -9135,7 +9153,7 @@ export class Posix {
       case SYS_RARE.timer_create: return this.#timerCreate(a, b, c);
       case SYS_RARE.timer_settime: case SYS_RARE.timer_settime64: return this.#timerSet(a, b, c, d);
       case SYS_RARE.timer_gettime: case SYS_RARE.timer_gettime64: return this.#timerSet(a, 0, 0, b);
-      case SYS_RARE.timer_getoverrun: { const t = a >= 0 ? this.#timers.get(a) : undefined; return t ? t.overrun : -E.INVAL; }
+      case SYS_RARE.timer_getoverrun: { const t = a >= 0 ? this.#timers.get(a) : undefined; return t ? t.told ?? t.overrun : -E.INVAL; }
       case SYS_RARE.timer_delete: return a >= 0 && this.#timers.delete(a) ? 0 : -E.INVAL;
 
       // ---- Scheduling: one policy, the browser's; nothing to set ----
