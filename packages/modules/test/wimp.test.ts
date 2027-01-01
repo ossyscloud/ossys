@@ -1742,6 +1742,12 @@ describe("Wimp", () => {
     expect(await after("on")).toBe("auto");
     await vars.setAsync("OSSYS_WEBCODECS", "0");
     expect([await after("on"), await after("off")]).toEqual(["0", "0"]);
+    // Whether the browser shows web pages' video itself: off unless turned on, and only with the browser's decoder.
+    const pages = async (tick: string, decoder: string) => { await wimp.setOptionAsync("video.pages-direct", tick); await after(decoder); return vars.getAsync("OSSYS_WEBCODECS_PAGES"); };
+    expect(await vars.getAsync("OSSYS_WEBCODECS_PAGES")).toBeUndefined();
+    expect([await pages("on", "on"), await pages("on", "off"), await pages("on", "on"), await pages("off", "on")]).toEqual(["auto", undefined, "auto", undefined]);
+    await vars.setAsync("OSSYS_WEBCODECS_PAGES", "1");
+    expect([await pages("on", "on"), await pages("off", "off")]).toEqual(["1", "1"]);
   });
 
   it("opens document windows: cleaned HTML or a framed site, links, scrolling, selection and finding", async () => {

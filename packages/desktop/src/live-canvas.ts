@@ -196,7 +196,7 @@ export class LiveCanvas {
 
   /** The video layers of a surface that has any, put where they stand (a surface that has none costs one word read a frame). */
   #video(header: Int32Array, hidden: boolean): void {
-    if (Atomics.load(header, SURFACE.VIDEO) !== 1) return;
+    if (Atomics.load(header, SURFACE.VIDEO) === 0) return;
     const video = videos.get(this.#owner);
     if (this.#layers && (!video || !this.#layers.of(video))) { this.#layers.dispose(); this.#layers = null; }
     if (!video) return;
@@ -234,7 +234,8 @@ export class LiveCanvas {
     const s = buffer && !f ? surfaceOf(buffer) : null;
     if (!s) { live.delete(this); return; }
     // (Until it is first presented to, the canvas keeps its old picture, over the window's grey rather than the paper's white.)
-    this.canvas.style.background = "var(--window-bg)";
+    // (With video layers behind it, nothing: they are to show where it is clear.)
+    this.canvas.style.background = this.#layers ? "transparent" : "var(--window-bg)";
     this.#shown = { ...s, image: new ImageData(s.width, s.height), taken: 0 };
     this.#whole = Atomics.load(s.header, SURFACE.SEQ) !== 0;
     live.add(this);
@@ -340,6 +341,7 @@ export class LiveCanvas {
     const hidden = this.#host.hidden();
     const state = SURFACE_STATE.ATTACHED | (hidden ? 0 : SURFACE_STATE.SHOWN);
     if (Atomics.load(h, SURFACE.STATE) !== state) { Atomics.store(h, SURFACE.STATE, state); Atomics.notify(h, SURFACE.STATE); }
+    this.#video(h, hidden);
     const seq = Atomics.load(h, SURFACE.SEQ);
     if (seq === s.taken && !this.#whole) return;
     const damage = takeDamage(h);

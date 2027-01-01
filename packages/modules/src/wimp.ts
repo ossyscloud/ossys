@@ -194,7 +194,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.65.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.65.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1004,13 +1004,17 @@ export default {
     /**
      * Configure's tick for the browser's video decoder (ADR 0159), as OSSYS_WEBCODECS=auto for programs started from
      * now on: a value of its own, so that a program can tell the desktop's setting from one of its user's (1 or 0),
-     * which is left as it is. On unless the user has turned it off.
+     * which is left as it is. On unless the user has turned it off. And the tick under it, whether the browser shows web
+     * pages' video itself (ADR 0205), as OSSYS_WEBCODECS_PAGES=auto: off unless turned on, and only where the browser decodes.
      */
     const setVideoDecoder = async () => {
       const env = await ctx.lookup("ossys:system/env@1");
-      const on = options.get("video.browser-decoder") !== "off", now = await env.getAsync("OSSYS_WEBCODECS");
-      if (on && now === undefined) await env.setAsync("OSSYS_WEBCODECS", "auto");
-      else if (!on && now === "auto") await env.unsetAsync("OSSYS_WEBCODECS");
+      const decodes = options.get("video.browser-decoder") !== "off";
+      for (const [name, on] of [["OSSYS_WEBCODECS", decodes], ["OSSYS_WEBCODECS_PAGES", decodes && options.get("video.pages-direct") === "on"]] as const) {
+        const now = await env.getAsync(name);
+        if (on && now === undefined) await env.setAsync(name, "auto");
+        else if (!on && now === "auto") await env.unsetAsync(name);
+      }
     };
     performance.mark("ossys:wimp start");
     if (display) await setZone(display.tz ?? "UTC0");
@@ -2827,7 +2831,7 @@ export default {
             display?.send({ type: "option", name, value });
             // (A program started as soon as this returns has the new zone: the page answers with its rule.)
             if (name === "time.zone" && display) await new Promise<void>((heard) => { zoneHeard = heard; setTimeout(heard, 1000); });
-            if (name === "video.browser-decoder") await setVideoDecoder();
+            if (name === "video.browser-decoder" || name === "video.pages-direct") await setVideoDecoder();
             optionsTold([...presets.map(([preset]) => preset), name], counted, was);
             if (reducedMotion() !== motion) optionSet("system.reduced-motion");
             for (const heard of display?.optionListeners ?? []) heard(name, value);

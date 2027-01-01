@@ -5,7 +5,7 @@
 // frame and counts what it has taken, and a writer that wants pacing waits on that count.
 //
 //   Int32 header (HEADER_BYTES), then width x height pixels, 4 bytes each, rows packed (stride width x 4),
-//   in a canvas's own ImageData order: red, green, blue, alpha. The writer makes alpha 255.
+//   in a canvas's own ImageData order: red, green, blue, alpha. The writer makes alpha 255 (but while VIDEO is 2).
 //
 //   MAGIC    SURFACE_MAGIC, written once
 //   WIDTH, HEIGHT   fixed when the buffer is made (1 to MAX_SIDE)
@@ -19,7 +19,8 @@
 //   ACK      the kernel worker's host stores 1 when it has the buffer (the writer waits for it before
 //            the surface is used, so that attach-surface cannot overtake the buffer on its way)
 //   STATE    the page's: ATTACHED while a window shows the surface, SHOWN while that window can be seen
-//   VIDEO    the program's: 1 once it has a video layer behind this surface (video-layer.ts); else the page looks for none
+//   VIDEO    the program's: 1 once it has a video layer behind this surface (video-layer.ts); else the page looks for none.
+//            2 while one is shown behind pixels: their alpha is then the program's, and the layer is seen where it is less than 255
 //   RECTS    MAX_RECTS rectangles, four words each (x, y, width, height)
 
 import { VIDEO_ACK, VIDEO_BYTES } from "./video-layer.ts";
