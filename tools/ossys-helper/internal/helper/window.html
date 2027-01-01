@@ -20,7 +20,7 @@ button { font: inherit; color: inherit; padding: 5px 14px; border: 1px solid var
 button:focus-visible, input:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
 button:disabled { opacity: .45; }
 label { display: flex; gap: 8px; align-items: baseline; }
-.figures { display: flex; gap: 28px; margin-top: 10px; } .figures b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.figures { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 10px; } .figures b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; } td, th { text-align: left; padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; } th { color: var(--dim); font-weight: 400; border: 0; } td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 input[type=text] { font: inherit; color: inherit; flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--back); user-select: text; }
 .scroll { max-height: 230px; overflow-y: auto; }
@@ -101,6 +101,11 @@ function modelsPage(j) {
   const out = [el("section", {}, tick("Models is on", j.on, (on) => send({ do: "turn", job: j.name, on })),
     dim(!j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys may ask the models here. What is asked and answered stays on this computer, and is not shown, kept or logged by this app."),
     ...(s.problem ? [el("p", { className: "bad", textContent: s.problem })] : []))];
+  // (Of the whole computer, not of the model alone. Only the makers' own library says it of a graphics card: NVIDIA's.)
+  const u = atWork(s) ? last.usage : null, gb = (n) => (n / 2 ** 30).toFixed(1);
+  if (u) out.push(el("section", {}, el("h2", { textContent: "This computer now" }), el("div", { className: "figures" }, ...[["Processor", u.cpu < 0 ? "..." : `${u.cpu}%`, `${u.threads} threads`], ["Main memory", `${gb(u.used)} GB`, `of ${gb(u.memory)} GB`],
+    ...u.cards.flatMap((c) => [["Graphics card", `${c.busy}%`, c.name], ["Card's memory", `${gb(c.used)} GB`, `of ${gb(c.memory)} GB`]])].map(([n, b, m]) => el("div", {}, el("span", { className: "dim", textContent: n }), el("b", { textContent: b }), el("span", { textContent: m })))),
+    dim(`All that runs on this computer, not the model alone.${u.cards.length ? "" : " A graphics card's use is shown for NVIDIA cards only."}`)));
   out.push(el("section", {}, el("h2", { textContent: `Ollama ${o.version}` }), ...(!o.offered ? [dim("Not offered here for this kind of computer.")] : o.here
     ? [dim(`${size(o.unpacked)} on the disc. ${o.runs ? "Running, for this app alone." : "Not running: it starts with the first question."}`), ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [el("div", { className: "row" }, button("Delete Ollama", "delete", "ollama", !j.on || busy))])]
     : [el("p", { textContent: "The program that runs the models. It is made by Ollama, Inc., under the MIT licence (the libraries for NVIDIA cards in it are under NVIDIA's), and comes from its makers' page on github.com." }),
@@ -120,6 +125,7 @@ function modelsPage(j) {
     ...(s.last ? [el("p", { textContent: `The last answer, by ${s.last.model}: ${words(s.last.wrote)} words a second written${s.last.read ? `, ${words(s.last.read)} read` : ""}.` })] : [])));
   return out;
 }
+const atWork = (s) => !!(s.loaded || s.doing);
 function sitesPage(s) {
   const list = s.sites.map((x) => el("section", { key: x.id }, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
     ...s.jobs.map((j) => tick(`May use ${j.title}`, x.jobs.includes(j.name), (on) => send({ do: "allow", site: x.id, job: j.name, on }))),
@@ -178,7 +184,7 @@ function fit(was, now) {
   old.slice(now.length).forEach((o) => o.remove());
 }
 send({ do: "state" });
-setInterval(() => { if (!document.hidden) send({ do: "state" }); }, 1000);
+setInterval(() => { if (!document.hidden) send({ do: "state", on: chosen === "models" && !!last?.jobs.some((j) => j.name === "models" && atWork(j.state)) }); }, 1000);
 </script>
 </body>
 </html>

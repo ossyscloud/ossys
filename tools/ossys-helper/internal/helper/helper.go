@@ -59,6 +59,7 @@ type System interface {
 	LoginStart() (bool, bool) // whether the app can be started when the user signs in to the computer, and whether it is
 	SetLoginStart(bool) error
 	Asked() // a site asks to pair: the window is to be seen, without taking what the user is typing
+	Usage() *Usage
 }
 
 // The operations every job's protocol begins with, and its error (PROTOCOL.md, "Frames" and "Proof").

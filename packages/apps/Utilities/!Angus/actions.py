@@ -687,7 +687,7 @@ class Actions:
             ("close_window", "Closes one window. The user may be asked. Call list_windows first.", takes(window={**NUMBER, "description": "The window's number, from list_windows."})),
             ("read_file", "Reads a file of the user's: text, a PDF, an office document (docx, odt, xlsx, ods, pptx, odp), or a picture. You are told how much of it you were given. The user may be asked, so only ask for a file that the user's request needs.", takes(path=path)),
             ("list_folder", "Gives the names in a folder of the user's. The user may be asked.", takes(path=path)),
-            ("open_application", "Opens an application, with nothing in it. The user is asked first about some. OSSys has: " + ", ".join(sorted(self.applications())) + ".",
+            ("open_application", "Opens an application, with nothing in it, and you cannot type into its window: to give the user a text in an editor, make the file with write_file and then open that with open_document. The user is asked first about some. OSSys has: " + ", ".join(sorted(self.applications())) + ".",
              takes(name={"type": "string", "description": "Its name; or, for one in the user's own files, its whole path (/home/.../!Name)."})),
             ("open_document", "Opens a file in the program for its type, for the user to look at. You are not given its contents. The user is asked first, except for: "
                               + ", ".join(DOCUMENTS) + ".", takes(path=path)),
@@ -702,7 +702,8 @@ class Actions:
             ("edit_file", "Changes a part of a text file in the user's home folder. The user is shown the whole difference and asked; the old file is kept. Read the file first, unless you add to its end.",
              takes(path=path, find={"type": "string", "description": "The exact words to be replaced, which must be in the file once. Empty: `replace` is added at the end."}, replace={"type": "string"})),
             ("write_file", "Makes a text file in the user's home folder, or gives one other contents altogether. The user is shown it all and asked; an old file is kept. "
-                           "For a small change use edit_file.", takes(path=path, contents={"type": "string"})),
+                           "The home folder is /home itself, as in /home/notes.txt; the folder must be there. Nothing is saved unless you call this: a file's text in your answer makes no file, and an answer must not say that it did. "
+                           "Write the whole file, with no part left out or marked to be done. For a small change use edit_file.", takes(path=path, contents={"type": "string"})),
             ("change_setting", "Changes one of the desktop's settings. The user may be asked. " + "; ".join(f"{n}: {', '.join(may()) if n != 'volume' else '0 to 100'}" for n, (_, _, may, _) in changes.SETTINGS.items()) + ".",
              takes(setting={"type": "string", "enum": list(changes.SETTINGS)}, value={"type": "string"})),
             ("run_command", "Runs a bash command and gives what it prints, its end if that is long. The user may be shown the command and asked. It is confined: it sees OSSys's own programs (the GNU tools, "

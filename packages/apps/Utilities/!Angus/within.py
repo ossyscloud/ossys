@@ -137,8 +137,17 @@ class Few(actions.Actions):
 
 
 def nothing(result, work):
-    """Whether it is to be said below an answer that nothing was done for it: small models say that they did things they did not."""
-    return isinstance(work.actions, Few) and not work.actions.done and bool(result["text"].strip())
+    """Whether it is to be said with an answer that nothing was done for it, as models say that they did things they did not: True
+    with one inside OSSys, always; "files" with a larger one, where its words (not its code) name a file of the user's."""
+    if not work.actions or not result["text"].strip():
+        return False
+    if isinstance(work.actions, Few):
+        return not work.actions.done
+    if any(not d["line"].startswith("Not done: ") for d in work.actions.done):
+        return False
+    return "files" if FILE.search(re.sub(r"```.*?(```|$)", "", result["text"], flags=re.S)) else False
 
 
+FILE = re.compile(r"(?<![\w/.])(?:~|/home|/tmp)/\w")
 NOTHING = "OSSys: nothing was read or opened for this answer, whatever it says."
+NO_FILE = "OSSys: no file was read, made or changed for this answer, whatever it says."

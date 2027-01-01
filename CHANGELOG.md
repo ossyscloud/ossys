@@ -9,7 +9,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 Not yet released. This section is not shown on the public page.
 
 - OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
-- Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
+- Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus. While a model works, the app shows how busy the processor and an NVIDIA card are.
 - Models inside OSSys read a text about three to four times as fast on AMD graphics cards, and two and a half times or more on NVIDIA ones. `ask --compare` measures several ways of reading on yours, as a table to copy.
 - Models inside OSSys write faster on every graphics card. `ask --times` shows where the time goes, as a table to copy.
 - On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
@@ -29,6 +29,8 @@ Not yet released. This section is not shown on the public page.
 - Several changes Angus wants to make to files or settings come as one question, each shown whole, and you can take any out before Yes.
 - On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
+- If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not. Asked for a program or a text, it is told to save it as a file and open that, not an empty Edit.
+- Angus can export a whole conversation as a Markdown file, and shows below the answer that it is working, at what and for how long.
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
 - A session you suspend comes back whole in another browser even if you opened a Terminal the moment its icon appeared.
 - Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.

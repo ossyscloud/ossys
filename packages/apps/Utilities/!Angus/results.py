@@ -9,9 +9,12 @@ import json
 import os
 import re
 import stat
+import time
 
 import actions
 import anguslib as a
+import plan
+import within
 
 THINGS_MOST = 6
 NAMED = re.compile(r"(?<![\w/])!([A-Z][A-Za-z0-9]{1,30})\b|\*\*([A-Z][A-Za-z0-9 ]{1,30})\*\*")
@@ -133,3 +136,31 @@ def plain(text):
     """An answer, or a block of it, as text to save or to put in a document: what is seen of it, and a line end at the end."""
     text = a.show(text)
     return text if text.endswith("\n") else text + "\n"
+
+
+def export_name(title):
+    """The name a save box begins with, for a whole conversation."""
+    name = re.sub(r"[^\w \-]+", "", a.one_line(title, 60)).strip()
+    return f"{name or 'conversation'}.md"
+
+
+def export(talk):
+    """A conversation as Markdown: who wrote what and when, and below it what was shown and done, a line each as the window has them. Of the files read and
+    what the tools said, only those lines: their contents are not in it."""
+    when = lambda at: time.strftime("%d %b %Y, %H:%M", time.localtime(at))
+    out = [f"# {a.one_line(talk.title, 200) or 'Conversation'}", f"*A conversation with Angus, the assistant of OSSys. Exported {when(time.time())}.*"]
+    for m in talk.messages:
+        user = m["role"] == "user"
+        out.append(f"## {'You' if user else 'Angus'}, {when(m['at'])}" + (f" ({a.one_line(m['model'], 80)})" if not user and m.get("model") else ""))
+        steps = m.get("plan") or ()
+        lines = [f"Shown: {actions.file_words(f)}" for f in m.get("files") or ()] + [n for n in m.get("notes") or () if isinstance(n, str)]
+        lines += [f"{plan.MARKS[s['state']]} {i}. {s['text']}" + (f" ({s['why']})" if s["why"] else "") for i, s in enumerate(steps, 1)] + [d["line"] for d in m.get("did") or ()]
+        if m.get("nothing"):
+            lines.append(within.NO_FILE if m["nothing"] == "files" else within.NOTHING)
+        if lines and not user:
+            out.append("\n".join(f"- {a.one_line(x, 1000)}" for x in lines))
+        if m["text"].strip():
+            out.append(m["text"].strip("\n"))
+        if lines and user:
+            out.append("\n".join(f"- {a.one_line(x, 1000)}" for x in lines))
+    return "\n\n".join(out)

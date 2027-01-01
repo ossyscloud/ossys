@@ -14,6 +14,7 @@ type nowhere struct{ dir string }
 
 func (n nowhere) Folder() (string, error) { return n.dir, nil }
 func (n nowhere) Store() (string, error)  { return n.dir, nil }
+func (nowhere) Usage() *Usage             { return &Usage{} }
 func (nowhere) LoginStart() (bool, bool)  { return false, false }
 func (nowhere) SetLoginStart(bool) error  { return nil }
 func (nowhere) Asked()                    {}

@@ -47,6 +47,7 @@ CLAIM, WAKE, TEST, ASK = "angus-app", "angus:wake", "angus:test", "angus:ask"   
 HELP = "/apps/Docs/Angus.html"
 SECTION = "/apps/!Configure/Sections/Angus.json"
 IDLE = 600          # seconds after which the model inside OSSys is let go
+TURNS = "◐◓◑◒"     # (a document has no moving pictures: its mark turns once a second)
 SHOW_EVERY = 0.25   # seconds between two showings of an answer as it comes
 LONG = 15           # seconds after which an answer's end is told to a user who is in another window (or it had a plan)
 _started = []
@@ -119,7 +120,7 @@ class Main(Window):
     def __init__(self, app):
         super().__init__(app, "Angus")
         self.window.set_help("Angus: write in the field at the bottom and press Return.")
-        self.answering, self.follow, self.at = None, True, 0
+        self.answering, self.follow, self.at, self.line = None, True, 0, ""
 
     def typed(self):
         return dict(self.window.get_values()).get("message", "")
@@ -149,7 +150,7 @@ class Main(Window):
             parts.append(self.said(m, back))
         work = app.work if app.work and app.work.talk is talk else None
         if work:
-            parts.append(f"<p><b>Angus</b></p>{self.done(work.did(), steps=work.plan())}{a.render(work.text, self.web_link)}")
+            parts.append(f"<p><b>Angus</b></p>{self.done(work.did(), steps=work.plan())}{a.render(work.text, self.web_link)}<p><i>{esc(self.working())}</i></p>")
         elif talk.messages and talk.messages[-1]["role"] == "user":
             again = self.href("Try again", app.ask)
             why = app.why.get(talk.name)
@@ -169,13 +170,22 @@ class Main(Window):
             now = 0
         if now < self.at - 40:
             self.follow = False
-        self.at = now
+        self.at, self.line = now, self.working()
         self.window.set_document("".join(parts) + '<p id="end"></p>', BASE, at or ("#end" if self.follow else str(now)))
         title = talk.title or "New conversation"
         self.window.set_title(f"{a.one_line(title)} - Angus")
         if self.answering != bool(app.work or app.reading):
             self.bar()
         self.status()
+
+    def working(self):
+        """The line below what has come of an answer, while it comes: a mark that turns, what it is at, and for how long. "" if none comes here."""
+        work = self.app.work
+        if not work or work.talk is not self.app.talk or isinstance(work, Test):
+            return ""
+        t = int(time.monotonic() - work.begun)
+        doing = ("Waiting for your answer" if work.waiting else work.note or work.working() or ("Writing" if work.text else "Working")).rstrip(".")
+        return f"{TURNS[t % len(TURNS)]} {doing}... {f'{t // 60} min {t % 60} s' if t >= 60 else f'{t} s'}"
 
     def yeses(self):
         """What the user has said yes to until Angus quits, each to be taken back."""
@@ -266,7 +276,7 @@ class Main(Window):
         uses = self.uses(m["text"], back) if m["text"].strip() else ""
         out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {uses}</small></p>",
                self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()),
-               f"<p><small>{within.NOTHING}</small></p>" if m.get("nothing") else "",
+               f"<p><small>{within.NO_FILE if m['nothing'] == 'files' else within.NOTHING}</small></p>" if m.get("nothing") else "",
                a.render(m["text"], self.web_link, code=lambda text, word: f"<p><small>{self.uses(text, back, word)}</small></p>")]
         if m is self.app.talk.messages[-1]:
             out.append(self.press(m))
@@ -461,8 +471,15 @@ class Angus(talking.Talker):
         self.pressing = threading.Thread(target=work, daemon=True)
         self.pressing.start()
 
-    def save(self, text, language=None):
-        box = wimp.create_save("Save as", results.save_name(language), "file_txt")
+    def export(self, talk=None):
+        """Export a conversation, all of it, as a Markdown file: the save box."""
+        talk = talk or self.talk
+        if not talk.messages:
+            return self.box("There is nothing in this conversation to export yet.")
+        self.save(results.export(talk), name=results.export_name(talk.title))
+
+    def save(self, text, language=None, name=None):
+        box = wimp.create_save("Save as", name or results.save_name(language), "file_txt")
         self.saves[box.id()] = (box, text)
 
     def saved(self, event):
@@ -781,7 +798,8 @@ class Angus(talking.Talker):
         if self.work and self.main:
             if self.work.note:
                 self.main.status()
-            elif self.work.fresh and time.monotonic() - self.shown >= SHOW_EVERY:
+            # (For the turning mark alone, not while the user has text selected: showing it again would lose that.)
+            if time.monotonic() - self.shown >= SHOW_EVERY and (self.work.fresh or self.main.working() != self.main.line and not self.main.window.selected_text()):
                 self.work.fresh = False
                 self.main.render()
                 self.shown = time.monotonic()
@@ -945,7 +963,7 @@ class Angus(talking.Talker):
         if e is None:
             return
         if e.name:
-            do = {"main": self.show, "new": self.new, "stop": self.stop, "talks": self.show_talks, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
+            do = {"main": self.show, "new": self.new, "stop": self.stop, "talks": self.show_talks, "export": self.export, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
         win = next((w for w in (self.bar, self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
         if kind == "file-offered":
@@ -1026,8 +1044,8 @@ class Angus(talking.Talker):
     def loop(self):
         while True:
             wait = -1
-            if self.work and self.main and self.work.fresh and not self.work.note:
-                wait = int(SHOW_EVERY * 1000)
+            if self.work and self.main:
+                wait = int(SHOW_EVERY * 1000) if self.work.fresh else 1000
             elif self.inside and not self.work:
                 wait = max(1000, int((self.last + IDLE - time.monotonic()) * 1000) + 100)
             event = wimp.poll(wait)

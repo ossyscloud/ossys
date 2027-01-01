@@ -51,6 +51,7 @@ type state struct {
 	Question *questionState  `json:"question"`
 	Shut     bool            `json:"shut"`
 	Error    string          `json:"error"`
+	Usage    *Usage          `json:"usage"` // (only when the page asks: a model is at work, and its page is shown)
 }
 
 func (a *App) state() state {
@@ -102,9 +103,13 @@ func (a *App) Do(message string) string {
 		On   bool   `json:"on"`
 	}
 	err := json.Unmarshal([]byte(message), &m)
+	var usage *Usage
 	if err == nil {
 		switch m.Do {
 		case "state":
+			if m.On {
+				usage = a.system.Usage()
+			}
 		case "turn":
 			err = a.Turn(m.Job, m.On)
 		case "tick":
@@ -138,6 +143,7 @@ func (a *App) Do(message string) string {
 		}
 	}
 	s := a.state()
+	s.Usage = usage
 	if err != nil {
 		s.Error = err.Error()
 	}

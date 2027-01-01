@@ -1258,6 +1258,8 @@ for name, args in (("run_command", {"command": "rm x", "folder": "", "changes": 
     print(pressed().do(name, json.dumps(args)))
 # Blocks of code, and what is saved.
 print(a.render("\x60\x60\x60python\nprint(1)\n\x60\x60\x60\n\x60\x60\x60\nopen", lambda u, l: l, code=lambda t, w: f"[{w}|{t}]"))
+class Talk: title, messages = "Look /in it", [{"role": "user", "text": "Look", "at": 0, "files": [{"path": "/home/a", "text": "SECRET"}]}, {"role": "assistant", "text": "**Yes**", "at": 0, "model": "m", "did": [{"line": "Read it", "asked": "x", "sent": "SECRET"}], "nothing": "files"}]
+results.actions.file_words = lambda f: f["path"]; out = results.export(Talk).split("\n\n"); print(results.export_name(Talk.title), results.export_name("/"), [out[0], *out[3:5], out[5].split(" (")[1], out[6][:30], out[7]], "SECRET" in "".join(out))
 print([results.save_name(w) for w in (None, "", "Python", "../../x", "sh")], results.save("/home/work/s.txt", "one\u202e"), results.save("/home/work/s.txt", "two"), open("/home/work/s.txt").read())
 print(a.render("![x](https://evil.example/p.png?q=1)", lambda u, l: f"LINK({l})"))
 only = results.things(pressed(), "Look in Configure ▸ Sound.", [], [("Sound", "/apps/!Configure/Sections/Sound.json", [])]); print([t.does for t in only], repr(only[0].press(pressed())), desk.did[-1])
@@ -1269,7 +1271,9 @@ only = results.things(pressed(), "Look in Configure ▸ Sound.", [], [("Sound", 
       "'The user said no.' [('open-file', '/home/work/run.sh')] ['Not done: open a document. You said no.']", "'The user said no.' [('open-file', '/home/work/README')] ['Not done: open a document. You said no.']",
       "'The user said no.' [('open-file', '/home/work/bad.txt')]", "What this opens has changed since the answer was shown.",
       ...Array<string>(4).fill("('Angus has no such action.', True)"),
-      "<pre><code>print(1)</code></pre>[python|print(1)]<pre><code>open</code></pre>", "['answer.md', 'text.txt', 'code.py', 'text.txt', 'code.sh'] True False one", "",
+      "<pre><code>print(1)</code></pre>[python|print(1)]<pre><code>open</code></pre>",
+      "Look in it.md conversation.md ['# Look /in it', 'Look', '- Shown: /home/a', 'm)', '- Read it\\n- OSSys: no file was', '**Yes**'] False",
+      "['answer.md', 'text.txt', 'code.py', 'text.txt', 'code.sh'] True False one", "",
       "<p>LINK(picture: x) <small>(evil.example)</small></p>",
       "['Open Configure at Sound'] '' ('section', '/apps/!Configure/Sections/Sound.json')",
     ]);
@@ -1577,7 +1581,11 @@ go(["open_application", {"name": "Edit"}], W, user="And now?", before=[{"role": 
 print(list(go(W, acts=False)[0]), go(W, acts=False)[0]["messages"][0]["content"] == a.SYSTEM, began)
 m.close()
 class Work: pass
-w = Work(); w.actions = within.Few(Desk(), Record(), lambda: 1, lambda: SHIPPED, stop.is_set, model=m); print(within.nothing({"text": "I opened it."}, w), [o.title for o in l.OFFERED if o.acts])`)).trim().split("\n")).toEqual([
+w = Work(); w.actions = within.Few(Desk(), Record(), lambda: 1, lambda: SHIPPED, stop.is_set, model=m); print(within.nothing({"text": "I opened it."}, w), [o.title for o in l.OFFERED if o.acts])
+# A larger model that says it made a file, and made none: said too; not where it did something, names none, or names one only in code.
+class Did: pass
+def said(text, *lines): w.actions = Did(); w.actions.done = [{"line": x} for x in lines]; return within.nothing({"text": text}, w)
+print(said("Saved as /home/a.f90."), said("Saved as ~/a.f90.", "Not done: write a file. There is no such folder."), said("Saved as /home/a.f90.", "Made /home/a.f90"), said("Hello."), said("Try: " + chr(96) * 3 + " cat /home/a " + chr(96) * 3))`)).trim().split("\n")).toEqual([
       ...["write a file", "change a file", "run a command", "change a setting", "close a window", "arrange windows", "show a folder", "open a web address", "read a web page", "read a window", "'make_plan'", "'shown'", "'__init__'"]
         .map((w) => JSON.stringify(["Done.", "stop", [`Not done: ${w}. Angus has no such action.`], [], 0]).replaceAll('","', '", "').replaceAll('",[', '", [').replaceAll("],", "], ")),
       "words", " []",
@@ -1597,7 +1605,7 @@ w = Work(); w.actions = within.Few(Desk(), Record(), lambda: 1, lambda: SHIPPED,
       '["Done.", "stop", ["Read /home/few/b.txt, 6 characters (you said yes)", "Looked at 2 names in /home/few, 212 characters (you said yes)"], [], 2]',
       '["Done.", "stop", ["Looked at 2 names in /home/few, 212 characters (you said yes)", "Read /home/few/b.txt, 6 characters (you said yes)", "Read /home/few/a.txt, the first 7,187 characters of a file of 20 KB (you said yes)", "Not done: look in a folder. You did not name this, and the model has read words from outsi"], [], 3]',
       '["Done.", "stop", ["Not done: open an application. You did not name this, and the model has read words from ou"], [], 0]',
-      '["Done.", "stop", 0, [], 0]', '["Done.", "stop", 0, [], 0]', "['messages'] True ['8192', '-']", "True ['Granite 4.1 3B', 'Qwen3.5 4B']",
+      '["Done.", "stop", 0, [], 0]', '["Done.", "stop", 0, [], 0]', "['messages'] True ['8192', '-']", "True ['Granite 4.1 3B', 'Qwen3.5 4B']", "files files False False False",
     ]);
   }, 120_000);
 

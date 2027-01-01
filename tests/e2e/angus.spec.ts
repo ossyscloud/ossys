@@ -30,6 +30,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
     if (q.url().endsWith("/models")) return route.fulfill({ headers, json: { data: [{ id: "big-dog" }, { id: "small-dog" }] } });
     if (!q.postData()?.includes('"stream"')) return route.fulfill({ headers, json: { choices: [{ message: { content: "OK" } }] } });
     const say = (content: string, finish_reason: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`;
+    await new Promise((r) => setTimeout(r, 3_000)); // (for the line that says that it works)
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: `${say("A **Samoyed** is a dog. <img src=x onerror=\"parent.CANARY=1\"> ")}${say(`[more](https://dogs.example/) ${KEY}`, "stop")}data: {"choices":[],"usage":{"total_tokens":1234}}\n\ndata: [DONE]\n\n` });
   });
 
@@ -69,6 +70,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await field.click();
   await field.fill("What is a Samoyed?");
   await field.press("Enter");
+  await expect(reader(main)).toContainText(/[◐◓◑◒] Thinking\.\.\. [1-9] s/, { timeout: 20_000 });
   await expect(reader(main)).toContainText('A Samoyed is a dog. <img src=x onerror="parent.CANARY=1"> more (dogs.example) [key]', { timeout: 60_000 });
   await expect(main.locator(":scope > .status")).toContainText("is sent to OpenAI (small-dog). Used today: 1,234 of 200,000 tokens.");
   await expect(field).toHaveValue("");
@@ -79,6 +81,17 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus.png` });
   expect(asked.map((q) => [q.url.slice(26), q.key])).toEqual([["models", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`]]);
   expect(asked.map((q) => q.body).join()).not.toContain(KEY);
+
+  await expect(reader(main)).not.toContainText("Thinking...");
+
+  // The whole conversation as Markdown, by the menu.
+  await page.locator('#iconbar .icon[data-icon-name="Angus"]').click({ button: "right" });
+  await page.locator('.menu .entry[data-text="Export as Markdown..."]').click();
+  const saving = titled(page, "save", /^Save as$/);
+  await expect(saving.locator("input")).toHaveValue("What is a Samoyed.md", { timeout: 20_000 });
+  await saving.locator("input").fill("/home/talk.md");
+  await saving.locator("input").press("Enter");
+  await expect(saving).toHaveCount(0, { timeout: 20_000 });
 
   // Kept: found in the list after New, gone on with, and deleted.
   await button(main, "new").click();
@@ -111,8 +124,8 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   const term = page.locator('.window[data-kind="terminal"]').last();
   await expect(term).toBeVisible({ timeout: 30_000 });
   await term.click();
-  await page.keyboard.type("grep -rlF sk-stand'-'in-0123 /home /tmp /var/log /proc/[0-9]*/{cmdline,environ,status} 2>/dev/null; stat -c '%a %n' ~/.local/share/angus; echo looked=$?\n", { delay: 5 });
-  await expect.poll(() => term.innerText(), { timeout: 60_000 }).toMatch(/700 \/home\/\.local\/share\/angus\s+looked=0/);
+  await page.keyboard.type("grep -c '^## You, \\|^## Angus, .*small-dog\\|^A \\*\\*Samoyed' ~/talk.md; grep -rlF sk-stand'-'in-0123 /home /tmp /var/log /proc/[0-9]*/{cmdline,environ,status} 2>/dev/null; stat -c '%a %n' ~/.local/share/angus; echo looked=$?\n", { delay: 5 });
+  await expect.poll(() => term.innerText(), { timeout: 60_000 }).toMatch(/\n3\s+700 \/home\/\.local\/share\/angus\s+looked=0/);
   expect(await term.innerText()).not.toMatch(/^\/(home|tmp|var|proc)\S*$/m);
 
   await page.locator('#iconbar .icon[data-icon-name="Angus"]').click();
@@ -298,6 +311,7 @@ test("A task of several steps shows its plan, ticked by what was done; windows a
   await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
   await expect(said.locator("p > b", { hasText: "3. Read the letter <b>now</b>" })).toBeVisible();
   await expect(main.locator(":scope > .status")).toContainText("Step 3 of 4: Read the letter");
+  await expect(said).toContainText(/[◐◓◑◒] Waiting for your answer\.\.\. \d+ s/);
   await shot("plan-asking");
   await expect(notices).toHaveCount(0);
   await press(no);

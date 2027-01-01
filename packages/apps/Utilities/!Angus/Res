@@ -47,6 +47,11 @@
           "event": "talks"
         },
         {
+          "name": "export",
+          "text": "Export as Markdown...",
+          "event": "export"
+        },
+        {
           "name": "record",
           "text": "Record of actions",
           "event": "record"

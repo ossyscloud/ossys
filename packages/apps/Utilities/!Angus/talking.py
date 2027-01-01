@@ -40,6 +40,7 @@ class Work(threading.Thread):
         super().__init__(daemon=True)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
+        self.waiting = False      # (the page asks the user something)
         kind = actions.Actions if isinstance(model, a.Provider) else within.Few if model.acts() else None
         self.actions = kind and kind(app.desk, app.record, app.mine, app.choices, self.halt.is_set, app.giving(), kept=app.kept,
                                        session=app.session, private=actions.holds(talk.messages), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or () if f["path"]},
@@ -60,6 +61,8 @@ class Work(threading.Thread):
 
     def waits(self):
         """The page is about to ask the user something. (No word of what it is about: a notice may show on a locked screen.)"""
+        self.waiting = True
+        self.tell()
         away = self.app.away()
         if away and (away == "hidden" or time.monotonic() - self.asked > TOLD_EVERY or not self.asked):
             self.asked = time.monotonic()
@@ -67,7 +70,7 @@ class Work(threading.Thread):
 
     def tell(self, note=None):
         if note is not None:
-            self.note = note
+            self.note, self.waiting = note, False
         self.app.wake()
 
     def say(self, words):
@@ -398,8 +401,8 @@ class Talker:
         if result["end"] == "failed":
             self.why[work.talk.name] = result["why"]
         did, steps = work.did(), work.actions.plan.ended(result["end"]) if work.actions else []
-        if within.nothing(result, work):
-            result["nothing"] = True
+        if said := within.nothing(result, work):
+            result["nothing"] = said
         self.ended(work, result, steps)
         if result["text"].strip() or did or steps or result["end"] == "refused":
             more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing"))) if v}
