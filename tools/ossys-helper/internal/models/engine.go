@@ -217,6 +217,7 @@ type loaded struct {
 	OnCard int64  `json:"card"`
 	Until  int64  `json:"until"`
 	as     string // the name it is loaded by
+	holds  int    // the context it is loaded with; 0: not said
 }
 
 func (e *engine) loaded(ctx context.Context) *loaded {
@@ -238,6 +239,7 @@ func (e *engine) loaded(ctx context.Context) *loaded {
 			Size     int64     `json:"size"`
 			SizeVRAM int64     `json:"size_vram"`
 			Expires  time.Time `json:"expires_at"`
+			Context  int       `json:"context_length"`
 		} `json:"models"`
 	}
 	if json.NewDecoder(io.LimitReader(a.Body, 1<<20)).Decode(&said) != nil {
@@ -245,7 +247,7 @@ func (e *engine) loaded(ctx context.Context) *loaded {
 	}
 	for _, m := range said.Models {
 		if name := strings.TrimSuffix(m.Name, wordsTag); find(name) != nil {
-			return &loaded{name, m.Size, m.SizeVRAM, m.Expires.Unix(), m.Name}
+			return &loaded{name, m.Size, m.SizeVRAM, m.Expires.Unix(), m.Name, m.Context}
 		}
 	}
 	return nil

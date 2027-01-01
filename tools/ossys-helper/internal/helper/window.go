@@ -101,6 +101,7 @@ func (a *App) Do(message string) string {
 		Name string `json:"name"`
 		ID   string `json:"id"`
 		On   bool   `json:"on"`
+		Size int    `json:"size"`
 	}
 	err := json.Unmarshal([]byte(message), &m)
 	var usage *Usage
@@ -114,6 +115,8 @@ func (a *App) Do(message string) string {
 			err = a.Turn(m.Job, m.On)
 		case "tick":
 			err = a.Tick(m.Job, m.Name, m.On)
+		case "size":
+			err = a.Size(m.Job, m.Name, m.Size)
 		case "only":
 			err = a.List(m.Job, &m.On, "", "")
 		case "list-add":

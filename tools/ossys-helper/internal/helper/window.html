@@ -5,8 +5,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>OSSys Helper</title>
 <style>
-:root { color-scheme: light dark; --ink: #1b1f24; --dim: #5d6773; --back: #f4f5f7; --card: #fff; --line: #d8dce2; --mark: #1f6fd0; --bad: #a92a1c; }
-@media (prefers-color-scheme: dark) { :root { --ink: #e8eaed; --dim: #a2abb6; --back: #1d2024; --card: #282c31; --line: #3d434b; --mark: #6aa9f5; --bad: #ff9b8d; } }
+:root { color-scheme: light dark; --ink: #1b1f24; --dim: #5d6773; --back: #f4f5f7; --card: #fff; --line: #d8dce2; --mark: #1f6fd0; --bad: #a92a1c; --good: #1d7a3a; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e8eaed; --dim: #a2abb6; --back: #1d2024; --card: #282c31; --line: #3d434b; --mark: #6aa9f5; --bad: #ff9b8d; --good: #7fd49a; } }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--back); user-select: none; }
 nav { position: sticky; top: 0; z-index: 1; background: var(--back); display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
@@ -15,9 +15,11 @@ nav button[aria-selected=true] { background: var(--card); border-color: var(--li
 main { padding: 14px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
 h2 { font-size: 14px; margin: 0 0 8px; }
+.named { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin-top: 16px; } .tag { flex: none; font-size: 12px; font-weight: 600; padding: 1px 9px; border: 1px solid; border-radius: 10px; } .tag.good { color: var(--good); } .tag.bad { color: var(--bad); }
 p { margin: 4px 0; } .dim { color: var(--dim); } .bad { color: var(--bad); }
 button { font: inherit; color: inherit; padding: 5px 14px; border: 1px solid var(--line); border-radius: 5px; background: var(--back); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+select { font: inherit; color: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--back); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
 button:disabled { opacity: .45; }
 label { display: flex; gap: 8px; align-items: baseline; }
 .figures { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 10px; } .figures b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -100,6 +102,14 @@ function modelsPage(j) {
   const tight = (m) => (!m.tight ? [] : [el("p", { className: "bad", textContent: `This computer has ${Math.round(s.memory / 2 ** 30)} GB of main memory, and this model needs ${m.main} GB${m.alone ? ", unless the graphics card holds it" : ": it may be very slow, slow the whole computer down, or not start"}.` })]);
   const DOING = { starting: "Starting Ollama...", loading: "Being read from the disc into memory. For a large model this can take some minutes...", reading: "Reading the question...", thinking: "Thinking before it answers...", answering: "Answering..." };
   const words = (n) => Math.max(1, Math.round(n * 0.75));
+  // (For a model that is here. What it costs cannot be said beforehand: it depends on the card, and on what else uses it.)
+  const holds = (m) => {
+    const pick = el("select", { key: `holds ${m.name}` }, ...s.sizes.map((n) => el("option", { key: n, value: String(n), textContent: `${n.toLocaleString("en-GB")} tokens${n === m.context ? " (as shipped)" : ""}` })));
+    pick.value = String(m.holds);
+    pick.onchange = (e) => send({ do: "size", job: j.name, name: m.name, size: Number(e.target.value) });
+    return [el("label", { className: "row" }, el("span", { textContent: "Context size" }), pick),
+      dim(`How much it can hold at once: the conversation, files and its thinking, about ${(Math.round(m.holds * 0.75 / 1000) * 1000).toLocaleString("en-GB")} words. One answer may take half. More needs more of the card's memory, and can make it slower. A change counts from the next question, which loads the model again.`)];
+  };
   const out = [el("section", {}, tick("Models is on", j.on, (on) => send({ do: "turn", job: j.name, on })),
     dim(!j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys may ask the models here. What is asked and answered stays on this computer, and is not shown, kept or logged by this app."),
     ...(s.problem ? [el("p", { className: "bad", textContent: s.problem })] : []))];
@@ -115,11 +125,12 @@ function modelsPage(j) {
       ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [...lacks(o.room), el("div", { className: "row" }, button(o.part ? "Go on fetching Ollama" : "Get Ollama", "get", "ollama", !j.on || busy || s.free < o.room), ...(o.part ? [button("Delete what has come", "delete", "ollama", !j.on || busy)] : []))])])));
   out.push(el("section", {}, el("h2", { textContent: "Models" }), dim(`They come from Ollama's library (registry.ollama.ai). ${size(s.free)} of the disc are free.`), ...s.models.flatMap((m, i) => {
     const l = s.loaded?.name === m.name ? s.loaded : null;
-    return [el("p", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`),
+    return [el("p", { className: "named" }, el("span", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`), ...(m.suits ? [el("span", { className: `tag ${m.suits === "yes" ? "good" : "bad"}`, textContent: m.suits === "yes" ? "Suitable" : "Unsuitable" })] : [])),
+      ...(m.suits ? [el("p", { className: m.suits === "yes" ? "" : "bad", textContent: m.why })] : []),
       dim(`${m.good} By ${m.maker}. It needs ${m.needs}. Licence: ${m.licence}.${i === 0 ? " Suggested for a card of 8 GB." : ""}`),
       ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.card ? "" : " It runs by the processor alone."}` }),
-        ...(l.card && !m.sparse && l.size - l.card > 1e8 ? [el("p", { className: "bad", textContent: `The graphics card had no room for ${size(l.size - l.card)} of it. The processor does that part, which makes the model slow. Close programs that use the card (browsers and games do), press Free the memory and ask again; or take a smaller model.` })] : [])] : []),
-      ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...tight(m),
+        ...(l.card && !m.sparse && l.size - l.card > 1e8 ? [el("p", { className: "bad", textContent: `The graphics card had no room for ${size(l.size - l.card)} of it. The processor does that part, which makes the model slow. Close programs that use the card (browsers and games do), press Free the memory and ask again; or take ${m.holds > m.context ? "a smaller context size" : "a smaller model"}.` })] : [])] : []),
+      ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...(m.suits ? [] : tight(m)), ...(m.here ? holds(m) : []),
       ...doing(m.name), ...(s.task?.what === m.name ? [] : [...(m.here ? [] : lacks(m.room)), el("div", { className: "row" }, ...(m.here ? [button("Delete", "delete", m.name, !j.on || busy), ...(l ? [button("Free the memory", "free", m.name, !!s.doing)] : [])]
         : [button(m.part > 1e6 ? "Go on fetching" : "Get", "get", m.name, !j.on || busy || s.free < m.room), ...(m.part > 1e6 ? [button("Delete what has come", "delete", m.name, !j.on || busy)] : [])]))])];
   })));
@@ -189,7 +200,9 @@ function fit(was, now) {
     else {
       for (const p of ["className", "disabled", "checked", "onclick", "onchange"]) if (p in n && o[p] !== n[p]) o[p] = n[p];
       if (n.hasAttribute("aria-selected")) o.setAttribute("aria-selected", n.getAttribute("aria-selected"));
+      const value = n.nodeName === "SELECT" ? n.value : null;
       fit(o, [...n.childNodes]);
+      if (value !== null && o.value !== value) o.value = value;
     }
   });
   old.slice(now.length).forEach((o) => o.remove());

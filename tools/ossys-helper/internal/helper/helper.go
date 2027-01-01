@@ -45,6 +45,11 @@ type Lister interface {
 	ReadEntry(typed string) (string, error) // an entry as it is kept, or why it is none
 }
 
+// Sizer is a job with things whose size the user chooses.
+type Sizer interface {
+	SetSize(name string, size int) error // as kept or as the user changed it; an error: there is no such thing, or size
+}
+
 // Tick is a choice of a job's, for its tab.
 type Tick struct {
 	Name  string `json:"name"`
@@ -122,6 +127,11 @@ func New(version string, port, most int, system System, jobs ...Job) (*App, erro
 		}
 		if l, ok := j.(Lister); ok {
 			l.SetList(a.kept.job(j.Name()).Only, a.kept.job(j.Name()).List)
+		}
+		if z, ok := j.(Sizer); ok {
+			for name, size := range a.kept.job(j.Name()).Sizes {
+				z.SetSize(name, size) // (one that is not offered any more is passed over)
+			}
 		}
 		a.set(j)
 	}
@@ -203,6 +213,26 @@ func (a *App) Tick(name, tick string, on bool) error {
 	a.mu.Unlock()
 	j.SetTick(tick, on)
 	return err
+}
+
+// Size sets the size of one of a job's things, and keeps it.
+func (a *App) Size(name, what string, size int) error {
+	z, ok := a.job(name).(Sizer)
+	if !ok {
+		return errors.New("there is no such choice")
+	}
+	if err := z.SetSize(what, size); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	k := a.kept.job(name)
+	if k.Sizes == nil {
+		k.Sizes = map[string]int{}
+	}
+	k.Sizes[what] = size
+	a.kept.Jobs[name] = k
+	return a.keep()
 }
 
 const listMost = 1000

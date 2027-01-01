@@ -17,6 +17,7 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 | | | `0x8f` ERROR | the connection is over: a code, then why |
 
 - **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures","thinks"}],"loaded":null or {"name","size","card","until"}}`. Only models that are here whole. `thinks` (since 0.2.3): it can think before it answers, if the question asks for that.
+- `context` is the tokens the model is loaded to hold: since 0.2.4 the user may choose it in the app, so it can differ from one LISTED to the next. The page cannot set it.
 - **ASK**: `{"model","most","messages","tools","think"}`. `think` (since 0.2.3, and only for a model whose `thinks` is true): it is to think first. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
   `pictures` are JPEGs or PNGs in base64; `calls` are what the assistant asked for, `{"id","name","arguments"}`; `call` and `tool` say which of them a `tool` message
   answers; `thought` is what an assistant message came with, sent back only if the app gave it. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.

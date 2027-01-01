@@ -64,7 +64,7 @@ OSSys's own files and storage.</li>
 <li>In the app, open <b>Models</b> and tick <b>Models is on</b>.</li>
 <li>Press <b>Get Ollama</b>. Ollama is the program that runs the models: 1.8 GB to download, 2.5 GB on the disc. The app keeps
 it in a folder of its own and installs nothing. If you have Ollama already, yours is left alone and not used.</li>
-<li>Press <b>Get</b> beside a model. The app says what each one needs. For a card of 4 GB take Qwen3.5 2B, which fits whole.
+<li>Press <b>Get</b> beside a model. Each is marked <b>Suitable</b> or <b>Unsuitable</b> for this computer, by its main memory and its graphics card, with the reason. You can still get one that is not. The app can see NVIDIA cards only. For a card of 4 GB take Qwen3.5 2B, which fits whole.
 The app also says if this computer has too little memory, or too little room on the disc.</li>
 <li>In OSSys, open <b>Configure &#9656; Angus</b>, choose <b>OSSys Helper on this computer</b> and press <b>Pair</b>. The app asks
 you, even if it is paired for the network already.</li>
@@ -74,6 +74,9 @@ you, even if it is paired for the network already.</li>
 being done meanwhile. The model then stays in memory for fifteen minutes after the last question; <b>Free the memory</b> ends that at once. The tab shows how much of it is on the graphics card and how fast it wrote.</p>
 <p>If the tab says that the graphics card had no room for part of a model, answers are slow. Close programs that use the card, such as games
 and other browsers, press <b>Free the memory</b> and ask again, or choose a smaller model. The two largest are made to lie mostly in main memory, and do not say this.</p>
+<p><b>Context size</b>, under each model you have, is how much it can hold at once: the conversation, the files you show it and its thinking. One answer may take half of it, so if a
+long program is cut off before its end, choose a larger one. A larger one needs more of the graphics card's memory and can make the model slower; if it does, go back. The change counts from the
+next question. Angus shows how full it is at the bottom of its window.</p>
 <p>You can stop a download and go on with it later. <b>Delete</b> removes a model or Ollama from the disc.</p>
 <p>If the app is not running, Angus and <code>ask</code> say so. They never ask a model on the internet instead.</p>
 <p>While Ollama runs, other programs on this computer can use it too, or delete its models: it has no password. Websites cannot.</p>

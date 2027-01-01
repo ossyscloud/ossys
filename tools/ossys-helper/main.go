@@ -32,6 +32,7 @@ func main() {
 	var app *helper.App
 	if err == nil {
 		language := models.New(version, store)
+		language.Cards = func() []helper.Card { return sys.Usage(true).Cards }
 		app, err = helper.New(version, *port, *most, sys, network.New(version, func(p int) bool { return p == *port || language.Uses(p) }), language, usage.New(version, sys.Usage))
 	}
 	if err != nil {

@@ -45,6 +45,7 @@ type model struct {
 	Pictures bool   `json:"pictures"`
 	Size     int64  `json:"size"`
 	Main     int    `json:"main"`   // GB of main memory it needs,
+	Card     int    `json:"-"`      // GB of a graphics card that it runs well with
 	Alone    bool   `json:"alone"`  // or little where the graphics card holds it
 	Sparse   bool   `json:"sparse"` // a mixture of experts: a small part is at work at a time, so that it need not all be on the card
 
@@ -70,19 +71,19 @@ const apache = "Apache 2.0: anyone may use it, for any purpose"
 // The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for a
 // computer with a great deal of memory. ADR 0201 has why these.
 var offered = read([]model{
-	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Alone: true,
+	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Card: 8, Alone: true,
 		Good:  "Quick on a card of 8 GB, which holds all of it.",
 		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
-	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Sparse: true,
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
 		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
 		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
-	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Alone: true,
+	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Card: 6, Alone: true,
 		Good:  "The smaller one: for a card of 6 GB, or for a computer without one. A card of 4 GB holds most of it, not all, and it is slower there.",
 		Needs: "a graphics card of 6 GB, or 8 GB of free main memory", digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
-	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Alone: true,
+	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Card: 4, Alone: true,
 		Good:  "The smallest, and quick: a card of 4 GB holds all of it. It knows less, and makes more mistakes.",
 		Needs: "a graphics card of 4 GB, or 6 GB of free main memory", digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
-	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Sparse: true,
+	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
 		Good:  "The largest, for a computer with a great deal of memory. It always thinks before it answers, so its first words take longer. It takes no pictures.",
 		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
 })

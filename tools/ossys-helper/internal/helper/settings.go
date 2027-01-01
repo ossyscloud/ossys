@@ -22,6 +22,7 @@ type jobKept struct {
 	Ticks map[string]bool `json:"ticks"`
 	Only  bool            `json:"only,omitempty"` // a Lister's: nothing but what is on its list
 	List  []string        `json:"list,omitempty"`
+	Sizes map[string]int  `json:"sizes,omitempty"` // a Sizer's, by name: those the user chose
 }
 
 // site is a site in one browser that the user said yes to.

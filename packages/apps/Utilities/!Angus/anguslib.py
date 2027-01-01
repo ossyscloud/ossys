@@ -669,9 +669,9 @@ class Provider:
         return self.SEES[self.name]
 
     def size(self):
-        """The tokens the model holds in all, or 0 where that is not known. Asked once; never of OpenAI, whose list does not say."""
-        if self.name not in self.SIZES:
-            self.SIZES[self.name] = 0
+        """The tokens the model holds in all, or 0 where that is not known. Asked once, but of OSSys Helper each time, where the user may change it; never of OpenAI, whose list does not say."""
+        if self.name not in self.SIZES or self.free:
+            self.SIZES.setdefault(self.name, 0)
             try:
                 some = [m for m in (self.listed() if self.settings["provider"] != "openai" else ()) if isinstance(m, dict)]
                 if self.free:

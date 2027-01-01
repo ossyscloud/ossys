@@ -181,7 +181,7 @@ func (j *Job) listed(ctx context.Context) any {
 	list, ollama := []one{}, j.hasOllama()
 	for i := range offered {
 		if m := &offered[i]; ollama && j.has(m) {
-			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, m.Context, m.Tools, m.Pictures, m.Thinks})
+			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, j.context(m), m.Tools, m.Pictures, m.Thinks})
 		}
 	}
 	return map[string]any{"ollama": ollama, "models": list, "loaded": j.engine.loaded(ctx)}
@@ -261,8 +261,8 @@ type ending struct {
 	Wrote int    `json:"wrote"`
 }
 
-// sayable makes of a question what Ollama is asked: every field of it is made here.
-func sayable(body []byte) (*model, map[string]any, error) {
+// sayable makes of a question what Ollama is asked: every field of it is made here. `context` is how much a model is to hold.
+func sayable(body []byte, context func(*model) int) (*model, map[string]any, error) {
 	bad := func(why string) (*model, map[string]any, error) { return nil, nil, refusal{invalid, why} }
 	var q question
 	d := json.NewDecoder(bytes.NewReader(body))
@@ -325,7 +325,8 @@ func sayable(body []byte) (*model, map[string]any, error) {
 		}
 		messages = append(messages, one)
 	}
-	most := m.Context / 2
+	holds := context(m)
+	most := holds / 2
 	if q.Most > 0 {
 		most = min(most, q.Most)
 	}
@@ -333,14 +334,14 @@ func sayable(body []byte) (*model, map[string]any, error) {
 	// once. One that cannot help it thinks as little as it can, and what it thinks is not counted in the length asked for.)
 	think := m.think
 	if q.Think && m.Thinks {
-		think, most = true, m.Context/2
+		think, most = true, holds/2
 	} else if think == nil {
 		think = false
 	} else {
-		most = min(most+thinkMost, m.Context/2)
+		most = min(most+thinkMost, holds/2)
 	}
 	ask := map[string]any{"model": m.Name, "messages": messages, "stream": true, "think": think, "truncate": false, "shift": false,
-		"options": map[string]any{"num_ctx": m.Context, "num_predict": most}}
+		"options": map[string]any{"num_ctx": holds, "num_predict": most}}
 	if m.draft > 0 {
 		ask["options"].(map[string]any)["draft_num_predict"] = m.draft
 	}
@@ -362,7 +363,7 @@ func pictures(ask map[string]any) bool {
 }
 
 func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*ending, error) {
-	m, ask, err := sayable(body)
+	m, ask, err := sayable(body, j.context)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +391,7 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 		set = append(set, "LLAMA_ARG_FIT_TARGET=512")
 	}
 	defer j.now(m, "")
-	began := j.begins(ctx, m, ask["model"].(string), piece)
+	began := j.begins(ctx, m, ask["model"].(string), ask["options"].(map[string]any)["num_ctx"].(int), piece)
 	defer began()
 	at, err := j.engine.up(ctx, j.program(), j.folder("home"), j.folder("models"), set...)
 	if err != nil {
@@ -501,9 +502,9 @@ func (j *Job) now(m *model, doing string) {
 
 // begins says what is done until the answer begins: Ollama is started, the model `as` that name is loaded (minutes, for a large one), the
 // question is read. What it gives ends that, and is called before anything else is said.
-func (j *Job) begins(ctx context.Context, m *model, as string, piece func(any) bool) func() {
+func (j *Job) begins(ctx context.Context, m *model, as string, holds int, piece func(any) bool) func() {
 	before, l := j.engine.loadings(), j.engine.loaded(ctx)
-	if l != nil && l.as == as {
+	if l != nil && l.as == as && (l.holds == 0 || l.holds == holds) { // (with another context it is loaded again)
 		before--
 	}
 	ctx, stop := context.WithCancel(ctx)

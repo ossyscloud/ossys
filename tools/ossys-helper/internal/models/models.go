@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 
 // Job is the job, whether on or off.
 type Job struct {
+	Cards   func() []helper.Card // asks for this computer's graphics cards: NVIDIA's alone can be seen
 	version string
 	store   string
 	engine  engine
@@ -41,6 +43,9 @@ type Job struct {
 	looked  time.Time
 	loaded  *loaded
 	doing   *doings
+	card    int64 // the memory of the largest card; -1: none was found, 0: not looked yet
+	sought  time.Time
+	sizes   map[string]int // the contexts the user chose, by model
 }
 
 type doings struct {
@@ -66,7 +71,7 @@ type rate struct {
 
 // New makes the job, off. `store` is the folder it keeps Ollama and the models in.
 func New(version, store string) *Job {
-	return &Job{version: version, store: store, turn: make(chan struct{}, 1)}
+	return &Job{version: version, store: store, turn: make(chan struct{}, 1), sizes: map[string]int{}}
 }
 
 func (j *Job) Name() string     { return "models" }
@@ -78,6 +83,33 @@ func (j *Job) Asks() string {
 }
 func (j *Job) Ticks() []helper.Tick { return nil }
 func (j *Job) SetTick(string, bool) {}
+
+// sizes are the contexts offered, in tokens. Every model here was made for the largest or more; what it costs is memory, mostly the card's.
+var sizes = []int{16384, 32768, 65536, 131072}
+
+// SetSize chooses how long a conversation with a model may be. It counts from the next question, for which Ollama loads the model again.
+func (j *Job) SetSize(name string, size int) error {
+	if find(name) == nil {
+		return errors.New("there is no such model")
+	}
+	if !slices.Contains(sizes, size) {
+		return errors.New("there is no such context size")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.sizes[name] = size
+	return nil
+}
+
+// context is how many tokens a model is loaded to hold: the user's choice, or as shipped.
+func (j *Job) context(m *model) int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if n := j.sizes[m.Name]; n > 0 {
+		return n
+	}
+	return m.Context
+}
 
 func (j *Job) Start() {
 	j.mu.Lock()
@@ -372,10 +404,13 @@ func (j *Job) deleteModel(t *task, m *model) error {
 
 type shown struct {
 	*model
-	Here  bool  `json:"here"`
-	Part  int64 `json:"part"`  // bytes of it that have come, where it is not all here
-	Room  int64 `json:"room"`  // of the disc, that the rest takes with some to spare
-	Tight bool  `json:"tight"` // this computer has less main memory than it needs
+	Here  bool   `json:"here"`
+	Part  int64  `json:"part"`  // bytes of it that have come, where it is not all here
+	Room  int64  `json:"room"`  // of the disc, that the rest takes with some to spare
+	Holds int    `json:"holds"` // its context now; `context` is as shipped
+	Suits string `json:"suits"` // "yes", "no", or "" while the cards are being looked for; and why
+	Why   string `json:"why"`
+	Tight bool   `json:"tight"` // this computer has less main memory than it needs
 }
 
 // tight: a computer sold as having so much says a little less, as some is kept for the graphics or by the system: an eighth is let go.
@@ -383,12 +418,61 @@ func (m *model) tight(memory int64) bool {
 	return memory > 0 && memory < int64(m.Main)<<30/8*7
 }
 
+// suits says whether the model, as shipped, runs well on a computer with so much main memory and such a card (-1: none was found), and why. The
+// smallest models do without a card, if slowly.
+func (m *model) suits(memory, card int64) (bool, string) {
+	fits := card > 0 && card >= int64(m.Card)<<30/8*7
+	found := "no NVIDIA card was found, and the app can see no other"
+	if card > 0 {
+		found = fmt.Sprintf("this one has %.0f GB", float64(card)/(1<<30))
+	}
+	short := fmt.Sprintf("It needs %d GB of main memory, and this computer has %.0f GB.", m.Main, float64(memory)/(1<<30))
+	switch {
+	case m.Alone && fits:
+		return true, "The graphics card can hold all of it."
+	case m.tight(memory):
+		return false, short
+	case fits:
+		return true, "There is enough main memory, and the graphics card is large enough."
+	case m.Alone && m.Main <= 8:
+		return true, fmt.Sprintf("It runs here, but slowly: a graphics card of %d GB would hold all of it, and %s.", m.Card, found)
+	}
+	return false, fmt.Sprintf("It needs a graphics card of %d GB, and %s.", m.Card, found)
+}
+
+// seek looks for the cards, once, and again each minute where none was found. Called with the lock; never waited for.
+func (j *Job) seek() {
+	if j.Cards == nil || j.card > 0 || time.Since(j.sought) < time.Minute {
+		return
+	}
+	j.sought = time.Now()
+	go func() {
+		most := int64(-1)
+		for _, c := range j.Cards() {
+			most = max(most, int64(c.Memory))
+		}
+		j.mu.Lock()
+		j.card = most
+		j.mu.Unlock()
+	}()
+}
+
 // State is what its tab shows. Of what was asked: how many, and how fast the last went.
 func (j *Job) State() any {
 	list, memory := []shown{}, memory()
+	j.mu.Lock()
+	j.seek()
+	card := j.card
+	j.mu.Unlock()
 	for i := range offered {
 		m := &offered[i]
-		s := shown{model: m, Here: j.has(m), Tight: m.tight(memory)}
+		s := shown{model: m, Here: j.has(m), Holds: j.context(m), Tight: m.tight(memory)}
+		if card != 0 {
+			ok, why := m.suits(memory, card)
+			if s.Suits, s.Why = "no", why; ok {
+				s.Suits = "yes"
+			}
+		}
 		if !s.Here {
 			s.Room = j.lacks(m) + spare
 		}
@@ -428,6 +512,6 @@ func (j *Job) State() any {
 	return map[string]any{
 		"since": since, "down": j.down.Load(), "up": j.up.Load(), "folder": j.store, "free": free, "memory": memory, "task": t, "problem": j.problem,
 		"ollama": map[string]any{"version": ours.version, "size": ours.size, "unpacked": ours.unpacked, "here": here, "part": part, "room": ours.size - part + ours.unpacked + spare, "offered": ours.url != "", "runs": runs},
-		"models": list, "loaded": j.loaded, "asked": j.asked, "doing": j.doing, "last": j.last,
+		"models": list, "sizes": sizes, "loaded": j.loaded, "asked": j.asked, "doing": j.doing, "last": j.last,
 	}
 }

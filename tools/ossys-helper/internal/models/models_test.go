@@ -177,6 +177,19 @@ func TestAnswers(t *testing.T) {
 	}
 	hear(opPiece, 2, `{"calls":[{"id":"c","name":"look","arguments":{"at":"x"}}]}`)
 	hear(opDone, 2, `{"end":"calls","read":7,"wrote":5}`)
+	// The context the user chose is what the model is loaded with, and half of it the most of an answer; the page is told of it.
+	if j.SetSize("qwen3.5:4b", 5) == nil || j.SetSize("none", 65536) == nil || j.SetSize("qwen3.5:4b", 65536) != nil {
+		t.Error("a size that is none was taken, or one that is was not")
+	}
+	p.send(opModels, 30, "")
+	hear(opListed, 30, `"context":65536`)
+	p.send(opAsk, 31, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"hello"}]}`)
+	load(31)
+	if _, _, text := p.recv(); !strings.Contains(text, `num_ctx\":65536`) || !strings.Contains(text, `num_predict\":32768`) {
+		t.Errorf("the chosen context is not asked: %s", text)
+	}
+	p.recv()
+	p.recv()
 	p.send(opAsk, 3, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"too much"}]}`)
 	load(3)
 	hear(opFailed, 3, "\x03\x00")
@@ -219,7 +232,7 @@ func TestAnswers(t *testing.T) {
 	}
 	port, _ := j.engine.ports()
 	c := j.engine.child
-	if !j.Uses(port) || j.asked != 3 {
+	if !j.Uses(port) || j.asked != 4 {
 		t.Error("its port, or the count")
 	}
 	j.Stop()
@@ -250,7 +263,7 @@ func TestAnswers(t *testing.T) {
 }
 
 func TestRefused(t *testing.T) {
-	ask := func(q string) error { _, _, err := sayable([]byte(q)); return err }
+	ask := func(q string) error { _, _, err := sayable([]byte(q), New("", "").context); return err }
 	if err := ask(`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"x","pictures":["/9j/"]}]}`); err != nil {
 		t.Error(err)
 	}
@@ -264,17 +277,32 @@ func TestRefused(t *testing.T) {
 		}
 	}
 	// One that cannot but think is told to do so as little as it can, with room for it beside the length asked for; its thoughts go back.
-	_, asked, err := sayable([]byte(`{"model":"gpt-oss:120b","most":100,"messages":[{"role":"user","text":"x"},{"role":"assistant","thought":"hm","calls":[{"id":"1","name":"a","arguments":{}}]}]}`))
+	_, asked, err := sayable([]byte(`{"model":"gpt-oss:120b","most":100,"messages":[{"role":"user","text":"x"},{"role":"assistant","thought":"hm","calls":[{"id":"1","name":"a","arguments":{}}]}]}`), New("", "").context)
 	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":"low"`) || !strings.Contains(string(text), `"num_predict":4196`) || !strings.Contains(string(text), `"thinking":"hm"`) {
 		t.Errorf("%v %s", err, text)
 	}
 	// One that can is told to think when the question asks for it, with room for that; one that cannot is not asked.
-	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`))
+	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`), New("", "").context)
 	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) || !strings.Contains(string(text), `"draft_num_predict":2`) {
 		t.Errorf("%v %s", err, text)
 	}
 	if ask(`{"model":"qwen3.5:4b","think":true,"messages":[{"role":"user","text":"x"}]}`) == nil {
 		t.Error("taken: thinking, of a model that does not")
+	}
+	// What suits: a desktop with a card of 8 GB, a laptop with one of 4 GB, and a computer with none.
+	for _, c := range []struct {
+		memory, card int64
+		want         string
+	}{{127, 8, "qwen3.5:9b qwen4:35b-a3b qwen3.5:4b qwen3.5:2b gpt-oss:120b"}, {63, 8, "qwen3.5:9b qwen4:35b-a3b qwen3.5:4b qwen3.5:2b"}, {16, 4, "qwen3.5:4b qwen3.5:2b"}, {16, -1, "qwen3.5:4b qwen3.5:2b"}, {4, -1, ""}} {
+		got := []string{}
+		for i := range offered {
+			if ok, _ := offered[i].suits(c.memory<<30, c.card<<30); ok {
+				got = append(got, offered[i].Name)
+			}
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%d GB and a card of %d: %v", c.memory, c.card, got)
+		}
 	}
 	if m := find("gpt-oss:120b"); !m.tight(64<<30) || m.tight(125<<30) || m.tight(0) {
 		t.Error("which computers are too small for it")
