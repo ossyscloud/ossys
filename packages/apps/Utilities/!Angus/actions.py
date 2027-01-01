@@ -106,7 +106,7 @@ def plain(path, writing=False):
             raise Refused("It is a link, or in a folder reached by one, and links are not followed. Use the file's own path.")
         if writing and not os.path.lexists(path):
             if not os.path.isdir(os.path.dirname(path)):
-                raise Refused("There is no such folder.")
+                raise Refused("There is no such folder." + (" The home folder is /home itself." if writing and path.startswith("/home/") else ""))
             return False
         os.lstat(path)
     except OSError as e:
