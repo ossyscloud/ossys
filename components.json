@@ -87,7 +87,7 @@
   },
   "ossys-office": {
     "repository": "https://github.com/ossyscloud/ossys-office",
-    "commit": "b356e5c3dfbd8470cb46c2241273eadb029bec0b",
+    "commit": "4ce34b3413811a3639342a48f8757f2ceb1ade10",
     "licence": "MPL-2.0",
     "required": false,
     "needs": [

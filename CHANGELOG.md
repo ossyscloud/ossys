@@ -43,6 +43,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog keeps up better on pages that change all the time, such as YouTube's lists and news sites: a change works out again only the styles it can touch. Amazon's front page and BBC News no longer close it.
 - Video on YouTube's full page plays much more smoothly in WebDog on a display that Windows or macOS scales up, as most laptops' are.
 - WebDog uses far less of the processor on pages with SVG pictures in them, as most sites with icons have: YouTube's full page, for one.
+- LibreOffice: Export Directly as PDF works. Save As no longer offers a password or a GPG key: saving with a password failed in LibreOffice's own formats, and a `.docx` or `.xlsx` file saved with one lost what was in it.
 
 ## 1.6 (30 to 31 December 2026)
 
