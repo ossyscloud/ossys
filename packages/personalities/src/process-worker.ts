@@ -13,6 +13,7 @@ import type { Wasi } from "./wasi.ts";
 import type { Traced } from "./stops.ts";
 import type { Ptrace } from "./ptrace.ts";
 import type { Vdec } from "./vdec.ts";
+import { instantiate } from "./instance.ts";
 import { sharedMemory } from "./shared-memory.ts";
 import type { webgpuImport } from "./webgpu.ts";
 
@@ -374,7 +375,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         posixRef = posix;
         const imports = posix.imports();
         traced?.wrap(imports);
-        const instance = new WebAssembly.Instance(program, imports);
+        const instance = instantiate(program, imports);
         const ran = init.thread ? posix.runThread(instance) : posix.run(instance);
         // (A program entered so that it can be suspended runs on after this returns: posix.ts's #drive.)
         if (typeof ran !== "number") {

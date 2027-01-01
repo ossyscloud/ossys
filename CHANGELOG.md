@@ -50,6 +50,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog: half-clear bars no longer grow darker as a page is redrawn.
 - WebDog: pages with an empty style element no longer lose the scripts after it.
 - Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
+- MPI programs in C, C++ and Fortran can be built and run in a Terminal, over several of your processor's cores: `mpicc`, `mpicxx`, `mpifort` and `mpiexec -n 4` (see "MPI" in Apps ▸ Docs).
 - Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
 - npm asks before a package runs commands as it is installed. It shows the packages and the very commands, and remembers your answer; a no installs them without running anything (see Apps ▸ Docs ▸ Node.js programs).
 - If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.

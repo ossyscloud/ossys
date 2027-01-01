@@ -1,0 +1,88 @@
+flang's calls to C, and C's to Fortran, on WebAssembly (written for this port). WebAssembly checks a call's arguments against the
+function's: one too many, which other machines never notice, ends the program.
+
+- TargetRewrite.cpp: flang gives every CHARACTER argument a hidden length after the others, those of BIND(C) procedures
+  too, whose characters have a length of one: so Fortran could not call strlen, nor MPICH's mpi_f08 its C functions.
+  For a BIND(C) procedure the length is left out, in calls and in definitions.
+- iso_c_binding.f90: c_size_t, c_intptr_t, c_ptrdiff_t and c_long are 32 bits here, as in C (they were 64).
+  (c_sizeof still gives a 64-bit number: write int(c_sizeof(x), c_size_t) to hand it on.)
+
+--- a/flang/lib/Optimizer/CodeGen/TargetRewrite.cpp
++++ b/flang/lib/Optimizer/CodeGen/TargetRewrite.cpp
+@@ -451,6 +451,8 @@
+                   std::get<fir::CodeGenSpecifics::Attributes>(e.value());
+               auto argTy = std::get<mlir::Type>(e.value());
+               if (attr.isAppend()) {
++                if (hasNoHiddenLengths(callOp))
++                  continue;
+                 trailingInTys.push_back(argTy);
+                 trailingOpers.push_back(unbox.getResult(idx));
+               } else {
+@@ -814,6 +816,13 @@
+            op->hasAttrOfType<mlir::StringAttr>(fir::getSymbolAttrName());
+   }
+ 
++  /// OSSys: on WebAssembly a BIND(C) procedure's CHARACTER arguments have no
++  /// hidden lengths: a call with more arguments than the function has traps.
++  bool hasNoHiddenLengths(mlir::Operation *op) {
++    return fir::getTargetTriple(getModule()).isWasm() && fir::hasBindcAttr(op);
++  }
++  static constexpr std::size_t lengthIsOne = ~std::size_t{0};
++
+   /// If the signature does not need any special target-specific conversions,
+   /// then it is considered portable for any target, and this function will
+   /// return `true`. Otherwise, the signature is not portable and `false` is
+@@ -940,11 +949,14 @@
+                 auto attr = std::get<fir::CodeGenSpecifics::Attributes>(tup);
+                 auto argTy = std::get<mlir::Type>(tup);
+                 if (attr.isAppend()) {
+-                  trailingTys.push_back(argTy);
++                  if (!hasNoHiddenLengths(func))
++                    trailingTys.push_back(argTy);
+                 } else {
+                   fixups.emplace_back(FixupTy::Codes::Trailing,
+                                       newInTyAndAttrs.size(),
+-                                      trailingTys.size());
++                                      hasNoHiddenLengths(func)
++                                          ? lengthIsOne
++                                          : trailingTys.size());
+                   newInTyAndAttrs.push_back(tup);
+                 }
+               }
+@@ -1144,9 +1156,13 @@
+           // original arguments. (Boxchar arguments.)
+           auto newBufArg =
+               func.front().insertArgument(fixup.index, fixupType, loc);
+-          auto newLenArg = addOrInsertArgument(trailingTys[fixup.second], loc);
++          mlir::Value newLenArg;
++          if (fixup.second != lengthIsOne)
++            newLenArg = addOrInsertArgument(trailingTys[fixup.second], loc);
+           auto boxTy = oldArgTys[fixup.index - offset];
+           rewriter->setInsertionPointToStart(&func.front());
++          if (!newLenArg)
++            newLenArg = mlir::arith::ConstantIndexOp::create(*rewriter, loc, 1);
+           auto box = fir::EmboxCharOp::create(*rewriter, loc, boxTy, newBufArg,
+                                               newLenArg);
+           func.getArgument(fixup.index + 1).replaceAllUsesWith(box);
+--- a/flang-rt/lib/runtime/iso_c_binding.f90
++++ b/flang-rt/lib/runtime/iso_c_binding.f90
+@@ -45,14 +45,18 @@
+   integer, parameter, public :: &
+     c_int = c_int32_t, &
+     c_short = c_int16_t, &
+-#if defined(_WIN32)
++#if defined(_WIN32) || defined(__wasm32__)
+     c_long = c_int32_t, &
+ #else
+     c_long = c_int64_t, &
+ #endif
+     c_long_long = c_int64_t, &
+     c_signed_char = c_int8_t, &
++#if defined(__wasm32__)
++    c_size_t = c_int32_t, &
++#else
+     c_size_t = kind(c_sizeof(1)), &
++#endif
+     ! Currently both gcc and clang define intmax_t to be 64 bit.
+     c_intmax_t = c_int64_t, &
+     c_intptr_t = c_size_t, &
