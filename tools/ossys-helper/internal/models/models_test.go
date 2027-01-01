@@ -270,7 +270,7 @@ func TestRefused(t *testing.T) {
 	}
 	// One that can is told to think when the question asks for it, with room for that; one that cannot is not asked.
 	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`))
-	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) {
+	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) || !strings.Contains(string(text), `"draft_num_predict":2`) {
 		t.Errorf("%v %s", err, text)
 	}
 	if ask(`{"model":"qwen3.5:4b","think":true,"messages":[{"role":"user","text":"x"}]}`) == nil {

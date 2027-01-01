@@ -92,6 +92,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   const again = JSON.parse(asked.at(-1)!.body) as { model: string; messages: { role: string; content: string }[] };
   expect([again.model, again.messages.slice(1)]).toEqual(["big-dog", [{ role: "user", content: "What is a Samoyed?" }]]);
   await expect(reader(main)).toContainText("Ask again with: small-dog");
+  await expect(main.locator(":scope > .status")).toContainText("is sent to OpenAI (big-dog).");
   if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/again.png` });
 
   // The whole conversation as Markdown, by the menu.

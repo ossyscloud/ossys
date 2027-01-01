@@ -341,6 +341,9 @@ func sayable(body []byte) (*model, map[string]any, error) {
 	}
 	ask := map[string]any{"model": m.Name, "messages": messages, "stream": true, "think": think, "truncate": false, "shift": false,
 		"options": map[string]any{"num_ctx": m.Context, "num_predict": most}}
+	if m.draft > 0 {
+		ask["options"].(map[string]any)["draft_num_predict"] = m.draft
+	}
 	if len(q.Tools) > 0 {
 		tools := []any{}
 		for _, t := range q.Tools {

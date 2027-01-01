@@ -299,6 +299,9 @@ class Main(Window):
         app = self.app
         if app.work:
             note = app.work.note or app.work.working() if app.work.talk is app.talk or isinstance(app.work, Test) else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
+            # (Named while it works too, where it is not the one the line names at other times.)
+            if app.work.talk is app.talk and isinstance(app.work.model, a.Provider) and app.work.model.model != app.settings["model"]:
+                note += f" ({a.one_line(app.work.model.model, 60)}{', for code' if app.work.code else ''})"
         elif app.reading:
             note = "Reading what you show it..."
         else:

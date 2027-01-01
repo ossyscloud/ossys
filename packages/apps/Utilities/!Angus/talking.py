@@ -150,9 +150,16 @@ class Talker:
         if p == "inside":
             return "The model runs inside OSSys: what you write and show goes nowhere."
         if p == "helper":
-            return f"The model runs in OSSys Helper on this computer ({self.settings['model'] or 'none chosen'}): what you write and show does not leave it."
+            return f"The model runs in OSSys Helper on this computer ({self.model_now() or 'none chosen'}): what you write and show does not leave it."
         who = a.Provider(None, self.settings).who
-        return f"What you write and show is sent to {who} ({self.settings['model'] or 'no model chosen'})."
+        return f"What you write and show is sent to {who} ({self.model_now() or 'no model chosen'})."
+
+    def model_now(self):
+        """The model that answers now, or that the conversation stays with for its next question: the one set, or the one for programming."""
+        if self.work and isinstance(self.work.model, a.Provider):
+            return self.work.model.model
+        last = next((m for m in reversed(self.talk.messages) if m["role"] == "assistant"), {})
+        return last.get("code") is True and self.code_model() or self.settings["model"]
 
     def let_go(self):
         if self.inside is not None:
