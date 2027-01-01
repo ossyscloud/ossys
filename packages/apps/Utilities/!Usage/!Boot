@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for Usage: its service: it draws an area of its own on the
+# icon bar, and is started while the bar's layout lists it; and its section of Configure.
+filer service "$APP/Usage.json"
+filer section Usage "$APP/UsageSection.json"

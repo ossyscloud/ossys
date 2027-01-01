@@ -28,14 +28,16 @@ export const BAR_LAYOUTS: Record<"Classic" | "Modern", string> = {
  * Filer's icons until 1 Dec 2026, and is an application of its own since (whose !Run runs the
  * Filer for /apps). (An Apps icon given a directory of its own, "/apps/!Filer:Apps=/x", stays one
  * of the Filer's icons, opening that directory.) On 5 Dec 2026 Apps, CPU, Pager, Storage, Tasks
- * and TaskList moved from the top of /apps into /apps/Utilities. Configure's iconbar.py and the
+ * and TaskList moved from the top of /apps into /apps/Utilities; on 1 Jan 2027 CPU
+ * became Usage. Pins on the pinboard are read so too. Configure's iconbar.py and the
  * Filer's ops.c (bar_renamed) read them the same way, and the Filer stores the layout in the new
  * form whenever it writes it.
  */
 export const BAR_RENAMED: Record<string, string> = {
   "/apps/!Filer:Apps": "/apps/Utilities/!Apps",
   "/apps/!Apps": "/apps/Utilities/!Apps",
-  "/apps/!CPU": "/apps/Utilities/!CPU",
+  "/apps/!CPU": "/apps/Utilities/!Usage",
+  "/apps/Utilities/!CPU": "/apps/Utilities/!Usage",
   "/apps/!Pager": "/apps/Utilities/!Pager",
   "/apps/!Storage": "/apps/Utilities/!Storage",
   "/apps/!Tasks": "/apps/Utilities/!Tasks",

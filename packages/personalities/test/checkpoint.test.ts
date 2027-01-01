@@ -1119,16 +1119,16 @@ describe("each frozen memory comes back byte for byte", () => {
   }, 30_000);
 });
 
-// The desktop's own C programs (Clock, CPU load, Volume, Tasks, Storage) have wait-path lists (`!RunImage.freeze`
+// The desktop's own C programs (Clock, Usage, Volume, Tasks, Storage) have wait-path lists (`!RunImage.freeze`
 // beside each): a shell they were started from is frozen whole, and each carries on after a thaw.
 describe("the desktop's C programs with a wait-path list, started from a shell", () => {
-  it("a shell with the Clock and the CPU load as children is frozen whole and thawed with its variable; each window draws again, and closing the Clock ends it", async () => {
+  it("a shell with the Clock and Usage as children is frozen whole and thawed with its variable; each window draws again, and closing the Clock ends it", async () => {
     const apps = new URL("../../../.cache/apps/", import.meta.url);
-    const sys = { ...files, "apps/!Clock/!RunImage": new URL("!Clock/!RunImage", apps), "apps/!Clock/Res": new URL("../../packages/apps/!Clock/Res", apps), "apps/Utilities/!CPU/!RunImage": new URL("Utilities/!CPU/!RunImage", apps) };
+    const sys = { ...files, "apps/!Clock/!RunImage": new URL("!Clock/!RunImage", apps), "apps/!Clock/Res": new URL("../../packages/apps/!Clock/Res", apps), "apps/Utilities/!Usage/!RunImage": new URL("Utilities/!Usage/!RunImage", apps) };
     const one = await bootStack(sys);
     stacks.push(one);
     for (const m of ["checkpoint", "wimp"]) if (!(await one.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
-    await write(one.root, "tmp/s.sh", "KEPT=held-by-the-shell\n/apps/!Clock/!RunImage &\nCLOCK=$!\n/apps/Utilities/!CPU/!RunImage &\nsleep 2\necho ready\nwait $CLOCK\necho after $KEPT\nwait\necho finished\n");
+    await write(one.root, "tmp/s.sh", "KEPT=held-by-the-shell\n/apps/!Clock/!RunImage &\nCLOCK=$!\n/apps/Utilities/!Usage/!RunImage &\nsleep 2\necho ready\nwait $CLOCK\necho after $KEPT\nwait\necho finished\n");
     const at = one.host.output().length;
     one.host.type("/bin/bash /tmp/s.sh\r");
     await wait(() => one.host.output().slice(at).includes("ready"), "no ready", one, 30_000);

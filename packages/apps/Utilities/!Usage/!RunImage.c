@@ -1,29 +1,35 @@
-/* !CPU: the processor load, as a graph on the icon bar.
+/* !Usage: how busy the computer is, as a graph on the icon bar. (!CPU until 1.7.)
 
-   The applet draws the load of the last span of time (30 seconds unless the menu says otherwise):
-   the processor time every process and the kernel level used in each second, as the load
-   averages count it (docs: kernel.wit, system-stats), on a scale from none to every processor
-   the browser has. A click opens a window with two views, chosen by the tabs down its left (or the
-   menu's View): CPU, a larger graph of that total and the kernel level's share, with a legend; and
-   Per task, a row for each task that was busy in the span, the busiest first, with a bar for its use
-   in the last second, a mark at its average over the span, and both in figures. The view is the
-   stored option cpumon.view (cpu | tasks). A browser does not say which processor runs what, so
-   there is one total across all of them, not a line for each; the window says so.
+   It shows one of two things, and its window says which. While OSSys Helper, the app on the user's own computer, gives
+   the figures (ossys:helper/usage, granted to this program alone; ADR 0204), the whole computer, in per cent: the
+   processor, the graphics card and the main memory, each if it is ticked and in a colour of its own, one over the other,
+   filled see-through with a solid line along the top. Otherwise OSSys's own use of the processors, in CPUs: the time every
+   process and the kernel level used in each second, as the load averages count it (docs: kernel.wit, system-stats), on a
+   scale from none to every processor the browser has. It goes from one to the other by itself. Each has a history of its
+   own, so no line holds figures of both; a second without the helper's is a gap in its lines.
 
-   Once a second it asks the kernel for its figures (process.stats) and the list of processes
-   (process.list), and draws the applet, and the window if it is open. The menu, on the applet or
-   the window, has Info, the time span (10 s, 30 s, 1 min, 5 min: the stored option cpumon.span),
-   Configure... and Quit; the wheel over the applet or the window steps through the same spans, away
-   from the user to a longer one (icon.set-wheel and window.set-wheel, desktop 0.27.0). It is a service (CPU.json) the Filer starts while the icon bar's layout
-   lists it. Configure's CPU load section (CPUload.json, given to the Filer by !Boot) sets the span
-   and the two colours (cpumon.background, cpumon.load: black and green unless chosen otherwise);
-   Configure... opens Configure on that section alone. Every "cpumon." option is watched.
+   The applet draws the last span of time (30 seconds unless the menu says otherwise). A click opens a window with two
+   views, chosen by the tabs down its left (or the menu's View): Total, a larger graph of the same with a legend (of
+   OSSys alone, the kernel level's share too); and Per task, always OSSys's own: a row for each task that was busy in the
+   span, the busiest first, with a bar for its use in the last second, a mark at its average over the span, and both in
+   figures. The view is the stored option cpumon.view (cpu | tasks). A browser does not say which processor runs what, so
+   there is one total across all of them, not a line for each; nor anything of the graphics card, so without the helper
+   there is no figure for it.
+
+   Once a second it asks the kernel for its figures (process.stats) and the list of processes (process.list), and the Net
+   module for the helper's latest sample (which it has at hand: no waiting), and draws the applet, and the window if it is
+   open. The menu, on the applet or the window, has Info, the time span (10 s, 30 s, 1 min, 5 min: the stored option
+   cpumon.span), Configure... and Quit; the wheel over the applet or the window steps through the same spans, away
+   from the user to a longer one (icon.set-wheel and window.set-wheel, desktop 0.27.0). It is a service (Usage.json) the
+   Filer starts while the icon bar's layout lists it. Configure's Usage section (UsageSection.json, given to the Filer by
+   !Boot) sets the span, what is shown and the colours, and pairs with the helper; Configure... opens Configure on that
+   section alone. Every "cpumon." option is watched; the names are those of !CPU, so that what was chosen stays.
 
    Started by the Services module for the bar (OSSYS_STARTED_AS=applet), it is the applet. Run any
-   other way (a double-click on !CPU), it hands the request to a CPU already running if there is one
-   (the pseudo-type "cpu-window", which every CPU claims: that one opens its window), and otherwise
+   other way (a double-click on !Usage), it hands the request to one already running if there is one
+   (the pseudo-type "usage-window", which every one claims: that one opens its window), and otherwise
    is both: the window, and the applet while it runs (on the right among running tasks, unless the
-   layout lists /apps/Utilities/!CPU). Closing the window leaves the applet; Quit ends the program.
+   layout lists /apps/Utilities/!Usage). Closing the window leaves the applet; Quit ends the program.
 
    What a call returns lasts until the next poll (ossys.h): names are copied into this program's
    own tables, and the theme's values with them. */
@@ -45,19 +51,19 @@
 #define VIEW_OPTION "cpumon.view"
 #define SIDE 84           /* the strip of tabs down the window's left */
 /* This program's section of Configure, and Configure (Python with its program, as the Terminal starts it). */
-#define SECTION "/apps/Utilities/!CPU/CPUload.json"
+#define SECTION "/apps/Utilities/!Usage/UsageSection.json"
 #define PYTHON "/bin/python"
 #define CONFIGURE "/apps/!Configure/!RunImage.py"
 #define UNSEEN "rgba(0,0,0,0)"
-/* What a double-click offers a CPU that is running: its window, please. */
-#define WINDOW_TYPE "cpu-window"
-#define WINDOW_REQUEST "/apps/Utilities/!CPU"
+/* What a double-click offers one that is running: its window, please. */
+#define WINDOW_TYPE "usage-window"
+#define WINDOW_REQUEST "/apps/Utilities/!Usage"
 #define NAME 40
 
-static const char *version = "0.3.0";
+static const char *version = "0.4.0";
 static int cpus = 1;
 static int span = 30;     /* seconds */
-static bool per_task;     /* the window's view: Per task, else CPU */
+static bool per_task;     /* the window's view: Per task, else Total */
 
 /* ---- What has been measured -------------------------------------------------------------------- */
 
@@ -70,6 +76,26 @@ static bool primed;
 static uint64_t was_uptime, was_all, was_kernel;
 static double was_wall;
 static ossys_handle procs;
+
+/* The whole computer, as OSSys Helper tells it: each line's figures in a hundred, NONE for a second without one (in the
+   places `total` has the same seconds in), and what the legend says of them now. */
+enum { PROCESSOR, CARD, MEMORY, LINES };
+#define NONE -1.0f
+static struct {
+  const char *name, *tick, *usual, *option, *colour;  /* in words; the option that shows it, and as shipped; its colour's, and as shipped */
+  bool shown;
+  char rgb[8];
+  float now, hist[HIST];
+} lines[LINES] = {
+  { "Processor", "cpumon.processor", "on", LOAD_OPTION, "#00c000", true, "", NONE, { 0 } },
+  { "Graphics card", "cpumon.card", "on", "cpumon.card-colour", "#e03030", true, "", NONE, { 0 } },
+  { "Memory", "cpumon.memory", "off", "cpumon.memory-colour", "#3070ff", false, "", NONE, { 0 } },
+};
+static bool whole;        /* the helper gives figures now */
+static ossys_helper_absence_t absence = OSSYS_HELPER_ABSENCE_NOT_PAIRED;  /* else why not */
+static uint32_t threads;
+static uint64_t memory, memory_used, card_memory, card_used;
+static char card_name[200];
 
 static double now_ms(void) {
   struct timespec t;
@@ -105,6 +131,45 @@ static struct task *track(uint32_t pid, const char *name) {
   return t;
 }
 
+/* Asks for the helper's latest figures. With no pairing it is asked only now and then, as there is nothing to come. */
+static void ask_helper(void) {
+  static ossys_handle helper;
+  static double again;
+  ossys_helper_sample_t s;
+  whole = false;
+  if (now_ms() < again) return;
+  if (!helper && ossys_lookup(OSSYS_HELPER_USAGE, &helper) != 0) {
+    helper = 0;
+    absence = OSSYS_HELPER_ABSENCE_NOT_PAIRED;
+    again = now_ms() + 30000;
+    return;
+  }
+  int r = ossys_helper_usage_latest(helper, lines[CARD].shown, &s, &absence);
+  if (r < 0) {
+    /* (The Net module ended, and is loaded again: looked up afresh next time.) */
+    ossys_drop(helper);
+    helper = 0;
+    absence = OSSYS_HELPER_ABSENCE_WAITING;
+  }
+  if (r == 1 && absence == OSSYS_HELPER_ABSENCE_NOT_PAIRED) again = now_ms() + 5000;
+  if (r != 0) return;
+  whole = true;
+  threads = s.threads;
+  memory = s.memory;
+  memory_used = s.used;
+  lines[PROCESSOR].now = s.processor;
+  lines[MEMORY].now = s.memory ? (float)((double)s.used * 100 / (double)s.memory) : NONE;
+  lines[CARD].now = NONE;
+  /* (The first card of several.) */
+  if (s.cards.len) {
+    lines[CARD].now = s.cards.items[0].busy;
+    card_memory = s.cards.items[0].memory;
+    card_used = s.cards.items[0].used;
+    const char *name = s.cards.items[0].name;
+    snprintf(card_name, sizeof card_name, "%s", !strncmp(name, "NVIDIA ", 7) ? name + 7 : name);
+  }
+}
+
 /* One second's figures: the total and the kernel level's from the kernel's counters (which keep
    the time of processes that have ended), each task's from the time it has used. */
 static void sample(void) {
@@ -118,6 +183,7 @@ static void sample(void) {
   if (step) {
     total[slot] = clamp((double)(st.user_time + st.kernel_time - was_all) / passed);
     kernel[slot] = clamp((double)(st.kernel_time - was_kernel) / passed);
+    for (int i = 0; i < LINES; i++) lines[i].hist[slot] = whole ? lines[i].now : NONE;
   }
   for (int i = 0; i < ntasks; i++) tasks[i].live = false;
   for (uint32_t i = 0; i < everyone.len; i++) {
@@ -180,9 +246,10 @@ static void read_theme(void) {
 }
 
 /* The colours chosen (Configure stores them as "#rrggbb"): the background of the bar's well and of
-   the window's plot, and the load (the bar's fill, the window's total). Anything else stored reads
+   the window's plot, and each line's; the processor's is OSSys's own load's too (the bar's fill, the window's total). Anything else stored reads
    as the default. On a dark background the window's other lines are drawn in lighter colours. */
-static char background[8] = "#000000", fill[8] = "#00c000";
+static char background[8] = "#000000";
+#define fill (lines[PROCESSOR].rgb)
 static bool dark = true;
 static void read_colour(const char *name, char *into, const char *otherwise) {
   const char *v = NULL;
@@ -193,7 +260,15 @@ static void read_colour(const char *name, char *into, const char *otherwise) {
 }
 static void read_colours(void) {
   read_colour(BACKGROUND_OPTION, background, "#000000");
-  read_colour(LOAD_OPTION, fill, "#00c000");
+  bool any = false;
+  for (int i = 0; i < LINES; i++) {
+    const char *v = NULL;
+    read_colour(lines[i].option, lines[i].rgb, lines[i].colour);
+    ossys_desktop_wimp_get_option(ossys_wimp(), lines[i].tick, &v);
+    any |= lines[i].shown = !strcmp(v && *v ? v : lines[i].usual, "on");
+  }
+  /* (With nothing ticked, the processor.) */
+  if (!any) lines[PROCESSOR].shown = true;
   unsigned long rgb = strtoul(background + 1, NULL, 16);
   dark = 0.299 * (double)(rgb >> 16) + 0.587 * (double)((rgb >> 8) & 255) + 0.114 * (double)(rgb & 255) < 128;
 }
@@ -201,12 +276,50 @@ static void read_colours(void) {
 static ossys_handle applet, win;
 static uint32_t applet_id, win_id;
 static int applet_w, applet_h, win_w = 640, win_h = 340;
-static char applet_drawn[8192];
+static char applet_drawn[16384];
 
 static const char *span_words(int s) {
   static char out[32];
   if (s % 60 == 0) snprintf(out, sizeof out, "%d min", s / 60); else snprintf(out, sizeof out, "%d s", s);
   return out;
+}
+
+/* One line of the whole computer's over the span, at most one point to `every` seconds: its area, see-through, or its top
+   edge. The latest is at `right`. Seconds with no figure are a gap. */
+static void plot(int line, double right, double bottom, int w, int ht, int n, int every, bool edge) {
+  double xs[HIST], ys[HIST];
+  int np = 0, k = 0;
+  double sum = 0;
+  unsigned long rgb = strtoul(lines[line].rgb + 1, NULL, 16);
+  if (edge) add("colour %s", lines[line].rgb);
+  else add("colour rgba(%lu,%lu,%lu,0.4)", rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+  for (int i = n - 1; i >= -1; i--) {
+    float v = i >= 0 ? lines[line].hist[(ticks - 1 - (uint64_t)i) % HIST] : NONE;
+    if (v >= 0) { sum += v; k++; }
+    /* (The seconds are put together by their own number, so that a point stays what it was as it moves left.) */
+    bool gap = v < 0;
+    if (k && (gap || i == 0 || (ticks - (uint64_t)i) % (uint64_t)every == 0)) {
+      xs[np] = right - (double)(gap ? i + 1 : i) * w / span;
+      ys[np++] = bottom - sum / k / 100 * ht;
+      sum = k = 0;
+    }
+    if (!gap || !np) continue;
+    if (edge) for (int j = 0; j < np; j++) add("line %.1f %.1f %.1f %.1f", xs[j ? j - 1 : 0], ys[j ? j - 1 : 0], xs[j], ys[j]);
+    else if (np > 1) {
+      char poly[HIST * 16 + 64];
+      size_t len = (size_t)sprintf(poly, "poly %.1f %.1f", xs[0], bottom);
+      for (int j = 0; j < np; j++) len += (size_t)sprintf(poly + len, " %.1f %.1f", xs[j], ys[j]);
+      sprintf(poly + len, " %.1f %.1f", xs[np - 1], bottom);
+      add("%s", poly);
+    }
+    np = 0;
+  }
+}
+
+/* The lines that are ticked, one over the other: the areas first, then every top edge, so that none is hidden. */
+static void plots(double right, double bottom, int w, int ht, int n, int every) {
+  for (int i = 0; i < LINES; i++) if (lines[i].shown) plot(i, right, bottom, w, ht, n, every, false);
+  for (int i = 0; i < LINES; i++) if (lines[i].shown) plot(i, right, bottom, w, ht, n, every, true);
 }
 
 static void draw_applet(void) {
@@ -219,7 +332,12 @@ static void draw_applet(void) {
   add("colour %s", background);
   add("rect %d %d %d %d", gx + 2, gy + 2, gw - 4, gh - 4);
   int n = valid() < span ? valid() : span;
-  if (n > 0) {
+  if (whole) {
+    add("clip %d %d %d %d", gx + 2, gy + 2, gw - 4, gh - 4);
+    add("width 1");
+    plots(gx + gw - 2, gy + gh - 2, gw - 4, gh - 4, n, (span + gw - 5) / (gw - 4));
+    add("unclip");
+  } else if (n > 0) {
     /* The total, filled from the bottom: the latest at the right. */
     /* (Inside the well's sunk edge.) */
     double right = gx + gw - 2, bottom = gy + gh - 2, dx = (double)(gw - 4) / span;
@@ -235,7 +353,12 @@ static void draw_applet(void) {
   /* (In words nobody sees, for screen readers and tests: the load now.) */
   add("font 9 sans-serif");
   add("colour %s", UNSEEN);
-  add("text %d %d Load %.2f of %d CPU%s", gx, gy + 10, n ? at(total, 0) : 0.0, cpus, cpus == 1 ? "" : "s");
+  if (whole) {
+    char said[128];
+    int len = 0;
+    for (int i = 0; i < LINES; i++) if (lines[i].shown && lines[i].now >= 0) len += snprintf(said + len, sizeof said - (size_t)len, "%s%s %.0f%%", len ? ", " : "", lines[i].name, lines[i].now);
+    add("text %d %d %s", gx, gy + 10, len ? said : "No figure");
+  } else add("text %d %d Load %.2f of %d CPU%s", gx, gy + 10, n ? at(total, 0) : 0.0, cpus, cpus == 1 ? "" : "s");
   if (!strcmp(applet_drawn, pic.text)) return;
   snprintf(applet_drawn, sizeof applet_drawn, "%s", pic.text);
   ossys_desktop_icon_draw(applet, pic.text);
@@ -272,14 +395,14 @@ static int by_mean(const void *a, const void *b) {
   return (x < y) - (x > y);
 }
 
-/* The tabs down the window's left: CPU and Per task, the one shown pressed in. */
+/* The tabs down the window's left: Total and Per task, the one shown pressed in. */
 static void draw_tabs(void) {
   add("colour #e4e4e4");
   add("rect 0 0 %d %d", SIDE, win_h);
   add("colour #b0b0b0");
   add("line %d 0 %d %d", SIDE - 1, SIDE - 1, win_h);
   add("font 12 %s", font);
-  add("button 8 10 %d 28 %s CPU", SIDE - 16, per_task ? "up" : "down");
+  add("button 8 10 %d 28 %s Total", SIDE - 16, per_task ? "up" : "down");
   add("button 8 44 %d 28 %s Per task", SIDE - 16, per_task ? "down" : "up");
 }
 
@@ -292,31 +415,86 @@ static int busy_tasks(struct task **busy, int n) {
   return nb;
 }
 
-/* The CPU view: the total and the kernel level's share over the span, with a legend. */
+/* What is said where OSSys Helper is paired with and gives nothing. */
+static const char *helper_words(void) {
+  switch (absence) {
+    case OSSYS_HELPER_ABSENCE_NOT_ALLOWED: return "OSSys Helper does not let this site see the whole computer: allow Usage in it, under Sites.";
+    case OSSYS_HELPER_ABSENCE_OFF: return "To see the whole computer, turn Usage on in OSSys Helper (or end its pause).";
+    case OSSYS_HELPER_ABSENCE_AWAY: return "To see the whole computer, start OSSys Helper on it.";
+    case OSSYS_HELPER_ABSENCE_WAITING: return "Asking OSSys Helper about the whole computer...";
+    default: return NULL;
+  }
+}
+
+/* A line of the legend: a swatch, a name and a figure. (The swatch is on the plot's background, so a light line on a dark one shows as it does there.) */
+static void legend_row(int x, int y, const char *colour, const char *name, const char *figure) {
+  add("font 11 %s", font);
+  add("colour %s", background);
+  add("rect %d %d 18 8", x - 2, y - 7);
+  add("colour %s", colour);
+  add("rect %d %d 14 4", x, y - 5);
+  add("colour #000");
+  add("align left");
+  add("text %d %d %s", x + 20, y, name);
+  add("align right");
+  add("text %d %d %s", win_w - 10, y, figure);
+}
+
+/* Small words under one, in lines of at most 24 letters: where the next goes. */
+static int legend_note(int x, int y, const char *words) {
+  add("font 10 %s", font);
+  add("colour #606060");
+  add("align left");
+  while (*words) {
+    size_t n = strlen(words);
+    if (n > 24) for (n = 24; n > 1 && words[n] != ' '; n--) {}
+    if (n <= 1) n = 24;
+    add("text %d %d %.*s", x + 20, y - 4, (int)n, words);
+    words += n;
+    while (*words == ' ') words++;
+    y += 13;
+  }
+  return y + 5;
+}
+
+static const char *gigabytes(uint64_t used, uint64_t all) {
+  static char out[48];
+  snprintf(out, sizeof out, "%.1f of %.1f GB", (double)used / 1073741824.0, (double)all / 1073741824.0);
+  return out;
+}
+
+/* The view Total over the span, with a legend: the whole computer's lines in per cent, or OSSys's own total and the kernel level's share in CPUs. */
 static void draw_graph(int n) {
   int legend = win_w - SIDE >= 420 ? 150 : 0;
-  int x0 = SIDE + 46, y0 = 46, w = win_w - x0 - 14 - legend, ht = win_h - y0 - 44;
+  const char *why = whole ? NULL : helper_words();
+  int x0 = SIDE + 46, y0 = why ? 63 : 50, w = win_w - x0 - 14 - legend, ht = win_h - y0 - 44;
   if (w < 40 || ht < 30) return;
   add("align left");
   add("font 11 %s", font);
   add("colour #000");
-  add("text %d 14 Load: processor time used each second, in CPUs, of %d. The total is", SIDE + 8, cpus);
-  add("text %d 27 across all %d together: a browser does not say which CPU runs what.", SIDE + 8, cpus);
+  if (whole) {
+    add("text %d 14 This whole computer, not OSSys alone: how much of each is in use, in per cent.", SIDE + 8);
+    add("text %d 27 The figures are OSSys Helper's.", SIDE + 8);
+  } else {
+    add("text %d 14 OSSys alone: processor time used each second, in CPUs, of %d. The total is", SIDE + 8, cpus);
+    add("text %d 27 across all %d together: a browser does not say which CPU runs what.", SIDE + 8, cpus);
+    if (why) add("text %d 40 %s", SIDE + 8, why);
+  }
   add("colour %s", background);
   add("rect %d %d %d %d", x0, y0, w, ht);
   const char *grid = dark ? "#404040" : "#dcdcdc";
-  /* The load scale: a line at each whole CPU (or quarter, with one), labelled. */
-  double step = cpus <= 1 ? 0.25 : cpus <= 8 ? 1 : (double)((cpus + 7) / 8);
+  /* The scale: a line at each whole CPU (or quarter, with one), or each quarter of a hundred, labelled. */
+  double most = whole ? 100 : cpus, step = whole ? 25 : cpus <= 1 ? 0.25 : cpus <= 8 ? 1 : (double)((cpus + 7) / 8);
   add("width 1");
   add("align right");
-  for (double v = 0; v <= cpus + 1e-9; v += step) {
-    int y = y0 + ht - (int)(v / cpus * ht + 0.5);
+  for (double v = 0; v <= most + 1e-9; v += step) {
+    int y = y0 + ht - (int)(v / most * ht + 0.5);
     add("colour %s", grid);
     add("line %d %d %d %d", x0, y, x0 + w, y);
     add("colour #000");
     add("text %d %d %g", x0 - 5, y + 4, v);
   }
-  add("text %d %d CPUs", x0 - 5, y0 - 8);
+  add("text %d %d %s", x0 - 5, y0 - 8, whole ? "%" : "CPUs");
   /* The time scale: the latest at the right, ticks at round seconds or minutes before it. */
   int tick = span <= 10 ? 2 : span <= 30 ? 5 : span <= 60 ? 10 : 60;
   add("align centre");
@@ -331,7 +509,10 @@ static void draw_graph(int n) {
   }
   add("text %d %d Time: the last %s", x0 + w / 2, y0 + ht + 32, span_words(span));
   add("clip %d %d %d %d", x0, y0, w + 1, ht + 1);
-  if (n > 0) {
+  if (whole) {
+    add("width 2");
+    plots(x0 + w, y0 + ht, w, ht, n, (span + w / 2 - 1) / (w / 2));
+  } else if (n > 0) {
     add("width 1.5");
     add("colour %s", colours[8]);
     series(kernel, x0, y0, w, ht, n);
@@ -349,21 +530,29 @@ static void draw_graph(int n) {
     add("colour #000");
     add("text %d %d Now", lx, ly);
     ly += 18;
-    struct row { const char *name, *colour; double v; } rows[2] = {
-      { "Total", fill, n ? at(total, 0) : 0 }, { "Kernel", colours[8], n ? at(kernel, 0) : 0 },
-    };
-    for (int i = 0; i < 2; i++, ly += 18) {
-      /* (Each swatch on the plot's background, so a light line on a dark one shows as it does there.) */
-      add("colour %s", background);
-      add("rect %d %d 18 8", lx - 2, ly - 7);
-      add("colour %s", rows[i].colour);
-      add("rect %d %d 14 4", lx, ly - 5);
-      add("colour #000");
-      add("align left");
-      add("text %d %d %s", lx + 20, ly, rows[i].name);
-      add("align right");
-      add("text %d %d %.2f", win_w - 10, ly, rows[i].v);
+    char figure[32];
+    if (whole) {
+      for (int i = 0; i < LINES; i++) {
+        if (!lines[i].shown) continue;
+        snprintf(figure, sizeof figure, lines[i].now < 0 ? "-" : "%.0f%%", lines[i].now);
+        legend_row(lx, ly, lines[i].rgb, lines[i].name, figure);
+        ly += 18;
+        if (i == PROCESSOR) {
+          snprintf(figure, sizeof figure, "%u threads", (unsigned)threads);
+          ly = legend_note(lx, ly, figure);
+        } else if (i == MEMORY) ly = legend_note(lx, ly, gigabytes(memory_used, memory));
+        else if (lines[i].now < 0) ly = legend_note(lx, ly, "No figure: for NVIDIA cards only, on Windows");
+        else {
+          ly = legend_note(lx, ly, card_name) - 5;
+          ly = legend_note(lx, ly, gigabytes(card_used, card_memory));
+        }
+      }
+      return;
     }
+    snprintf(figure, sizeof figure, "%.2f", n ? at(total, 0) : 0);
+    legend_row(lx, ly, fill, "Total", figure);
+    snprintf(figure, sizeof figure, "%.2f", n ? at(kernel, 0) : 0);
+    legend_row(lx, ly + 18, colours[8], "Kernel", figure);
   }
 }
 
@@ -378,8 +567,8 @@ static void draw_rows(int n) {
   add("align left");
   add("font 11 %s", font);
   add("colour #000");
-  add("text %d 14 Each task's use of the processors: the bar the last second, the mark its", x0);
-  add("text %d 27 average over the last %s; in CPUs. Busiest first.", x0, span_words(span));
+  add("text %d 14 OSSys's own tasks, each one's use of the processors: the bar the last second,", x0);
+  add("text %d 27 the mark its average over the last %s; in CPUs. Busiest first.", x0, span_words(span));
   add("font 11 %s", font);
   add("colour #606060");
   add("text %d %d Task", x0, top - 4);
@@ -444,14 +633,14 @@ static void draw_window(void) {
 
 static void set_title(void) {
   char title[64];
-  snprintf(title, sizeof title, "CPU load%s: the last %s", per_task ? " by task" : "", span_words(span));
+  snprintf(title, sizeof title, "Usage%s: the last %s", per_task ? " by task" : "", span_words(span));
   if (win) ossys_desktop_window_set_title(win, title);
 }
 
 static void open_window(void) {
   if (win) { ossys_desktop_window_raise(win); return; }
-  if (ossys_desktop_wimp_create_canvas(ossys_wimp(), "CPU load", (uint32_t)win_w, (uint32_t)win_h, &win, NULL) != 0 || ossys_desktop_window_id(win, &win_id) != 0) {
-    fprintf(stderr, "CPU: the window: %s\n", ossys_error());
+  if (ossys_desktop_wimp_create_canvas(ossys_wimp(), "Usage", (uint32_t)win_w, (uint32_t)win_h, &win, NULL) != 0 || ossys_desktop_window_id(win, &win_id) != 0) {
+    fprintf(stderr, "Usage: the window: %s\n", ossys_error());
     win = 0;
     return;
   }
@@ -473,7 +662,7 @@ static void configure(void) {
   bool taken = false;
   const char *argv[] = { PYTHON, CONFIGURE, SECTION, NULL };
   if (ossys_desktop_wimp_offer_file(ossys_wimp(), SECTION, "configure", &taken) == 0 && taken) return;
-  if (ossys_start(argv, "/home", true, NULL) != 0) fprintf(stderr, "CPU: could not start Configure: %s\n", ossys_error());
+  if (ossys_start(argv, "/home", true, NULL) != 0) fprintf(stderr, "Usage: could not start Configure: %s\n", ossys_error());
 }
 
 /* A Configure this program started that has ended is collected. */
@@ -500,7 +689,7 @@ static void set_view(bool tasks) {
 }
 
 static void show_menu(void) {
-  const char *about[] = { "About this program", "Name: CPU\t!cpu", "Purpose: The processor load, as a graph", "Licence: BSD-3-Clause", version };
+  const char *about[] = { "About this program", "Name: Usage\t!usage", "Purpose: How busy the computer is, as a graph", "Licence: BSD-3-Clause", version };
   char v[32];
   snprintf(v, sizeof v, "Version: %s", version);
   about[4] = v;
@@ -515,7 +704,7 @@ static void show_menu(void) {
     e[2 + i].ticked = spans[i] == span;
   }
   e[VIEW_ENTRY] = ossys_menu_entry("View");
-  e[VIEW_ENTRY + 1] = ossys_menu_entry("CPU");
+  e[VIEW_ENTRY + 1] = ossys_menu_entry("Total");
   e[VIEW_ENTRY + 1].parent = VIEW_ENTRY;
   e[VIEW_ENTRY + 1].ticked = !per_task;
   e[VIEW_ENTRY + 2] = ossys_menu_entry("Per task");
@@ -523,7 +712,7 @@ static void show_menu(void) {
   e[VIEW_ENTRY + 2].ticked = per_task;
   e[CONFIGURE_ENTRY] = ossys_menu_entry("Configure...");
   e[QUIT_ENTRY] = ossys_menu_entry("Quit");
-  ossys_desktop_wimp_show_menu(ossys_wimp(), "CPU", (ossys_desktop_menu_entry_list_t){ e, 11 }, NULL);
+  ossys_desktop_wimp_show_menu(ossys_wimp(), "Usage", (ossys_desktop_menu_entry_list_t){ e, 11 }, NULL);
 }
 
 static void redraw(void) {
@@ -581,7 +770,7 @@ static void handle(const ossys_desktop_event_t *e) {
       if (win && e->target == win_id) { ossys_drop(win); win = 0; win_id = 0; }
       break;
     case OSSYS_DESKTOP_EVENT_KIND_FILE_OFFERED:
-      /* (A double-click on !CPU while this one runs.) */
+      /* (A double-click on !Usage while this one runs.) */
       if (!strcmp(e->text, WINDOW_REQUEST)) open_window();
       break;
     case OSSYS_DESKTOP_EVENT_KIND_MENU_CHOICE:
@@ -602,7 +791,7 @@ int main(void) {
   ossys_handle watch;
   long n = sysconf(_SC_NPROCESSORS_ONLN);
   cpus = n > 0 ? (int)n : 1;
-  if (ossys_lookup(OSSYS_KERNEL_PROCESS, &procs) != 0) { fprintf(stderr, "CPU: %s\n", ossys_error()); return 1; }
+  if (ossys_lookup(OSSYS_KERNEL_PROCESS, &procs) != 0) { fprintf(stderr, "Usage: %s\n", ossys_error()); return 1; }
   if (ossys_desktop_wimp_watch_options(ossys_wimp(), (ossys_string_list_t){ watched, 2 }, &watch, NULL) != 0) watch = 0;
   read_theme();
   read_span();
@@ -613,12 +802,13 @@ int main(void) {
   bool for_bar = why && !strcmp(why, "applet"), taken = false;
   if (!for_bar && ossys_desktop_wimp_offer_file(ossys_wimp(), WINDOW_REQUEST, WINDOW_TYPE, &taken) == 0 && taken) return 0;
   if (ossys_desktop_wimp_claim_files(ossys_wimp(), (ossys_string_list_t){ types, 1 }, &claim, NULL) != 0) claim = 0;
-  if (ossys_desktop_wimp_create_applet(ossys_wimp(), "the CPU load", 52, OSSYS_DESKTOP_BAR_SIDE_RIGHT, &applet, NULL) != 0 || ossys_desktop_icon_id(applet, &applet_id) != 0) {
-    fprintf(stderr, "CPU: the applet: %s\n", ossys_error());
+  if (ossys_desktop_wimp_create_applet(ossys_wimp(), "the usage graph", 52, OSSYS_DESKTOP_BAR_SIDE_RIGHT, &applet, NULL) != 0 || ossys_desktop_icon_id(applet, &applet_id) != 0) {
+    fprintf(stderr, "Usage: the applet: %s\n", ossys_error());
     return 1;
   }
   ossys_desktop_icon_set_wheel(applet, true);
   if (!for_bar) open_window();
+  ask_helper();
   sample();
   double due = now_ms() + 1000;
   for (;;) {
@@ -627,6 +817,7 @@ int main(void) {
     ossys_wimp_poll(wait > 0 ? (int32_t)wait : 0, &e);
     if (e.kind != OSSYS_DESKTOP_EVENT_KIND_NONE) handle(&e);
     if (now_ms() >= due) {
+      ask_helper();
       sample();
       reap();
       draw_applet();

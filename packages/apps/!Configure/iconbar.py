@@ -40,9 +40,10 @@ def key(entry):
 
 # Entries a layout stored earlier may hold, read as what stands for them now (BAR_RENAMED in
 # packages/abi/src/bar.ts): Apps was one of the Filer's icons until 1 Dec 2026, and Apps, CPU,
-# Pager, Storage, Tasks and TaskList moved into /apps/Utilities on 5 Dec 2026.
+# Pager, Storage, Tasks and TaskList moved into /apps/Utilities on 5 Dec 2026; CPU became Usage on 1 Jan 2027.
 RENAMED = {"/apps/!Filer:Apps": "/apps/Utilities/!Apps",
-           **{f"/apps/!{name}": f"/apps/Utilities/!{name}" for name in ("Apps", "CPU", "Pager", "Storage", "Tasks", "TaskList")}}
+           **{f"/apps/!{name}": f"/apps/Utilities/!{name}" for name in ("Apps", "Pager", "Storage", "Tasks", "TaskList")},
+           "/apps/!CPU": "/apps/Utilities/!Usage", "/apps/Utilities/!CPU": "/apps/Utilities/!Usage"}
 # And those of applications that are gone, read as nothing (BAR_GONE): Host, since 5 Dec 2026.
 GONE = {"/apps/!Host"}
 

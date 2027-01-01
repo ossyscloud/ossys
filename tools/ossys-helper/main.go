@@ -11,6 +11,7 @@ import (
 	"ossys-helper/internal/models"
 	"ossys-helper/internal/network"
 	"ossys-helper/internal/system"
+	"ossys-helper/internal/usage"
 )
 
 // Set by build.sh, from the file `version`.
@@ -31,7 +32,7 @@ func main() {
 	var app *helper.App
 	if err == nil {
 		language := models.New(version, store)
-		app, err = helper.New(version, *port, *most, sys, network.New(version, func(p int) bool { return p == *port || language.Uses(p) }), language)
+		app, err = helper.New(version, *port, *most, sys, network.New(version, func(p int) bool { return p == *port || language.Uses(p) }), language, usage.New(version, sys.Usage))
 	}
 	if err != nil {
 		sys.Trouble(fmt.Sprintf("%s could not start: %v", helper.Name, err))

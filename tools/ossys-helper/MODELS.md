@@ -9,7 +9,7 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 
 | From the page | | From the app | |
 | --- | --- | --- | --- |
-| `0x10` MODELS | what is here | `0x81` WELCOME | `{"version":1,"name":"OSSys Helper 0.2.2"}`, number 0 |
+| `0x10` MODELS | what is here | `0x81` WELCOME | `{"version":1,"name":"OSSys Helper 0.2.3"}`, number 0 |
 | `0x11` ASK | a piece of a question: a byte (bit 0: more follow), then the piece | `0x90` LISTED | the answer to MODELS |
 | `0x12` STOP | that question is not wanted any more | `0x91` PIECE | a piece of an answer |
 | | | `0x92` DONE | its end |

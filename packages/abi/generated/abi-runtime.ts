@@ -77,6 +77,9 @@ const T_fs_locks_lock_error: TypeDesc = { k: "enum", cases: ["again", "deadlock"
 const T_fs_locks_lock_type: TypeDesc = { k: "enum", cases: ["shared", "exclusive", "unlocked"], name: "lock-type" };
 const T_fs_locks_lock_holder: TypeDesc = { k: "record", fields: [["type", T_fs_locks_lock_type], ["start", "u64"], ["len", "u64"], ["pid", "s32"]], name: "lock-holder" };
 const T_helper_pairing_state: TypeDesc = { k: "record", fields: [["paired", "bool"], ["connected", "bool"], ["number", "string"], ["message", "string"]], name: "state" };
+const T_helper_usage_card: TypeDesc = { k: "record", fields: [["name", "string"], ["busy", "u8"], ["memory", "u64"], ["used", "u64"]], name: "card" };
+const T_helper_usage_sample: TypeDesc = { k: "record", fields: [["processor", "u8"], ["threads", "u32"], ["memory", "u64"], ["used", "u64"], ["cards", { k: "list", t: T_helper_usage_card }]], name: "sample" };
+const T_helper_usage_absence: TypeDesc = { k: "enum", cases: ["not-paired", "not-allowed", "off", "away", "waiting"], name: "absence" };
 const T_fs_host_host_folder: TypeDesc = { k: "record", fields: [["name", "string"], ["writable", "bool"], ["allowed", "bool"]], name: "host-folder" };
 const T_io_terminals_terminal_info: TypeDesc = { k: "record", fields: [["dev", "u64"], ["path", "string"], ["foreground", "u32"], ["session", "u32"]], name: "terminal-info" };
 const T_kernel_core_error: TypeDesc = { k: "enum", cases: ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"], name: "error" };
@@ -488,8 +491,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:helper/pairing@0.2.0": {
-    id: "ossys:helper/pairing@0.2.0",
+  "ossys:helper/pairing@0.3.0": {
+    id: "ossys:helper/pairing@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_helper_pairing_state, names: [] },
       { name: "pair", js: "pair", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
@@ -498,6 +501,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "forget", js: "forget", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
       { name: "pair-for", js: "pairFor", params: ["string"], result: { k: "result", ok: "string", err: "string" }, names: ["job"] },
       { name: "status-for", js: "statusFor", params: ["string"], result: T_helper_pairing_state, names: ["job"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:helper/usage@0.3.0": {
+    id: "ossys:helper/usage@0.3.0",
+    funcs: [
+      { name: "latest", js: "latest", params: ["bool"], result: { k: "result", ok: T_helper_usage_sample, err: T_helper_usage_absence }, names: ["cards"] },
     ],
     resources: {
     },

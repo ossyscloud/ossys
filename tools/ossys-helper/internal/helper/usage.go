@@ -1,6 +1,6 @@
 package helper
 
-// Usage is how busy the computer is now, all of it: shown while a model is at work.
+// Usage is how busy the computer is now, all of it: shown while a model is at work, and what the job Usage tells.
 type Usage struct {
 	CPU     int    `json:"cpu"` // in a hundred, of every thread together; -1 until there is something to compare with
 	Threads int    `json:"threads"`

@@ -108,7 +108,7 @@ func (a *App) Do(message string) string {
 		switch m.Do {
 		case "state":
 			if m.On {
-				usage = a.system.Usage()
+				usage = a.system.Usage(true)
 			}
 		case "turn":
 			err = a.Turn(m.Job, m.On)
