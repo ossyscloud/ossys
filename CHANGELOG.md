@@ -58,6 +58,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog uses far less of the processor on pages with SVG pictures in them, as most sites with icons have: YouTube's full page, for one.
 - LibreOffice: Export Directly as PDF works. A sheet protected in Excel can be unprotected with its password.
 - LibreOffice no longer offers passwords and signatures it cannot make. A `.docx` or `.xlsx` file saved with a password lost what was in it, a PDF exported with one could not be opened, and Digital Signatures ended the program.
+- Angus tests the programs it writes: it asks to build and run one, shows you what happened, and if it failed offers to correct it and try again. Choose Don't ask in Configure ▸ Angus and it does this by itself. Your files and the network are out of the program's reach.
 
 ## 1.6 (30 to 31 December 2026)
 

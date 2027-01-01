@@ -71,6 +71,12 @@ const KINDS: Record<string, Words> = {
   "run-command-free": { ask: "Run this command, not confined?", details: [["command", "Command"], ["folder", "Started in"], ["to", ""]],
     warn: () => "Be careful: it can read, change and delete everything you can, keys and passwords among them, and use the network. Nothing it does can be put back.",
     note: (d) => `You turned confinement off in Configure. What it prints will be sent to ${d.to}.` },
+  "try-program": { ask: "Build and run this program to test it?", details: [["build", "Built by"], ["run", "Run by"], ["input", "Typed to it"], ["files", "Files it is given a copy of"], ["to", ""]],
+    shows: { build: { none: "Nothing to build" }, run: { none: "Built only, not run" }, input: { none: "Nothing" } },
+    note: (d) => `It is confined: it has a folder of its own with copies of these files, and reaches nothing else of yours and no network. Your files are not changed. What it prints will be sent to ${d.to}.` },
+  "correct-program": { ask: "It did not work. Have it corrected, and try again?", details: [["ended", "What happened"], ["printed", "What it printed"], ["files", "Files that may be changed"], ["kept", ""], ["to", ""]],
+    shows: { printed: { none: "Nothing" } }, only: { kept: ["days", "session"] },
+    note: (d) => `${d.to} is asked to correct it. Yes lets these files be changed for that, and the program be built and run again, once. Each change is shown in the conversation.\n${KEPT[d.kept!]!}` },
   "go-on": { ask: "Let Angus go on?", details: [["done", "Things it has done for this request"]],
     note: () => "This allows none of what asks for your yes. Stop, in Angus's window, ends it at any moment." },
   "read-page": { ask: "Let Angus read this web page?", details: [["address", "Address, as it is sent"], ["to", ""]],
@@ -116,10 +122,15 @@ const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
   "change-file": kept, "make-file": kept,
   "change-setting": (d) => ({ covers: d.setting!, says: "change this one setting again, to any value" }),
   "run-command": (d) => ({ covers: d.command!, says: "run this very command in this folder again" }),
+  "try-program": () => ({ covers: "try", says: "build and run programs to test them, each confined in a folder of its own" }),
+  "correct-program": () => ({ covers: "correct", says: "correct programs it has written, and try them again, up to five times for one request" }),
 };
 
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Of a program tried: what has lines of its own, as below. */
+const PARTS = new Set(["build", "run", "input", "files", "printed"]);
 
 /** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `question`, `text` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
@@ -236,7 +247,7 @@ export class Consent {
     const { words, details, lasts } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${several || details.change || details.command || details.text || q.pictures ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${several || details.change || details.command || details.run || details.printed || details.text || q.pictures ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -264,7 +275,7 @@ export class Consent {
         into.append(element("div", "label", {}, label), value);
         continue;
       }
-      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text" || name === "question")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text" || name === "question" || PARTS.has(name))) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
       if (label) into.append(element("div", "label", {}, label));
       into.append(value);
     } };
@@ -296,7 +307,7 @@ export class Consent {
     if (lasts) body.append(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
     // A change, a command, a window's text, an address to be read or what else a yes covers is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !several && !details.change && !details.command && !details.text && !lasts && !q.pictures && q.kind !== "read-page";
+    let live = Infinity, seen = !several && !details.change && !details.command && !details.run && !details.printed && !details.text && !lasts && !q.pictures && q.kind !== "read-page";
     const none = () => ticks.length > 0 && !ticks.some((t) => t.checked);
     const look = () => {
       if (!seen && drawn && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;

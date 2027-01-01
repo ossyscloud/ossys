@@ -159,6 +159,8 @@ def export(talk):
             lines.append(within.NO_FILE if m["nothing"] == "files" else within.NOTHING)
         if lines and not user:
             out.append("\n".join(f"- {a.one_line(x, 1000)}" for x in lines))
+        # (What a program that was tried printed, which the window shows too.)
+        out += ["\n".join("    " + line for line in a.show(d["printed"]).split("\n")) for d in m.get("did") or () if isinstance(d.get("printed"), str) and d["printed"]]
         if m["text"].strip():
             out.append(m["text"].strip("\n"))
         if lines and user:

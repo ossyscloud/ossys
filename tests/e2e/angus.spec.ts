@@ -1468,6 +1468,23 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   await says(/\(put back\)/, 30_000);
   expect(await sh("ls work; cat work/a.txt")).toBe("a.txt  r  t.js\none\n");
 
+  // A program it wrote: built and run on copies by a yes, and one more corrects it and tries again (ADR 0207).
+  const wrong = "program p\n  integer :: i\n  i = 6\n  print *, 'made', i * sevn\nend program\n".replace("integer", "implicit none\n  integer");
+  const attempt = `DO try_program ${JSON.stringify({ files: ["/home/work/p.f90"], build: "flang -O2 -o p p.f90", run: "./p", input: "" })}`;
+  await front(main); await field.click();
+  await field.fill([`DO write_file ${JSON.stringify({ path: "/home/work/p.f90", contents: wrong })}`, attempt, `DO edit_file ${JSON.stringify({ path: "/home/work/p.f90", find: "sevn", replace: "7" })}`, attempt].join("\n")); await field.press("Enter");
+  await agree();
+  await expect(ask).toContainText("Build and run this program to test it?", { timeout: 60_000 });
+  await shot("question-try");
+  await agree();
+  await expect(ask).toContainText("Have it corrected, and try again?", { timeout: 60_000 });
+  await expect(ask).toContainText("sevn");
+  await shot("question-correct");
+  await agree();
+  await says(/Tried p\.f90: built in [\d.]+ s; it ran in [\d.]+ s: status 0.*made 42/, 60_000);
+  await shot("program-tried");
+  await sh("rm work/p.f90");
+
   // Stop ends it, with what it left in the background.
   await run("sleep 77 & (while :; do :; done) & echo begun > now; sleep 78", { changes: true });
   await agree();

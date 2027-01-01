@@ -39,7 +39,8 @@ interface personalities {
     /// The paths they may reach, each with whether it may be changed: a directory and all beneath it, or one file.
     /// Directories on the way to one are seen, not changed; nothing else is there for them.
     files: list<tuple<string, bool>>,
-    /// The programs they may start, by the device and inode `stat` gives.
+    /// The programs they may start, by the device and inode `stat` gives; (0, 0): any, too, in a file they reach that is not on a
+    /// read-only filing system (a program they built, which runs held to this same reach).
     starts: list<tuple<u64, u64>>,
     /// The *commands they may run.
     commands: list<string>,

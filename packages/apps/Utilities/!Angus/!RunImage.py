@@ -237,11 +237,11 @@ class Main(Window):
             if isinstance(d.get("change"), str):
                 see.append(("What went (-) and what came (+)", d["change"]))
             if isinstance(d.get("command"), str):
-                see.insert(0, ("The command", d["command"]))
+                see.insert(0, ("The command" if "\n" not in d["command"] else "The commands", d["command"]))
             if isinstance(d.get("files"), str):
                 see.append(("Made (+), deleted (-) and changed (*)", d["files"]))
             # (Only what was read or found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
-            out.append(f"<li><small>{self.href(esc(d['line'] + (to if d.get('sends') is True else '')), lambda see=see: self.app.see('What Angus did', see))}{self.back(d.get('kept'))}</small></li>")
+            out.append(f"<li><small>{self.href(esc(d['line'] + (to if d.get('sends') is True else '')), lambda see=see: self.app.see('What Angus did', see))}{self.back(d.get('kept'))}</small>{f"<pre>{esc(d['printed'])}</pre>" if isinstance(d.get('printed'), str) and d['printed'] else ''}</li>")
         return f"<ul>{''.join(out)}</ul>" if out else ""
 
     def back(self, key):

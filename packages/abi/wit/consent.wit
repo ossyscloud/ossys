@@ -1,4 +1,4 @@
-package ossys:desktop@0.10.0;
+package ossys:desktop@0.11.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -63,6 +63,11 @@ interface consent {
     /// `question`, `text` ("none": nothing), `to`: a question given to the command angus, which any program can start, and what came with it
     /// through a pipe; all of it goes to `to` (0.7, ADR 0183). After a no, another is refused for ten seconds.
     ask-model,
+    /// `files`, `build`, `run`, `input`, `to`: a program is built and run to test it (0.11, ADR 0207), on copies of those files (a path a line) in a
+    /// folder of its own, confined as `run-command` is; "none" for a command or an input there is not. `to` is sent what it prints.
+    try-program,
+    /// `ended`, `printed`, `files`, `kept`, `to`: one so tried failed. Whether `to` is to be sent what it printed, the files changed by what it answers, and it be tried again.
+    correct-program,
   }
 
   record detail { name: string, value: string }

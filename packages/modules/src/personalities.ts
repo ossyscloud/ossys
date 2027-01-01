@@ -32,7 +32,8 @@
 //              reserved and never claimed)
 //   reach      (confined) what its programs may reach when the user confines it (enforced then): `interfaces`
 //              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
-//              (programs it may start; a directory, every program in it), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
+//              (programs it may start; a directory, every program in it), `starts-made` (true: also what it made itself, in
+//              a file it reaches that is not on a read-only filing system, held to the same reach, ADR 0207), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
 //              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), `settings`
 //              (a setting of its own, "personalities.<name>.…", that names a folder, to "ro" or "rw": the folder it names when a
 //              program starts is in the reach too, ADR 0193), and `network`, `clipboard`, `print`.
@@ -65,7 +66,7 @@ export interface Manifest {
   "program-for-all"?: boolean;
   /** Held to the reach whatever `personalities.confined` says. */
   always?: boolean;
-  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; settings?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
+  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; settings?: Record<string, "ro" | "rw">; starts?: string[]; "starts-made"?: boolean; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
 }
 
 /**
@@ -174,7 +175,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.4.2", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.4.3", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.4.0"], imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
@@ -249,6 +250,7 @@ export default {
         };
         const paths = (await Promise.all((r.starts ?? []).map(inside))).flat();
         const starts = (await Promise.all(paths.map((path) => root.value.statAtAsync(path.slice(1))))).flatMap((st): [bigint, bigint][] => (st.ok && st.value.kind === "regular" ? [[st.value.dev, st.value.ino]] : []));
+        if (r["starts-made"] === true) starts.push([0n, 0n]);
         return { interfaces, files: [...files], starts, commands: r.commands ?? [] };
       } finally { void root.value.dropAsync().catch(() => {}); }
     })().catch((e: unknown) => { ctx.log(`personalities: ${m.name}'s reach: ${String(e)}`, 3); reaches.delete(m.name); return null; })).get(m.name)!;

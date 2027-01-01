@@ -65,7 +65,7 @@ const TICKS: Record<string, { shipped: boolean; safe: boolean }> = { "window-tit
 /** When each kind of action asks first, as shipped (ADR 0179 has the reasons). What cannot be read is `always`. */
 const RULES: Record<string, ModelAsking> = {
   "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once", "ask-open-addresses": "always",
-  "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once", "ask-settings": "once",
+  "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once", "ask-try": "always", "ask-settings": "once",
 };
 const ASKINGS: readonly unknown[] = ["never", "once", "always"] satisfies ModelAsking[];
 

@@ -42,6 +42,8 @@ RIGHTS = [
     ("ask-open-files", "Open any other file, or show a folder", "A yes is for that one. With Don't ask, a file that acts when it is opened may do so without your knowing."),
     "Commands",
     ("ask-commands", "Run a command that can only read", "A yes is for that very command. What it prints is sent to the company. One that reads a folder also goes by your choice for reading files."),
+    ("ask-try", "Build and run a program it wrote to test it, and correct it", "It runs confined, on copies, with no network. With Don't ask, Angus builds, runs and corrects it by itself, and asks after five failures. "
+     "What the program prints is sent to the company."),
     (CONFINE, "Confine commands: one folder that you see in the question, no network, nothing else of yours", "If you turn this off, a command can do all that you can: read your keys and "
      "passwords, change or delete any file, use the network. Each is then asked about."),
     "Settings",
@@ -57,7 +59,7 @@ INSIDE_RIGHTS = [
     ("ask-open-files", "Open any other file", "A yes is for that one. With Don't ask, a file that acts when it is opened may do so without your knowing."),
 ]
 SHIPPED = {TITLES: True, CONFINE: True, "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once",
-           "ask-open-addresses": "always", "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once",
+           "ask-open-addresses": "always", "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once", "ask-try": "always",
            "ask-settings": "once"}
 CLAIM, WAKE, TEST, CLEARED, PAIRED = "angus-configure", "angus:asked", "angus:test", "angus:cleared", "angus:paired"
 BY = [("", "Automatic"), ("processor", "The processor"), ("card", "The graphics card")]     # (the model inside OSSys)

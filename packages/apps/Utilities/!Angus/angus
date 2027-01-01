@@ -78,6 +78,8 @@ class Angus(talking.Talker):
                 out.append(("text", words))
             to = f", sent to {d['to']}" if d.get("sends") is True and isinstance(d.get("to"), str) else ""
             out.append(("did", a.one_line(d["line"] + to, 400)))
+            if isinstance(d.get("printed"), str) and d["printed"]:
+                out.append(("did", "\n".join("    " + line for line in a.show(d["printed"]).split("\n"))))
             self.seen, self.told = at, i + 1
         rest = work.text[self.seen:]
         if not whole:
@@ -156,7 +158,7 @@ class Talk(Angus):
         for kind, words in self.fresh(work, whole):
             self.screen.coming = ""
             if kind == "did":
-                self.say(f"- {words}")
+                self.say(words if words.startswith("    ") else f"- {words}")
             else:
                 self.screen.draw(self.dress(words))
         coming, status = "" if whole else a.show(work.text[self.seen:]), "" if whole else f"{work.note or work.working() or 'Answering...'}  Ctrl-C stops"
@@ -251,7 +253,7 @@ class Once(Angus):
     def out(self, work, whole=False):
         for kind, words in self.fresh(work, whole):
             if kind == "did":
-                print(f"- {words}", file=sys.stderr, flush=True)
+                print(words if words.startswith("    ") else f"- {words}", file=sys.stderr, flush=True)
             else:
                 print(a.show(words) if self.plain else self.dress(words), flush=True)
 

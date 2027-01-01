@@ -74,7 +74,7 @@ interface types {
   /// `never`: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents`
   /// (of a plain type). `once`: `ask-read` (a file or folder not shown to it), `ask-pages` (web pages), `ask-open-others` (any other application
   /// or program), `ask-open-files` (any other file, a folder shown), `ask-settings`, `ask-commands` (a confined command that only reads).
-  /// `always`: `ask-close` (a window), `ask-write` (a file), `ask-open-addresses` (in the browser). Asked every time whatever this says:
+  /// `always`: `ask-close` (a window), `ask-write` (a file), `ask-open-addresses` (in the browser), `ask-try` (a program built and run to test it, and corrected; ADR 0207). Asked every time whatever this says:
   /// a file that something may run later, a command that may change files or is not confined.
   record rule {
     name: string,

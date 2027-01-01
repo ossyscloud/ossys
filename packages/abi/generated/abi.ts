@@ -199,11 +199,11 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.10.0 ----------------------------------------------------
+// ---- ossys:desktop/consent@0.11.0 ----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
-export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page" | "ask-model";
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"], name: "kind" };
+export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page" | "ask-model" | "try-program" | "correct-program";
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model", "try-program", "correct-program"], name: "kind" };
 
 export interface DesktopDetail {
   name: string;
@@ -2480,7 +2480,7 @@ const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_
 export type ModelAsking = "never" | "once" | "always";
 const T_model_types_asking: TypeDesc = { k: "enum", cases: ["never", "once", "always"], name: "asking" };
 
-/** When Angus asks before one kind of action, as the user chose it (0.4). What cannot be read is `always`. The names, and as shipped: `never`: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). `once`: `ask-read` (a file or folder not shown to it), `ask-pages` (web pages), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-settings`, `ask-commands` (a confined command that only reads). `always`: `ask-close` (a window), `ask-write` (a file), `ask-open-addresses` (in the browser). Asked every time whatever this says: a file that something may run later, a command that may change files or is not confined. */
+/** When Angus asks before one kind of action, as the user chose it (0.4). What cannot be read is `always`. The names, and as shipped: `never`: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). `once`: `ask-read` (a file or folder not shown to it), `ask-pages` (web pages), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-settings`, `ask-commands` (a confined command that only reads). `always`: `ask-close` (a window), `ask-write` (a file), `ask-open-addresses` (in the browser), `ask-try` (a program built and run to test it, and corrected; ADR 0207). Asked every time whatever this says: a file that something may run later, a command that may change files or is not confined. */
 export interface ModelRule {
   name: string;
   asking: ModelAsking;
@@ -4018,32 +4018,32 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.10.0": {
-    id: "ossys:desktop/consent@0.10.0",
+  "ossys:desktop/consent@0.11.0": {
+    id: "ossys:desktop/consent@0.11.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
-      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#choosing" }, err: "string" }, names: ["items"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most"] },
-      { name: "point-with-picture", js: "pointWithPicture", params: ["string", "u32", T_desktop_consent_sight], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#pointing" }, err: "string" }, names: ["to", "most", "sight"] },
-      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.10.0#typing" }, err: "string" }, names: ["terminal"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "show-picture", js: "showPicture", params: [{ k: "list", t: T_desktop_consent_detail }, "string", { k: "list", t: { k: "list", t: "u8" } }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#question" }, err: "string" }, names: ["details", "covers", "pictures"] },
+      { name: "ask-several", js: "askSeveral", params: [{ k: "list", t: T_desktop_consent_listed_change }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#choosing" }, err: "string" }, names: ["items"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "point-with-picture", js: "pointWithPicture", params: ["string", "u32", T_desktop_consent_sight], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#pointing" }, err: "string" }, names: ["to", "most", "sight"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.11.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.10.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.11.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "choosing": { key: "ossys:desktop/consent@0.10.0#choosing", methods: [
+      "choosing": { key: "ossys:desktop/consent@0.11.0#choosing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "list", t: "bool" }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.10.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.11.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
         { name: "picture", js: "picture", params: [], result: { k: "option", t: { k: "list", t: "u8" } }, names: [] },
       ] },
-      "typing": { key: "ossys:desktop/consent@0.10.0#typing", methods: [
+      "typing": { key: "ossys:desktop/consent@0.11.0#typing", methods: [
         { name: "window", js: "window", params: [], result: "u32", names: [] },
         { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },
@@ -4775,7 +4775,7 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.10.0": DesktopConsent;
+  "ossys:desktop/consent@0.11.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
@@ -4787,6 +4787,7 @@ export interface InterfaceMap {
   "ossys:desktop/consent@0.8": DesktopConsent;
   "ossys:desktop/consent@0.9": DesktopConsent;
   "ossys:desktop/consent@0.10": DesktopConsent;
+  "ossys:desktop/consent@0.11": DesktopConsent;
   "ossys:desktop/wimp@0.48.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -5084,7 +5085,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.10.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.11.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.48.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;

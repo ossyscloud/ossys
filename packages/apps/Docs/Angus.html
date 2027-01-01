@@ -201,11 +201,23 @@ When it ends, the conversation lists what it changed; press the line to see. <b>
 the question then says that it cannot be put back.</li>
 <li>A folder that has keys or passwords in it, by their files' names, is not given to a command at all, nor is the whole of your home folder.</li>
 <li>What the command prints is sent to the company whose model answers: at most 12,000 characters.</li>
-<li>Scripts in the folder can be run. A program compiled there cannot.</li>
+<li>Scripts in the folder can be run, and programs compiled there, confined in the same way.</li>
 <li>It may take five minutes. <b>Stop</b> ends it and everything it started.</li>
 </ul>
 <p>In Configure &#9656; Angus &#9656; What it may do you can turn off <b>Confine commands</b>. A command can then do all that you can: read your keys, delete any file, use the network. Each is asked about, whatever
 else you chose, and none can be put back. Leave it on.</p>
+<h2 id="try">Testing a program it wrote</h2>
+<p>When Angus has written or changed a program, it offers to test it. The question <b>Build and run this program to test it?</b> shows the model's own commands to build it and to run it. Yes does both,
+and the conversation shows how it ended and what it printed.</p>
+<ul>
+<li><b>Your files are not touched.</b> The program runs in a folder of its own, on copies of the files named in the question, and is confined as a command is. The folder is deleted afterwards, so to keep the built program,
+build it yourself with the same command.</li>
+<li><b>If it fails</b>, you see the error and are asked <b>Have it corrected, and try again?</b> Yes sends the error to the model, lets it change the files named there, and runs the program once more. No stops there.
+Each change is in the conversation, with <b>Put back</b>.</li>
+<li>It may take three minutes to build and one to run. OSSys has compilers for C, C++ and Fortran (<code>clang</code>, <code>clang++</code>, <code>flang</code>), Python and Node. A program that needs a library OSSys does not have cannot be tested; Angus is told to say so.</li>
+</ul>
+<p><b>To have Angus do this by itself</b>, choose Don't ask for <b>Build and run a program it wrote to test it, and correct it</b>, in Configure &#9656; Angus &#9656; What it may do. It then builds, runs and corrects the files it wrote for that request,
+and asks you again after five failures. Writing a file the first time still asks, unless you chose otherwise.</p>
 <h2 id="ask">When OSSys asks</h2>
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
 not Angus's description of it. <b>Read it before you say yes.</b> Its buttons are always <b>No</b> and <b>Yes</b>. Return and Escape mean no. If you say no twice, Angus stops and waits for you.
@@ -216,7 +228,7 @@ Commands, addresses, and files that Angus was not shown and did not make are nev
 <ul>
 <li><b>Don't ask</b>: Angus does it, and the conversation says so. As shipped: looking at and arranging windows, opening simple applications and plain documents.</li>
 <li><b>Ask once</b>: your first yes counts until Angus quits or you log out. As shipped: reading files and web pages, opening other applications and files, commands that can only read, and settings.</li>
-<li><b>Ask every time</b>: as shipped, closing a window, changing a file, and opening an address in your browser.</li>
+<li><b>Ask every time</b>: as shipped, closing a window, changing a file, opening an address in your browser, and testing a program.</li>
 </ul>
 <p>With Ask once, the question says in a line of its own what else your yes covers:</p>
 <ul>

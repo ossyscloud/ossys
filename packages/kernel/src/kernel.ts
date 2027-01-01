@@ -1334,9 +1334,9 @@ export class Kernel {
     const st = await file.statAsync();
     // (What file it is, for grants: `#identify`.)
     if (seen) seen.file = st.ok ? `${st.value.dev}:${st.value.ino}` : "";
-    // A confined process starts only the programs its reach names, by what the file is.
-    if (only && !(st.ok && only.has(`${st.value.dev}:${st.value.ino}`))) return err("denied");
     const fs = st.ok ? await file.statFsAsync() : st;
+    // A confined process starts only the programs its reach names, by what the file is ("0:0": and any it could have made itself, held as it is).
+    if (only && !(st.ok && (only.has(`${st.value.dev}:${st.value.ino}`) || (only.has("0:0") && fs.ok && !fs.value.readOnly)))) return err("denied");
     const id = st.ok && fs.ok && fs.value.readOnly ? `${st.value.dev}:${st.value.ino}:${st.value.size}:${st.value.mtimeNs}` : undefined;
     const known = id && this.#files.get(id);
     if (known && this.#compiled.has(known)) return this.#cached(known, () => Promise.resolve(err("failed")));

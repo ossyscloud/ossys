@@ -261,20 +261,67 @@ def hold(starter, args, lent, env, cannot, apart=False):
     return child.wait, end, r, errors if apart else None
 
 
-def confined(command, folder, writing, stopped):
-    """Runs a command confined: what `watch` gives. `folder`: "none", or one that has been looked at. Raises Refused: nothing was run."""
-    cannot, own = "Commands cannot be confined here{}, so it was not run.", ""
+TRY_SECONDS = (180, 60)     # a program may take to be built, and to run
+
+
+def tried(files, build, run, given, stopped, begun):
+    """Builds and runs a program to test it, in a new folder that holds only `files`, {name: bytes}, confined as any command is. `build`, `run`: commands ("": none);
+    `given`: what it reads as its input. `begun(what)` is told "Building" and "Running". [("build" or "run", Output, status, why, seconds)]: no run after a
+    build that failed. Raises Refused: nothing was run."""
+    own, out = "", []
     try:
         own = place()
+        for name, data in files.items():
+            path = os.path.join(own, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        typed = f"{own}/.angus-input"
+        with open(typed, "w", encoding="utf-8") as f:
+            f.write(given)
+        for what, command, seconds in (("build", build, TRY_SECONDS[0]), ("run", run, TRY_SECONDS[1])):
+            if not command:
+                continue
+            begun("Building" if what == "build" else "Running")
+            at = time.monotonic()
+            # (On lines of their own, so that no comment or here-document at a command's end takes the rest.)
+            done = confined(f"exec < {typed}\n{command}" if what == "run" else command, "none", False, stopped, own, seconds)
+            out.append((what, *done, time.monotonic() - at))
+            if not worked(*done[1:]):
+                break
+        return out
+    except OSError as e:
+        raise x.Refused(f"The program could not be copied to be tried ({e.strerror or type(e).__name__}).") from None
+    finally:
+        if own:
+            shutil.rmtree(own, ignore_errors=True)
+
+
+def worked(status, why):
+    return not why and bool(status) and not status["code"] and not status["signal"]
+
+
+def ending(status, why, seconds):
+    """How a command ended, in words."""
+    return "stopped by the user" if why == "stopped" else f"ended after {seconds} seconds, as long as it may take" if why else \
+        "ended" if not status else f"ended by signal {status['signal']}" if status["signal"] else f"status {status['code']}"
+
+
+def confined(command, folder, writing, stopped, place_of=None, seconds=None):
+    """Runs a command confined: what `watch` gives. `folder`: "none", or one that has been looked at. `place_of`: a scratch folder that is the
+    caller's, to be kept (None: one for this command alone). Raises Refused: nothing was run."""
+    cannot, own = "Commands cannot be confined here{}, so it was not run.", place_of or ""
+    try:
+        own = own or place()
         env = [("PATH", "/bin:/usr/bin"), ("HOME", own), ("TMPDIR", own), ("USER", "user"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PAGER", "cat"), ("GIT_PAGER", "cat"),
                ("GIT_TERMINAL_PROMPT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")]
         wait, end, r, _ = hold(STARTER, [own if folder == "none" else folder, command], [(own, True), *([] if folder == "none" else [(folder, writing)])], env, cannot)
-        out, status, why = watch(end, wait, lambda: r.read(65536), stopped, marked=True)
+        out, status, why = watch(end, wait, lambda: r.read(65536), stopped, marked=True, seconds=seconds)
         r.close()
     except OSError as e:
         raise x.Refused(cannot.format(f" ({e.strerror or type(e).__name__})")) from None
     finally:
-        if own:
+        if own and not place_of:
             shutil.rmtree(own, ignore_errors=True)
     if out.first != b"+" and not why:
         raise x.Refused(cannot.format(f" ({out.text()[0][:200] or 'it did not start'})"))

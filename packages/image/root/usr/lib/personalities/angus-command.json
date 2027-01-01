@@ -13,7 +13,8 @@
       "/bin": "ro", "/usr": "ro", "/proc": "ro",
       "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/services": "ro", "/etc/protocols": "ro", "/etc/gitconfig": "ro"
     },
-    "starts": ["/bin", "/usr/bin", "/usr/libexec/ossys-ld"]
+    "starts": ["/bin", "/usr/bin", "/usr/libexec/ossys-ld"],
+    "starts-made": true
   },
   "note": "The shell commands Angus runs, once you have said yes to each: with the folder you allowed, no network, no window, and nothing else of yours."
 }

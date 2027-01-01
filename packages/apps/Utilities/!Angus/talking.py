@@ -104,6 +104,8 @@ class Work(threading.Thread):
 
     def working(self):
         """The step of the plan it is at, in words."""
+        if doing := getattr(self.actions, "now", ""):
+            return doing
         steps = self.plan()
         now = next((i for i, s in enumerate(steps, 1) if s["state"] == "now"), None)
         return f"Step {now} of {len(steps)}: {steps[now - 1]['text']}" if now else ""
