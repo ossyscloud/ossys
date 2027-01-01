@@ -28,6 +28,7 @@ Not yet released. This section is not shown on the public page.
 - Use Angus's answers: save one, or a block of code in it, by dragging an icon; put new words back into Edit where the old ones were, with one Undo to take them out; and press the files, folders and applications it names to open them.
 - With two of the models inside OSSys (Granite 4.1 3B and Qwen3.5 4B), Angus can now look in folders, read files and open things when you ask, and nothing leaves your computer. They can do nothing else to your files; to have them only talk, untick it in Configure ▸ Angus.
 - Several changes Angus wants to make to files or settings come as one question, each shown whole, and you can take any out before Yes.
+- Submenus open on the right of their menu wherever there is room. They opened on the left anywhere in the right-hand part of the screen.
 - On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
 - If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not. Asked for a program or a text, it is told to save it as a file and open that, not an empty Edit.

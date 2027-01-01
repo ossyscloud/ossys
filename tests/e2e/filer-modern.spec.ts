@@ -329,6 +329,15 @@ test("with no style set the Filer is Classic: no toolbar, a window for each dire
   await item(home, "docs").click({ button: "right" });
   await page.locator('.menu .entry[data-text="Dir. \'docs\'"]').hover();
   await expect(page.locator('.menu .entry[data-text="Dir. \'docs\'"] .entry[data-text="Copy"]')).toBeVisible();
+  // Each submenu is on the right while there is room for it there, and on the left at the screen's edge.
+  for (const [from, left] of [[500, false], [4, true]] as const) {
+    await page.keyboard.press("Escape");
+    await item(home, "docs").evaluate((el, from) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: innerWidth - from, clientY: 200 })), from);
+    const entry = page.locator('.menu .entry[data-text="Dir. \'docs\'"]');
+    await entry.hover();
+    const [by, sub] = [(await entry.boundingBox())!, (await entry.locator(":scope > .menu-panel").boundingBox())!];
+    expect([from, sub.x < by.x, sub.x >= 0 && sub.x + sub.width <= page.viewportSize()!.width]).toEqual([from, left, true]);
+  }
   await expect(page.locator('.menu .entry[data-text="Open in new tab"]')).toHaveCount(0);
   await expect(page.locator('.menu .entry[data-text="Open in new window"]')).toHaveCount(0);
 });

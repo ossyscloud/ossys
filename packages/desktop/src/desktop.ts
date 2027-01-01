@@ -5203,14 +5203,27 @@ export class Desktop {
     // (A phone's menu is no taller than the screen and holds its submenus: page.css. So is a tablet's that would not fit.)
     const row = menu.querySelector<HTMLElement>(".entry")?.offsetHeight ?? 0, high = this.#root.clientHeight;
     menu.toggleAttribute("data-within", !!this.#touch?.coarse && (this.#touch.small || menu.offsetHeight > high || [...menu.querySelectorAll(".menu-panel")].some((p) => p.childElementCount * row > high)));
-    // Where the button was pressed, moved in if it would run off the screen. Near the right
-    // edge, submenus open to the left.
+    // Where the button was pressed, moved in if it would run off the screen.
     // A menu from the icon bar sits above the bar, as on RISC OS.
     const floor = this.#menuAt.y > this.#windows.clientHeight ? this.#windows.clientHeight - 4 : this.#root.clientHeight;
     menu.style.left = `${Math.max(0, Math.min(this.#menuAt.x, this.#root.clientWidth - menu.offsetWidth))}px`;
     menu.style.top = `${Math.max(0, Math.min(this.#menuAt.y, floor - menu.offsetHeight))}px`;
-    menu.classList.toggle("leftward", this.#menuAt.x > this.#root.clientWidth * 0.6);
+    if (!menu.hasAttribute("data-within")) this.#sides(menu);
     this.#menu = menu;
+  }
+
+  /** On which side each submenu (or box of information) opens: the right, or the left where it would run off the screen and there is more of it on the left. */
+  #sides(menu: HTMLElement): void {
+    const edge = this.#root.getBoundingClientRect();
+    menu.classList.add("measured");
+    // (From the outermost in, so that each is measured where those around it put it.)
+    for (const child of menu.querySelectorAll<HTMLElement>(".entry.leads > :is(.menu-panel, .menu-info)")) {
+      const by = child.parentElement!, over = child.getBoundingClientRect().right - edge.right;
+      if (over <= 0) continue;
+      by.classList.add("leftward");
+      if (edge.left - child.getBoundingClientRect().left > over) by.classList.remove("leftward");
+    }
+    menu.classList.remove("measured");
   }
 
   /**
