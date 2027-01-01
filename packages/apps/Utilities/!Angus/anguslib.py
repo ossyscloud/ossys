@@ -643,6 +643,7 @@ class Provider:
         self.free = settings["provider"] == "helper"      # (on this computer: nothing of it is counted against the day's limit)
         self.name = (settings["provider"], settings["address"], self.model)
         self.how = self.LEARNT.get(self.name, 0)
+        self.written = False    # (that the file asked for is written and little is left to do: `converse`)
         self.think = False      # (that it is to think before it answers: OSSys Helper's alone, and those of its models that can)
 
     def acts(self):
@@ -762,7 +763,8 @@ class Provider:
             body["tools"] = [{"type": "function", "function": {"name": n, "description": d, "parameters": schema}} for n, d, schema in tools]
             if self.how == 1:
                 body["reasoning_effort"] = "none"
-        if self.think and self.thinks():
+        # (Not once the file is written: what is left, to open it or say so, needs no second long thought.)
+        if self.think and not self.written and self.thinks():
             body["reasoning_effort"] = "high"
         # (OpenAI's own words, which others may refuse: a limit to the answer, and that it is not to be stored for the account.)
         return {**body, "max_completion_tokens": ANSWER_MOST, "store": False} if self.settings["provider"] == "openai" else body
@@ -830,6 +832,8 @@ class Provider:
                 if thought[-1] and not d.get("content"):
                     note = "Thinking..."
                 end = c.get("finish_reason") or end
+            if note and self.written:
+                note = "The file is written. Finishing the answer..."
             if note and note != noted:
                 noted = note
                 self.tell(note)
@@ -1135,6 +1139,9 @@ def converse(model, messages, say, stop, actions=None, budget=None):
                 pictures.append(actions.pictures if tools else [])
             steps.append({"said": done["said"], "calls": done["calls"], "results": results, "pictures": pictures})
             start, tries = len(text), 0
+            plan = getattr(getattr(actions, "plan", None), "steps", ())
+            model.written = (any(c[1] in ("write_file", "edit_file") and not r[1] for s in steps for c, r in zip(s["calls"], s["results"]))
+                             and sum(s["state"] not in ("done", "not_done") for s in plan) < 2)     # (the step it is at may be done, and not marked)
             if stop.is_set():
                 raise Stopped
             if not tools or actions.over():

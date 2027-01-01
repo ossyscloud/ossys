@@ -234,6 +234,21 @@ ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small
 p = a.Provider(asker, asker.status()); p.think = True
 print(a.converse(p, [{"role": "user", "text": "Hard"}], lambda t: None, stop)["text"], a.Provider.HERE)`)).toBe("It is blue. [('small:4b', 'Small', True, True)]\n");
     expect([app.asked.at(-2)!.think, app.asked.at(-1)!.think]).toEqual([undefined, true]);
+    // Not again once the file is written.
+    const before2 = app.answer;
+    app.answer = (q) => ((q.messages as { role: string }[]).at(-1)!.role === "user" ? [[0x91, { calls: [{ id: "c1", name: "write_file", arguments: {} }] }], [0x92, { end: "calls", read: 7, wrote: 5 }]] : before2(q));
+    expect(await python(ANGUS, `${ask}
+class Acts:
+    pictures = []
+    def tools(self): return [("write_file", "Writes", {"type": "object"})]
+    def together(self, c): pass
+    def do(self, n, g): return "Written.", False
+    def over(self): return ""
+    def sending(self, who): pass
+p = a.Provider(asker, asker.status()); p.think = True
+print(a.converse(p, [{"role": "user", "text": "Write it"}], lambda t: None, stop, Acts())["text"])`)).toBe("It is blue.\n");
+    expect(app.asked.slice(-2).map((q) => q.think)).toEqual([true, undefined]);
+    app.answer = before2;
     // Stopped: the connection is closed, which ends the answer.
     app.answer = () => [[0x91, { text: "On and on" }]];
     const left = app.left;
