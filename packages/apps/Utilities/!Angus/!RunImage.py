@@ -156,7 +156,7 @@ class Main(Window):
             again = self.href("Try again", app.ask)
             why = app.why.get(talk.name)
             setup = f" &nbsp; {self.href('Configure...', app.configure)}" if why and why.setup else ""
-            parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>")
+            parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>{self.again_with()}")
         for n, f in enumerate(app.showing):
             see = self.href("See it", lambda f=f: app.see_shown(f))
             out = self.href("Take it out", lambda n=n: app.take_out(n))
@@ -291,9 +291,14 @@ class Main(Window):
             out.append(f"<p><small><i>{esc(m['note'])}</i></small></p>")
         if m.get("end") in talking.ENDS:
             out.append(f"<p><small><i>{talking.ENDS[m['end']]}</i></small></p>")
-        if m is self.app.talk.messages[-1] and not self.app.work and (others := self.app.others()):
-            out.append(f"<p><small>Ask again with: {' &nbsp; '.join(self.href(esc(title), lambda n=n, think=think: self.app.ask_again(n, think)) for n, title, think in others[:10])}</small></p>")
+        if m is self.app.talk.messages[-1] and m["role"] == "assistant" and not self.app.work:
+            out.append(self.again_with())
         return "".join(out)
+
+    def again_with(self):
+        """The models the last question may be asked again with, each to be pressed."""
+        said = [self.href(esc(title), lambda n=n, think=think: self.app.ask_again(n, think)) for n, title, think in self.app.others()[:10]]
+        return f"<p><small>Ask again with: {' &nbsp; '.join(said)}</small></p>" if said else ""
 
     def status(self):
         app = self.app

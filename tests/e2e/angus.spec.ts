@@ -887,6 +887,7 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   await field.press("Escape");
   await expect(button(main, "send")).toBeVisible({ timeout: 1000 });
   await expect(said).toContainText("This was not answered.", { timeout: 10_000 });
+  await expect(said).toContainText("Ask again with: small-dog");
   expect(asked.length).toBeGreaterThan(5);
 
   // The field: lines of its own, kept through an answer that comes, a third of the window at the most.

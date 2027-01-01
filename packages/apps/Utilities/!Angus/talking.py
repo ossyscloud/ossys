@@ -365,7 +365,7 @@ class Talker:
         """The models the last question may be asked again with: [(name, title, whether it is to think first)]. Only the same provider's, so that the conversation goes nowhere new: of OSSys
         Helper's all it has, of another's the one set and the one for programming."""
         p, said = self.settings["provider"], self.talk.messages
-        if p in ("none", "inside") or not said or said[-1]["role"] != "assistant":
+        if p in ("none", "inside") or not said:
             return []
         pictures, title = any(f.get("pictures") for m in said for f in m.get("files") or ()), {h[0]: h[1] for h in a.Provider.HERE}
         if p == "helper" and a.Provider.HERE:
@@ -388,7 +388,7 @@ class Talker:
             return ""
 
     def ask_again(self, name, think=False):
-        """The last question once more, by another model. Its answer stands in the conversation in place of the one before, which is still shown."""
+        """The last question once more, by another model or the same without thinking first, or after it was stopped before there was an answer. Its answer stands in the conversation in place of the one before, which is still shown."""
         self.look()
         if (name, think) in [(n, t) for n, _, t in self.others()]:
             self.ask(again=name, think=think)
@@ -427,7 +427,7 @@ class Talker:
             self.talk.asking(model.who)
         except OSError as e:
             return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
-        self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None, code, bool(again))
+        self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None, code, bool(again) and self.talk.messages[-1]["role"] == "assistant")
         self.work.program, self.work.note = program, "Asking..."
         self.work.start()
         self.follow()
