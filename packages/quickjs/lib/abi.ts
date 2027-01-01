@@ -1014,7 +1014,7 @@ export interface FsFilesystem extends Handle {
   root(): FsDescriptor;
 }
 
-// ---- ossys:helper/pairing@0.2.0 ------------------------------------------------------
+// ---- ossys:helper/pairing@0.3.0 ------------------------------------------------------
 
 export interface HelperState {
   paired: boolean;
@@ -1034,10 +1034,38 @@ export interface HelperPairing extends Handle {
   cancel(): void;
   /** Forgets the pairing here, and has the app forget it if it is running. */
   forget(): void;
-  /** `pair` for one of the app's jobs: "network" (as `pair`), or "models", its language models (0.2, ADR 0201). Each is granted by itself in the app: a yes to one is no yes to the other, and a second is added to the pairing there is. */
+  /** `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage", how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is added to the pairing there is. */
   pairFor(job: string): string;
-  /** `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" `connected` and `message` are how the last use of it went. */
+  /** `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the last use of it went. */
   statusFor(job: string): HelperState;
+}
+
+// ---- ossys:helper/usage@0.3.0 --------------------------------------------------------
+
+/** A graphics card: how busy, in a hundred, and its memory in bytes. */
+export interface HelperCard {
+  name: string;
+  busy: number;
+  memory: number;
+  used: number;
+}
+
+/** The computer over the last second: the processor's use in a hundred, of all its threads together, and the main memory in bytes. */
+export interface HelperSample {
+  processor: number;
+  threads: number;
+  memory: number;
+  used: number;
+  cards: HelperCard[];
+}
+
+/** Why there is no sample. */
+export type HelperAbsence = "not-paired" | "not-allowed" | "off" | "away" | "waiting";
+
+/** How busy the user's whole computer is, as OSSys Helper's job Usage tells it (0.3, ADR 0204): the Net module's. Privileged: granted to /apps/Utilities/!Usage alone, as what the whole computer is doing is not for every program to know. */
+export interface HelperUsage extends Handle {
+  /** The latest sample, at once. Called once a second for as long as they are wanted: the first call opens the connection to the app, and ten seconds without one close it. `cards`: whether the graphics cards are wanted, which the app measures only then. */
+  latest(cards: boolean): HelperSample;
 }
 
 // ---- ossys:fs/host@0.1.0 -------------------------------------------------------------
@@ -2325,10 +2353,16 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
   "ossys:fs/filesystem@0.11": FsFilesystem;
-  "ossys:helper/pairing@0.2.0": HelperPairing;
+  "ossys:helper/pairing@0.3.0": HelperPairing;
   "ossys:helper/pairing@0.0": HelperPairing;
   "ossys:helper/pairing@0.1": HelperPairing;
   "ossys:helper/pairing@0.2": HelperPairing;
+  "ossys:helper/pairing@0.3": HelperPairing;
+  "ossys:helper/usage@0.3.0": HelperUsage;
+  "ossys:helper/usage@0.0": HelperUsage;
+  "ossys:helper/usage@0.1": HelperUsage;
+  "ossys:helper/usage@0.2": HelperUsage;
+  "ossys:helper/usage@0.3": HelperUsage;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -2520,7 +2554,8 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:fs/fileswitch@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1],[\"result\",null,1],[\"record\",[[\"path\",\"string\"],[\"filesystem\",\"string\"],[\"readOnly\",\"bool\"]]],[\"list\",4]],\"funcs\":{\"root\":[\"root\",[],2],\"register\":[\"register\",[\"string\",0],3],\"unregister\":[\"unregister\",[\"string\"],3],\"mount\":[\"mount\",[\"string\",\"string\",\"bool\"],3],\"unmount\":[\"unmount\",[\"string\"],3],\"mounts\":[\"mounts\",[],5],\"getDir\":[\"get-dir\",[],\"string\"],\"setDir\":[\"set-dir\",[\"string\"],3],\"watcher\":[\"watcher\",[],0]},\"resources\":{}}",
   "ossys:fs/locks@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/locks@0.11.0#lock-owner\"],[\"borrow\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"shared\",\"exclusive\",\"unlocked\"]],[\"enum\",[\"again\",\"deadlock\",\"intr\",\"invalid\"]],[\"result\",null,3],[\"result\",\"u32\",3],[\"record\",[[\"type\",2],[\"start\",\"u64\"],[\"len\",\"u64\"],[\"pid\",\"s32\"]]],[\"option\",6],[\"result\",7,3]],\"funcs\":{\"newOwner\":[\"new-owner\",[\"bool\"],0]},\"resources\":{\"lock-owner\":{\"flock\":[\"flock\",[1,2,\"s32\"],4],\"lock\":[\"lock\",[1,2,\"u64\",\"u64\",\"s32\"],5],\"test\":[\"test\",[1,2,\"u64\",\"u64\"],8],\"release\":[\"release\",[1],5]}}}",
   "ossys:fs/filesystem@0.11.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",0,1]],\"funcs\":{\"root\":[\"root\",[],2]},\"resources\":{}}",
-  "ossys:helper/pairing@0.2.0": "{\"types\":[[\"record\",[[\"paired\",\"bool\"],[\"connected\",\"bool\"],[\"number\",\"string\"],[\"message\",\"string\"]]],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"status\":[\"status\",[],0],\"pair\":[\"pair\",[],1],\"outcome\":[\"outcome\",[],2],\"cancel\":[\"cancel\",[],null],\"forget\":[\"forget\",[],2],\"pairFor\":[\"pair-for\",[\"string\"],1],\"statusFor\":[\"status-for\",[\"string\"],0]},\"resources\":{}}",
+  "ossys:helper/pairing@0.3.0": "{\"types\":[[\"record\",[[\"paired\",\"bool\"],[\"connected\",\"bool\"],[\"number\",\"string\"],[\"message\",\"string\"]]],[\"result\",\"string\",\"string\"],[\"result\",null,\"string\"]],\"funcs\":{\"status\":[\"status\",[],0],\"pair\":[\"pair\",[],1],\"outcome\":[\"outcome\",[],2],\"cancel\":[\"cancel\",[],null],\"forget\":[\"forget\",[],2],\"pairFor\":[\"pair-for\",[\"string\"],1],\"statusFor\":[\"status-for\",[\"string\"],0]},\"resources\":{}}",
+  "ossys:helper/usage@0.3.0": "{\"types\":[[\"record\",[[\"name\",\"string\"],[\"busy\",\"u8\"],[\"memory\",\"u64\"],[\"used\",\"u64\"]]],[\"list\",0],[\"record\",[[\"processor\",\"u8\"],[\"threads\",\"u32\"],[\"memory\",\"u64\"],[\"used\",\"u64\"],[\"cards\",1]]],[\"enum\",[\"not-paired\",\"not-allowed\",\"off\",\"away\",\"waiting\"]],[\"result\",2,3]],\"funcs\":{\"latest\":[\"latest\",[\"bool\"],4]},\"resources\":{}}",
   "ossys:fs/host@0.1.0": "{\"types\":[[\"record\",[[\"name\",\"string\"],[\"writable\",\"bool\"],[\"allowed\",\"bool\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1],\"disconnect\":[\"disconnect\",[\"string\"],\"bool\"]},\"resources\":{}}",
   "ossys:io/console@0.2.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.11.0#descriptor\"]],\"funcs\":{\"open\":[\"open\",[],0]},\"resources\":{}}",
   "ossys:io/terminals@0.2.0": "{\"types\":[[\"record\",[[\"dev\",\"u64\"],[\"path\",\"string\"],[\"foreground\",\"u32\"],[\"session\",\"u32\"]]],[\"list\",0]],\"funcs\":{\"list\":[\"list\",[],1]},\"resources\":{}}",

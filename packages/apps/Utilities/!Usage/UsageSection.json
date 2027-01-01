@@ -1,0 +1,19 @@
+{
+  "title": "Usage",
+  "sprite": "!usage",
+  "order": 130,
+  "style": "both",
+  "live": true,
+  "part": "usage",
+  "controls": [
+    ["choice", "cpumon.view", "The window shows", "cpu", [["The whole (Total)", "cpu"], ["Each of OSSys's tasks (Per task)", "tasks"]]],
+    ["choice", "cpumon.span", "Time span", "30", [["10 seconds", "10"], ["30 seconds", "30"], ["1 minute", "60"], ["5 minutes", "300"]]],
+    ["choice", "cpumon.background", "Background colour", "#000000", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]],
+    ["tick", "cpumon.processor", "Show the processor", "on", null],
+    ["choice", "cpumon.load", "Processor's colour", "#00c000", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]],
+    ["tick", "cpumon.card", "Show the graphics card", "on", null],
+    ["choice", "cpumon.card-colour", "Graphics card's colour", "#e03030", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]],
+    ["tick", "cpumon.memory", "Show the memory", "off", null],
+    ["choice", "cpumon.memory-colour", "Memory's colour", "#3070ff", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]]
+  ]
+}

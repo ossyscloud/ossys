@@ -1,4 +1,4 @@
-package ossys:helper@0.2.0;
+package ossys:helper@0.3.0;
 
 /// OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's.
 /// Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token
@@ -24,10 +24,51 @@ interface pairing {
   cancel: func();
   /// Forgets the pairing here, and has the app forget it if it is running.
   forget: func() -> result<_, string>;
-  /// `pair` for one of the app's jobs: "network" (as `pair`), or "models", its language models (0.2, ADR 0201). Each is granted by
-  /// itself in the app: a yes to one is no yes to the other, and a second is added to the pairing there is.
+  /// `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage",
+  /// how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is
+  /// added to the pairing there is.
   pair-for: func(job: string) -> result<string, string>;
-  /// `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" `connected` and `message` are how the
+  /// `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the
   /// last use of it went.
   status-for: func(job: string) -> state;
+}
+
+/// How busy the user's whole computer is, as OSSys Helper's job Usage tells it (0.3, ADR 0204): the Net module's. Privileged: granted to
+/// /apps/Utilities/!Usage alone, as what the whole computer is doing is not for every program to know.
+interface usage {
+  /// A graphics card: how busy, in a hundred, and its memory in bytes.
+  record card {
+    name: string,
+    busy: u8,
+    memory: u64,
+    used: u64,
+  }
+
+  /// The computer over the last second: the processor's use in a hundred, of all its threads together, and the main memory in bytes.
+  record sample {
+    processor: u8,
+    threads: u32,
+    memory: u64,
+    used: u64,
+    /// None where they were not wanted, or none can be measured.
+    cards: list<card>,
+  }
+
+  /// Why there is no sample.
+  enum absence {
+    /// This browser is not paired with the app for this.
+    not-paired,
+    /// The app no longer lets this site have it.
+    not-allowed,
+    /// It is turned off in the app, or the app is paused.
+    off,
+    /// The app is not running, or cannot be reached.
+    away,
+    /// The app is being asked: there will be one in a moment.
+    waiting,
+  }
+
+  /// The latest sample, at once. Called once a second for as long as they are wanted: the first call opens the connection to the app,
+  /// and ten seconds without one close it. `cards`: whether the graphics cards are wanted, which the app measures only then.
+  latest: func(cards: bool) -> result<sample, absence>;
 }

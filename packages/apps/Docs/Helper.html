@@ -8,7 +8,7 @@
 <p>OSSys Helper is an app for Windows 11. While it runs, OSSys's programs (ssh, git, mail, <code>curl</code> and the
 rest) can connect to the internet from your own computer. A web page cannot make such connections itself. The app takes
 the place of the site's relay, and needs nothing else installed. It can also <a href="#models">run language models</a>
-for Angus and <code>ask</code>, on your own graphics card.</p>
+for Angus and <code>ask</code>, on your own graphics card, and <a href="#usage">show how busy your computer is</a> on the icon bar.</p>
 
 <h2>Pair it with OSSys</h2>
 <ol>
@@ -78,6 +78,20 @@ and other browsers, press <b>Free the memory</b> and ask again, or choose a smal
 <p>If the app is not running, Angus and <code>ask</code> say so. They never ask a model on the internet instead.</p>
 <p>While Ollama runs, other programs on this computer can use it too, or delete its models: it has no password. Websites cannot.</p>
 
+<h2 id="usage">How busy your computer is</h2>
+<p><b>Usage</b> (Apps &#9656; Utilities) draws a graph on the icon bar. By itself it shows only how busy OSSys keeps the processor. With OSSys
+Helper it shows your whole computer: the processor, an NVIDIA graphics card and the memory.</p>
+<ol>
+<li>Put Usage on the icon bar: open <b>Configure &#9656; Icon bar</b> and drag it there from Apps &#9656; Utilities.</li>
+<li>Press the right mouse button on the graph, choose <b>Configure...</b>, and press <b>Pair</b>. The app asks you, even if it is paired for something else
+already. Your yes turns its <b>Usage</b> on.</li>
+<li>In the same place, tick what to show and choose the colours. The lines are drawn one over the other, and you can see each through the others.</li>
+</ol>
+<p>Click the graph for a larger one with the figures. If the app is closed, paused or has Usage turned off, the graph goes back to OSSys's own use, and the
+window says so.</p>
+<p>Only the Usage application in OSSys is given these figures. The app measures nothing while the graph is not shown, and asks the graphics card only while it is
+ticked. If a laptop's graphics card stays awake, untick it.</p>
+
 <h2>What the app shows and keeps</h2>
 <p>Its Network tab shows how much was sent and received, the connections open now, and those it refused. That list is
 never written to the disc. The Models tab counts questions, and never shows or keeps their words. The app keeps its settings, your list of addresses and the sites you paired. It sends no reports and looks for no
@@ -97,7 +111,7 @@ settings with the button at the left of the address, allow it, and pair again.</
 <dt>OSSys Helper is not letting sites ask</dt>
 <dd>After an answer of No, or three questions left unanswered, the app stops listening to questions. In its Sites tab,
 press <b>Let a site ask</b>.</dd>
-<dt>Network or Models is off in OSSys Helper, or OSSys Helper is paused</dt>
+<dt>Network, Models or Usage is off in OSSys Helper, or OSSys Helper is paused</dt>
 <dd>Turn it on in the app.</dd>
 <dt>OSSys Helper allows only the addresses on its list, and is not there</dt>
 <dd>Start the app and turn its Network on, or lift the list (see <a href="#list">Allow only some addresses</a>).</dd>

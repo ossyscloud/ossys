@@ -507,7 +507,8 @@ def controls(section, defaults=False, over=None):
         if kind in ("heading", "label"):
             out.append({"kind": kind, "label": label})
             continue
-        value = default
+        # (A default written as it is stored is shown as its choice is.)
+        value = next((s for s, v in pairs(choices) if v == default), default) if choices and kind not in ("number", "slider") else default
         now = "" if defaults else wimp.get_option(name)
         if kind == "directory":
             # The path of the user's own, if that is what is chosen (not one of the choice's), and the button that loads the one typed.

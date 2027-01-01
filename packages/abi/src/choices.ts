@@ -48,7 +48,7 @@ export const PROFILE_OPTIONS: readonly string[] = Object.entries({
   apps: "resident",
   browse: "text-size",
   clock: "hours seconds style",
-  cpumon: "background load span view",
+  cpumon: "background card card-colour load memory memory-colour processor span view",
   desktop: "ask-leaving glass-titles iconset kind-colours large-furniture style theme window-shadows workspaces",
   display: "scale",
   edit: "line-numbers",

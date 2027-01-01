@@ -1,4 +1,4 @@
-"""Pairing this browser with OSSys Helper for one of its jobs, as a part of a pane (ADR 0199, 0201): asked at a button,
+"""Pairing this browser with OSSys Helper for one of its jobs, as a part of a pane (ADR 0199, 0201, 0204): asked at a button,
 answered in the app's window. The asking waits in a thread, which calls `wake` when there is something to show."""
 
 import threading
@@ -37,7 +37,7 @@ class Pairing:
         now = [self.said] if self.said else []
         if s and s["paired"]:
             return [*now, f"Paired with this browser. {s['message']}"]
-        return [*now, "Start OSSys Helper on this computer, then press Pair. A yes to its network is not one to its models: each is asked by itself."]
+        return [*now, "Start OSSys Helper on this computer, then press Pair. Each of its jobs is asked by itself: a yes to one is none to another."]
 
     def ask(self):
         if self.asking:

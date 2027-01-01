@@ -220,9 +220,9 @@ func (a *App) opening(c *ws.Conn, job Job, origin string) {
 		case !may:
 			end(codeDenied, 1008, "this site may not use "+job.Title()+" (in "+Name+", under Sites)")
 		case !on && paused:
-			end(codeDenied, 1008, Name+" is paused")
+			end(codeOff, 1008, Name+" is paused")
 		case !on:
-			end(codeDenied, 1008, job.Title()+" is off in "+Name)
+			end(codeOff, 1008, job.Title()+" is off in "+Name)
 		default:
 			job.Serve(c)
 			a.mu.Lock()

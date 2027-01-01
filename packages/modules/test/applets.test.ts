@@ -135,8 +135,9 @@ describe("Applets and the window list", () => {
     expect(barTask("/apps/!Filer:Home=/apps/!Edit")).toBe("");
     // A layout stored while Apps was one of the Filer's icons reads as the application that stands for it now.
     expect(parseBarLayout("/apps/!Filer:Files\n/apps/!Filer:Apps\n/apps/!Apps\n|")).toEqual({ left: ["/apps/!Filer:Files", "/apps/Utilities/!Apps"], right: [] });
-    // (Apps, CPU, Pager, Storage, Tasks and TaskList moved into /apps/Utilities on 5 Dec 2026: a stored layout's old entries are read as the new ones.)
-    expect(parseBarLayout("/apps/!TaskList\n/apps/Utilities/!Apps\n/apps/!Apps\n|\n/apps/!Pager\n/apps/!CPU\n/apps/!Storage")).toEqual({ left: ["/apps/Utilities/!TaskList", "/apps/Utilities/!Apps"], right: ["/apps/Utilities/!Pager", "/apps/Utilities/!CPU", "/apps/Utilities/!Storage"] });
+    // (Apps, CPU, Pager, Storage, Tasks and TaskList moved into /apps/Utilities on 5 Dec 2026: a stored layout's old entries are read as the new ones. CPU became Usage on 1 Jan 2027.)
+    expect(parseBarLayout("/apps/!TaskList\n/apps/Utilities/!Apps\n/apps/!Apps\n|\n/apps/!Pager\n/apps/!CPU\n/apps/!Storage")).toEqual({ left: ["/apps/Utilities/!TaskList", "/apps/Utilities/!Apps"], right: ["/apps/Utilities/!Pager", "/apps/Utilities/!Usage", "/apps/Utilities/!Storage"] });
+    expect(parseBarLayout("|\n/apps/Utilities/!CPU\n/apps/Utilities/!Usage")).toEqual({ left: [], right: ["/apps/Utilities/!Usage"] });
     expect([barEntries("/apps/!Terminal/!Run", ["Terminal"]), barEntries("/apps/!Filer/!Run", ["Files", "Home"]), barEntries("/apps/!Filer/!RunImage", ["Files"]), barEntries("/bin/svc", ["Svc"])]).toEqual([["/apps/!Terminal"], ["/apps/!Filer:Files", "/apps/!Filer:Home"], ["/apps/!Filer:Files"], ["/bin/svc"]]);
     // An icon that stands for an entry says which: the page shows it where the layout lists that, or not at all.
     const icon = await wimp.createPlacedIconAsync("Edit", "!edit", "/apps/!Edit");

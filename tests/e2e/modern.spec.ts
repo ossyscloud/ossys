@@ -26,8 +26,8 @@ async function openApps(page: Page) {
   // The first Apps of a session waits for the Filer (a program, started once the desktop is shown) and the !Boot files of /apps: long under a loaded Firefox.
   await expect(item(apps(page), "!Edit")).toBeVisible({ timeout: 20_000 });
 }
-const CLASSIC_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Profiles", "Network", "Storage", "Angus", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Task list", "Clock", "Mail"];
-const MODERN_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Profiles", "Network", "Storage", "Angus", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Task list", "Clock", "Mail"];
+const CLASSIC_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Profiles", "Network", "Storage", "Angus", "Scheduled tasks", "Checkpointing", "System", "Terminal", "Usage", "Task list", "Clock", "Mail"];
+const MODERN_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Profiles", "Network", "Storage", "Angus", "Scheduled tasks", "Checkpointing", "System", "Terminal", "Usage", "Task list", "Clock", "Mail"];
 
 /** Starts Configure and opens the Look and feel section (the theme's). */
 async function desktopPane(page: Page): Promise<{ config: Locator; pane: Locator }> {
@@ -190,11 +190,11 @@ test("in Modern, windows still move, resize, close, iconise and toggle size; men
   const config = titled(page, "icons", /^Configuration$/);
   await expect.poll(() => sections(config), { timeout: 60_000 }).toEqual(MODERN_SECTIONS);
   // Every tile is a piece: an application's section (Clock's) has its sprite drawn into the theme's own piece.
-  // Under Modern each application's piece has a colour of its own (the piece's gradient, not its plain grey), Clock's not CPU load's.
+  // Under Modern each application's piece has a colour of its own (the piece's gradient, not its plain grey), Clock's not Usage's.
   const fill = (svg: string) => [...svg.matchAll(/stop-color="(#[0-9a-f]{6})"/g)].map((m) => m[1]).join();
   await expect.poll(async () => {
-    const [t, cpu] = [await tile(config, "Clock"), await tile(config, "CPU load")];
-    return [/^configure_tile__!clock__[0-9a-f]{8}$/.test(t.name), t.svg.includes("<image href=\"data:"), t.svg.includes("#8895a8"), cpu.name.startsWith("configure_tile__!cpu__") && fill(cpu.svg) !== fill(t.svg)];
+    const [t, cpu] = [await tile(config, "Clock"), await tile(config, "Usage")];
+    return [/^configure_tile__!clock__[0-9a-f]{8}$/.test(t.name), t.svg.includes("<image href=\"data:"), t.svg.includes("#8895a8"), cpu.name.startsWith("configure_tile__!usage__") && fill(cpu.svg) !== fill(t.svg)];
   }).toEqual([true, true, false, true]);
   await item(config, "Windows").dblclick();
   const pane = titled(page, "form", /^Windows configuration$/);

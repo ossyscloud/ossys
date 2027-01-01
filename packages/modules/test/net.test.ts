@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
-import { networkInterfaces } from "node:os";
+import { cpus, networkInterfaces } from "node:os";
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type HelperPairing, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub, type TunnelTunnel, type TunnelTunnels } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type HelperPairing, type HelperUsage, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub, type TunnelTunnel, type TunnelTunnels } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -456,9 +456,10 @@ describe("kept downloads", () => {
 });
 
 const HELPER = new URL("../../../.cache/helper/ossys-helper", import.meta.url).pathname;
+const HELPER_VERSION = readFileSync(new URL("../../../tools/ossys-helper/version", import.meta.url), "utf8").trim();
 describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/ossys-helper/build.sh)", () => {
-  const dir = mkdtempSync("/tmp/ossys-helper-test-"), other = mkdtempSync("/tmp/ossys-helper-test-");
-  afterAll(() => { for (const d of [dir, other]) rmSync(d, { recursive: true }); });
+  const dir = mkdtempSync("/tmp/ossys-helper-test-"), other = mkdtempSync("/tmp/ossys-helper-test-"), third = mkdtempSync("/tmp/ossys-helper-test-");
+  afterAll(() => { for (const d of [dir, other, third]) rmSync(d, { recursive: true }); });
   let running: ReturnType<typeof spawn> | undefined, said = "";
   const type = (line: string) => running!.stdin!.write(`${line}\n`);
   const start = async (port: number, folder = dir) => {
@@ -469,6 +470,61 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
   };
   const stop = async () => { const p = running; running = undefined; if (p) { const gone = new Promise((r) => p.once("exit", r)); p.kill(); await gone; } };
   afterEach(stop);
+
+  it("tells how busy the computer is, to the one program granted it, only with a yes of its own, and says why where it cannot", async () => {
+    const port = await freePort();
+    let open = 0;
+    await boot([], undefined, (r) => ({ ...r.port(), webSocket: (url) => {
+      const ws = new WebSocket(url.replace("7678", String(port)), { headers: { Origin: "https://ossys.test" } } as unknown as string[]);
+      if (url.includes("usage")) { ws.addEventListener("open", () => { open++; }); ws.addEventListener("close", (e) => { if (e.code !== 1006) open--; }); }
+      return ws as unknown as WebSocketLike;
+    } }));
+    let helper!: HelperPairing, usage!: HelperUsage;
+    await kernel!.install({
+      manifest: { title: "Pairer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:helper/pairing@0.3", "ossys:helper/usage@0.3"] },
+      init: async (ctx) => { helper = await ctx.lookup("ossys:helper/pairing@0.3") as never; usage = await ctx.lookup("ossys:helper/usage@0.3") as never; return {}; },
+    });
+    const why = () => usage.latestAsync(true).then((r) => (r.ok ? "a sample" : r.error));
+    const pair = async (job: string) => {
+      expect(await helper.pairForAsync(job)).toMatchObject({ ok: true });
+      const outcome = helper.outcomeAsync();
+      await new Promise((r) => setTimeout(r, 1600));
+      type("yes");
+      expect(await outcome).toEqual({ ok: true, value: undefined });
+    };
+    await start(port, third);
+    expect(await why()).toBe("not-paired");
+    // A yes to another job is none to this one.
+    await pair("network");
+    expect(await why()).toBe("not-paired");
+    await pair("usage");
+    // At once, whether or not there is a sample yet.
+    expect(await why()).toBe("waiting");
+    await expect.poll(why, { timeout: 5000 }).toBe("a sample");
+    const s = await usage.latestAsync(false);
+    if (!s.ok) throw new Error(s.error);
+    expect(s.value).toMatchObject({ threads: cpus().length, memory: expect.any(BigInt), cards: [] });
+    expect(s.value.processor).toBeLessThanOrEqual(100);
+    expect(s.value.used > 0n && s.value.used < s.value.memory).toBe(true);
+    expect(await helper.statusForAsync("usage")).toMatchObject({ paired: true, connected: true, message: `It answered: OSSys Helper ${HELPER_VERSION}.` });
+    expect(open).toBe(1);
+    // Turned off there, and on again; no longer allowed; closed.
+    type('{"do":"turn","job":"usage","on":false}');
+    await expect.poll(why, { timeout: 5000 }).toBe("off");
+    type('{"do":"turn","job":"usage","on":true}');
+    await expect.poll(why, { timeout: 20_000, interval: 250 }).toBe("a sample");
+    const site = /"sites":\[\{"id":"(\w+)"/.exec(said)![1]!;
+    type(JSON.stringify({ do: "allow", site, job: "usage", on: false }));
+    await expect.poll(why, { timeout: 5000 }).toBe("not-allowed");
+    type(JSON.stringify({ do: "allow", site, job: "usage", on: true }));
+    await expect.poll(why, { timeout: 20_000, interval: 250 }).toBe("a sample");
+    // Nobody asks: the connection is closed after ten seconds.
+    expect(open).toBe(1);
+    await expect.poll(() => open, { timeout: 14_000, interval: 250 }).toBe(0);
+    await expect.poll(why, { timeout: 5000 }).toBe("a sample");
+    await stop();
+    await expect.poll(why, { timeout: 5000 }).toBe("away");
+  }, 90_000);
 
   it("is paired at the user's word in its window, tried first, stood in for while it is away and used again when it is back; its port and the home network are kept from programs; forgotten", async () => {
     const port = await freePort();
@@ -491,7 +547,7 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await new Promise((r) => setTimeout(r, 1600));
     type("yes");
     expect(await outcome).toEqual({ ok: true, value: undefined });
-    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: "Using OSSys Helper 0.2.1 on this computer." });
+    expect(await api.statusAsync()).toMatchObject({ transport: "relay", message: `Using OSSys Helper ${HELPER_VERSION} on this computer.` });
     expect(host.logs.join("\n")).not.toMatch(/[\w-]{43}/);
     // (A retry finds the tick as it was left.)
     type('{"do":"tick","job":"network","name":"computer","on":false}');
@@ -549,7 +605,7 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await start(port);
     // Its user's list of allowed addresses: OSSys is told, and with the app away nothing goes by another way, whatever is chosen, until the app
     // says that the list is off.
-    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe("Using OSSys Helper 0.2.1 on this computer.");
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe(`Using OSSys Helper ${HELPER_VERSION} on this computer.`);
     type('{"do":"list-add","job":"network","id":"127.0.0.1"}');
     type('{"do":"only","job":"network","on":true}');
     await expect.poll(() => api.statusAsync().then((x) => x.message)).toContain("allows only the addresses on its list");
@@ -570,7 +626,7 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     await start(port);
     await expect.poll(() => api.statusAsync().then((x) => x.message)).toContain("allows only the addresses on its list.");
     type('{"do":"only","job":"network","on":false}');
-    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe("Using OSSys Helper 0.2.1 on this computer.");
+    await expect.poll(() => api.statusAsync().then((x) => x.message)).toBe(`Using OSSys Helper ${HELPER_VERSION} on this computer.`);
     await stop();
     await expect.poll(() => api.statusAsync().then((x) => x.message)).toMatch(/Using fake-relay/);
     await start(port);

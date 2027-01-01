@@ -194,7 +194,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.65.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.65.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],

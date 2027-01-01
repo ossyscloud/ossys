@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -306,6 +306,7 @@ test("Configure has a Network pane: mode, relay, token, and what carries traffic
 
 test("OSSys Helper is paired from Configure's Network section at the user's word in the app, carries programs' connections after a reload too, and is forgotten", async ({ page }) => {
   const program = new URL("../../.cache/helper/ossys-helper", import.meta.url).pathname;
+  const HELPER_VERSION = readFileSync(new URL("../../tools/ossys-helper/version", import.meta.url), "utf8").trim();
   test.skip(!existsSync(program), "tools/ossys-helper/build.sh has not been run");
   test.setTimeout(180_000);
   // (Its usual port, where OSSys looks for it: one test at a time, over both browsers.)
@@ -339,11 +340,11 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
     app!.stdin!.write("yes\n");
     await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
     await pane.locator('button[data-name="test"]').click();
-    await expect(pane).toContainText("Now: Using OSSys Helper 0.2.1 on this computer.", { timeout: 20_000 });
+    await expect(pane).toContainText(`Now: Using OSSys Helper ${HELPER_VERSION} on this computer.`, { timeout: 20_000 });
     // (What this browser keeps has no token to be read in it.)
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/helper.{0,40}[\w-]{43}/i);
     run = await desk();
-    expect(await run("netstatus")).toContain("Using OSSys Helper 0.2.1 on this computer.");
+    expect(await run("netstatus")).toContain(`Using OSSys Helper ${HELPER_VERSION} on this computer.`);
     // This computer is not reached until it is ticked in the app.
     expect(await run("nc -w 3 127.0.0.1 9 </dev/null; echo status=$?")).toMatch(/status=[1-9]/);
     app!.stdin!.write('{"do":"state"}\n');

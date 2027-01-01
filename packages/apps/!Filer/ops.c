@@ -841,10 +841,12 @@ static void run_python(const char *path) {
 /* An entry a layout stored earlier may hold, read as what stands for it now (BAR_RENAMED in
    packages/abi/src/bar.ts): Apps was one of the Filer's icons until 1 Dec 2026, and Apps, CPU,
    Pager, Storage, Tasks and TaskList moved from the top of /apps into /apps/Utilities on 5 Dec
-   2026. Whenever the layout is written here (set_place, bar_drop), it is written in the new form. */
+   2026, and CPU became Usage on 1 Jan 2027. Whenever the layout is written here (set_place, bar_drop), it is written in
+   the new form. A pin on the pinboard is read so too (pins_parse). */
 static const char *bar_renamed(const char *entry) {
   static const char *const renamed[][2] = {
-    { "/apps/!Filer:Apps", APPS "/Utilities/!Apps" }, { APPS "/!Apps", APPS "/Utilities/!Apps" }, { APPS "/!CPU", APPS "/Utilities/!CPU" },
+    { "/apps/!Filer:Apps", APPS "/Utilities/!Apps" }, { APPS "/!Apps", APPS "/Utilities/!Apps" }, { APPS "/!CPU", APPS "/Utilities/!Usage" },
+    { APPS "/Utilities/!CPU", APPS "/Utilities/!Usage" },
     { APPS "/!Pager", APPS "/Utilities/!Pager" }, { APPS "/!Storage", APPS "/Utilities/!Storage" }, { APPS "/!Tasks", APPS "/Utilities/!Tasks" },
     { APPS "/!TaskList", APPS "/Utilities/!TaskList" },
   };
@@ -2208,7 +2210,8 @@ static int pins_parse(const char *at, struct pin **out) {
       at = json_space(at);
       if (at && *at == ',') at = json_space(at + 1);
     }
-    if (at && *at == '}' && path && !pin_in(*out, n, path)) pin_to(out, &n, (struct pin){ .path = path, .directory = directory, .x = (int)x, .y = (int)y });
+    char *now = path ? (char *)bar_renamed(path) : NULL;
+    if (at && *at == '}' && now && !pin_in(*out, n, now)) pin_to(out, &n, (struct pin){ .path = now, .directory = directory, .x = (int)x, .y = (int)y });
     free(path);
     if (!at || *at != '}') break;
     at = json_space(at + 1);

@@ -3,7 +3,7 @@
 //
 //   node packages/cli/src/freeze-list.ts <program> [--check | --fresh] [--seconds <n>] [--type <lines>] [--keys <keys>] [--rest <ms>] [-- <args>...]
 //
-// <program> is an application in C (packages/apps/!Edit, packages/apps/Utilities/!CPU) or a test program
+// <program> is an application in C (packages/apps/!Edit, packages/apps/Utilities/!Usage) or a test program
 // (programs/posix/freezetest.c). It is compiled as scripts/build-programs.sh compiles it, keeping function names and
 // with no list, then run on OSSys here in Node (the image `pnpm image` built, with the Wimp and a stand-in screen) with
 // OSSYS_FREEZE_RECORD set: the personality rehearses a freeze at each of its waits, down to the C library's freeze

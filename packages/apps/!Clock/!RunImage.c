@@ -7,7 +7,7 @@
    the Services module sets OSSYS_STARTED_AS=applet), it draws the time in an area of
    its own on the bar, and a click there opens the same window in the same process. A double-click
    while a Clock runs hands the request to it (the pseudo-type "clock-window", which every Clock
-   claims, as !CPU does with "cpu-window"): that one opens its window, and no second clock starts.
+   claims, as !Usage does with "usage-window"): that one opens its window, and no second clock starts.
 
    On the bar the clock is digital (the time as text in the bar's font and colours) or analogue (a
    small face drawn in the bar's colours), with or without seconds, in 24 or 12 hours: the stored

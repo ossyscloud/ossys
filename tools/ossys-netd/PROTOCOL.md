@@ -132,7 +132,7 @@ operation before HELLO, which ossys-netd does not have. OSSys sends it to OSSys 
 
 Both have stream number 0. CHALLENGE may come once, within the 5 seconds for HELLO, which follows it. OSSys sends no token
 to a program whose PROOF is wrong. Every job of OSSys Helper's begins so (CHALLENGE, HELLO), whatever its own protocol;
-ERROR before WELCOME is also how it says that the job is off or paused, or that the site may not use it (`denied`).
+ERROR before WELCOME is also how it says that the site may not use the job (`denied`), or that the job is off or the app paused (`off`, since 0.2.3; `denied` before).
 
 Since 0.2.1 OSSys Helper may have a list of allowed addresses. Its WELCOME has `"list": true` or `false`, and as that changes it sends, with stream number 0:
 
@@ -159,6 +159,7 @@ What is not on the list is `denied`, a name in RESOLVE too. While the list is on
 | 11 | too-many (streams) | EMFILE |
 | 12 | address-in-use | EADDRINUSE |
 | 13 | failed (anything else) | EIO |
+| 14 | off (OSSys Helper alone, for the whole connection: the job is turned off, or the app paused) | |
 
 ## Flow control
 

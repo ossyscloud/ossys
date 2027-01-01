@@ -16,8 +16,8 @@ var looks struct {
 	percentage int
 }
 
-// Usage says how busy the computer is. Nothing is measured but when it is called.
-func (s *System) Usage() *helper.Usage {
+// Usage says how busy the computer is, its graphics cards only if they are wanted. Nothing is measured but when it is called.
+func (s *System) Usage(wanted bool) *helper.Usage {
 	l := &looks
 	l.Lock()
 	defer l.Unlock()
@@ -30,10 +30,10 @@ func (s *System) Usage() *helper.Usage {
 		}
 		l.at, l.idle, l.all = time.Now(), idle, all
 	}
-	u := &helper.Usage{CPU: l.percentage, Threads: runtime.NumCPU(), Cards: cards()}
+	u := &helper.Usage{CPU: l.percentage, Threads: runtime.NumCPU(), Cards: []helper.Card{}}
 	u.Memory, u.Used = memory()
-	if u.Cards == nil {
-		u.Cards = []helper.Card{}
+	if wanted {
+		u.Cards = append(u.Cards, cards()...)
 	}
 	return u
 }

@@ -53,12 +53,32 @@ export function line<T>(port: NetPort, url: string, openMs: number, read: (data:
   };
 }
 
-interface Frame { op: number; payload: Uint8Array }
-function framed(data: unknown): Frame {
+/** A frame, as every job of the app's has them (the relay's). */
+export interface Frame { op: number; payload: Uint8Array }
+export function framed(data: unknown): Frame {
   if (!(data instanceof ArrayBuffer) || data.byteLength < 5) throw new Error("not a frame");
   return { op: new Uint8Array(data)[0]!, payload: new Uint8Array(data, 5) };
 }
-const json = (f: Frame) => JSON.parse(text.decode(f.payload)) as Record<string, unknown>;
+export const json = (f: Frame) => JSON.parse(text.decode(f.payload)) as Record<string, unknown>;
+
+/** How every job's connection begins: the app proves that it is the one paired with, is told the token, and says WELCOME: its name. Else why not, with the app's error code (0: it was not the app that refused). */
+export async function enter(l: Line<Frame>, terms: HelperTerms, token: string, version: number): Promise<Result<string, { code: number; why: string }>> {
+  const no = (why: string, code = 0) => err({ code, why });
+  const refused = (f: Frame | null) => (f?.op === OP.ERROR ? no(text.decode(f.payload.subarray(2)).slice(0, 300), f.payload[0]! | (f.payload[1]! << 8)) : no("it did not answer as expected"));
+  if (!(await l.opened)) return no(await terms.absent());
+  const proof = terms.prove();
+  l.ws.send(frame(OP.CHALLENGE, 0, proof.ask));
+  const a = await l.next(ANSWER_MS);
+  if (a?.op !== OP.PROOF) return refused(a);
+  // (Another program that has taken the app's port knows nothing of the pairing: it is sent neither the token nor anything else.)
+  if (!(await proof.check(a.payload))) return no("what answers on this computer is not the OSSys Helper this browser was paired with: pair again");
+  const said = utf8.encode(token), hello = new Uint8Array(1 + said.length);
+  hello[0] = version;
+  hello.set(said, 1);
+  l.ws.send(frame(OP.HELLO, 0, hello));
+  const w = await l.next(ANSWER_MS);
+  return w?.op === OP.WELCOME ? ok(String(json(w).name ?? "OSSys Helper").slice(0, 60)) : refused(w);
+}
 
 // ---- OpenAI's format, and the app's --------------------------------------------------------------------
 
@@ -124,10 +144,10 @@ const reply = (status: number, body: object): HelperReply => {
   return { status, header: () => null, pieces: { read: async () => { const value = left; left = undefined; return value ? { done: false, value } : { done: true }; }, cancel: () => { left = undefined; } } };
 };
 
-/** What of the pairing this needs (net-helper.ts). `told` is given how the last try went: "" for well, or why not. */
-export interface HelperModelsNeeds { url: string; openMs: number; pairing(): Pairing | null; terms(p: Pairing): HelperTerms; told(name: string, problem: string): void }
+/** What of the pairing a job here needs (net-helper.ts). `told` is given how the last try went: "" for well, or why not. */
+export interface HelperNeeds { url: string; openMs: number; pairing(): Pairing | null; terms(p: Pairing): HelperTerms; told(name: string, problem: string): void }
 
-export function models(port: NetPort | undefined, needs: HelperModelsNeeds) {
+export function models(port: NetPort | undefined, needs: HelperNeeds) {
   /** A connection the app has said WELCOME on; or the answer to give instead. */
   const reach = async (caller: Caller): Promise<Result<{ l: Line<Frame>; stop(): void }, HelperReply | ModelFailure>> => {
     const p = needs.pairing();
@@ -138,24 +158,10 @@ export function models(port: NetPort | undefined, needs: HelperModelsNeeds) {
     let left = false, good = false;
     const stop = caller.onInterrupt(() => { left = true; l.ws.close(); });
     try {
-      const terms = needs.terms(p);
-      if (!(await l.opened)) return left ? err("intr") : absent(await terms.absent());
-      const proof = terms.prove();
-      l.ws.send(frame(OP.CHALLENGE, 0, proof.ask));
-      const refused = (f: Frame | null) => absent(f?.op === OP.ERROR ? text.decode(f.payload.subarray(2)).slice(0, 300) : "it did not answer as expected");
-      const a = await l.next(ANSWER_MS);
+      const e = await enter(l, needs.terms(p), p.token, MODELS);
       if (left) return err("intr");
-      if (a?.op !== OP.PROOF) return refused(a);
-      // (Another program that has taken the app's port knows nothing of the pairing: it is sent neither the token nor a question.)
-      if (!(await proof.check(a.payload))) return absent("what answers on this computer is not the OSSys Helper this browser was paired with: pair again");
-      const token = utf8.encode(p.token), hello = new Uint8Array(1 + token.length);
-      hello[0] = MODELS;
-      hello.set(token, 1);
-      l.ws.send(frame(OP.HELLO, 0, hello));
-      const w = await l.next(ANSWER_MS);
-      if (left) return err("intr");
-      if (w?.op !== OP.WELCOME) return refused(w);
-      needs.told(String(json(w).name ?? "OSSys Helper").slice(0, 60), "");
+      if (!e.ok) return absent(e.error.why);
+      needs.told(e.value, "");
       good = true;
       return ok({ l, stop });
     } finally { if (!good) { stop(); l.ws.close(); } }

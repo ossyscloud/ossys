@@ -2,8 +2,9 @@
 
 An app for the user's own computer that does jobs for OSSys, which runs in a browser. The design is
 `docs/adr/0199-ossys-helper-an-app-on-the-users-computer.md`; what users read is `packages/apps/Docs/Helper.html`.
-It has two jobs: **Network**, this computer as OSSys's networking relay, speaking `../ossys-netd/PROTOCOL.md`; and **Models**, language
-models run here by Ollama for Angus and `ask`, speaking `MODELS.md` (`docs/adr/0201-models-on-the-users-computer.md`).
+It has three jobs: **Network**, this computer as OSSys's networking relay, speaking `../ossys-netd/PROTOCOL.md`; **Models**, language
+models run here by Ollama for Angus and `ask`, speaking `MODELS.md` (`docs/adr/0201-models-on-the-users-computer.md`);
+and **Usage**, how busy this computer is, for the icon bar, speaking `USAGE.md` (`docs/adr/0204-how-busy-the-computer-is.md`).
 
 ## Build
 
@@ -24,6 +25,7 @@ libraries `go.sum` pins. No C compiler is used. `go.sh` runs that Go for anythin
 - `internal/models`: the job Models. `pins.go` and `pinned/` say which Ollama and which models, to the byte: to change one, take the release's
   SHA-256, or the manifest from `registry.ollama.ai/v2/library/<name>/manifests/<tag>`, whole, and its hash. `fetch.go`, `unpack.go`,
   `engine.go` (Ollama as a child process; `child_*.go` is how it ends with the app) and `session.go` (the protocol).
+- `internal/usage`: the job Usage. The measuring itself is `internal/system/usage*.go`, which the Models tab shows too.
 - `internal/system`: what is particular to Windows (window, icon, start at sign-in) and to Linux.
 - `internal/ws`: WebSocket framing, a server's half.
 

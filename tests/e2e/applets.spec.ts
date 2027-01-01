@@ -410,11 +410,11 @@ test("the Clipboard applet keeps what was copied, newest first; one chosen from 
   await page.keyboard.press("Escape");
 });
 
-test("the CPU load applet, once on the bar, draws the load; a busy program raises it; a click opens the graph; the span is chosen from the menu and the wheel, on the bar or in the window; Configure... sets its colours", async ({ page }) => {
+test("Usage, once on the bar, draws OSSys's own load with no helper; a busy program raises it; a click opens the graph; the span is chosen from the menu and the wheel, on the bar or in the window; Configure... sets its colours", async ({ page }) => {
   // On the bar by the stored layout, as Configure's Icon bar section (or a drop on the bar while it is edited) leaves it.
-  // (Stored in the form of before 5 Dec 2026, when CPU was at the top of /apps: read as /apps/Utilities/!CPU.)
+  // (Stored in the form of before 5 Dec 2026, when it was CPU, at the top of /apps: read as /apps/Utilities/!Usage.)
   await boot(page, [["iconbar.layout", "/apps/!Filer:Files\n/apps/!Filer:Apps\n/apps/!Terminal\n|\n/apps/!CPU"]]);
-  const cpu = applet(page, "the CPU load");
+  const cpu = applet(page, "the usage graph");
   const load = cpu.locator(".applet-text span");
   await expect(load).toHaveText(/^Load \d+\.\d\d of \d+ CPUs?$/, { timeout: 60_000 });
   const term = await openTerminal(page);
@@ -422,8 +422,8 @@ test("the CPU load applet, once on the bar, draws the load; a busy program raise
   await expect.poll(async () => Number(/Load (\S+)/.exec(await load.textContent() ?? "")?.[1]), { timeout: 30_000 }).toBeGreaterThan(0.6);
   await sh(page, term, "kill %1");
   // Run again by hand (as a double-click does) while it runs on the bar: the running one opens its window.
-  await sh(page, term, "'/apps/Utilities/!CPU/!RunImage'");
-  const graph = titled(page, /^CPU load: the last 30 s$/);
+  await sh(page, term, "'/apps/Utilities/!Usage/!RunImage'");
+  const graph = titled(page, /^Usage: the last 30 s$/);
   await expect(graph).toBeVisible();
   expect(await page.locator("#iconbar .applet").count()).toBe(1);
   await graph.locator(".close").click();
@@ -431,30 +431,30 @@ test("the CPU load applet, once on the bar, draws the load; a busy program raise
   await expect(graph).toBeVisible();
   await press(page, load, "right");
   await choose(page, ["Time span", "1 minute"]);
-  await expect(titled(page, /^CPU load: the last 1 min$/)).toBeVisible();
+  await expect(titled(page, /^Usage: the last 1 min$/)).toBeVisible();
   // The tabs down the window's left: Per task lists each busy task; kept as cpumon.view.
-  const tabs = titled(page, /^CPU load: the last 1 min$/).locator("canvas");
+  const tabs = titled(page, /^Usage: the last 1 min$/).locator("canvas");
   const at = (await tabs.boundingBox())!;
   await page.mouse.click(at.x + 40, at.y + 58);
-  const byTask = titled(page, /^CPU load by task: the last 1 min$/);
+  const byTask = titled(page, /^Usage by task: the last 1 min$/);
   await expect(byTask).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("ossys-options") ?? "")).toContain('["cpumon.view","tasks"]');
   await byTask.screenshot({ path: "test-results/cpu-by-task.png" });
   await page.mouse.click(at.x + 40, at.y + 24);
-  await expect(titled(page, /^CPU load: the last 1 min$/)).toBeVisible();
+  await expect(titled(page, /^Usage: the last 1 min$/)).toBeVisible();
   // The wheel over the applet steps through the spans: away from the user longer, towards shorter.
   const bar = await where(load);
   await page.mouse.move(bar.x + 3, bar.y + 3);
   await page.mouse.wheel(0, -100);
-  await expect(titled(page, /^CPU load: the last 5 min$/)).toBeVisible();
+  await expect(titled(page, /^Usage: the last 5 min$/)).toBeVisible();
   await page.mouse.wheel(0, 200);
-  await expect(titled(page, /^CPU load: the last 30 s$/)).toBeVisible();
+  await expect(titled(page, /^Usage: the last 30 s$/)).toBeVisible();
   // And over the window.
-  const plot = (await titled(page, /^CPU load: the last 30 s$/).locator("canvas").boundingBox())!;
+  const plot = (await titled(page, /^Usage: the last 30 s$/).locator("canvas").boundingBox())!;
   await page.mouse.move(plot.x + plot.width / 2, plot.y + plot.height / 2);
   await page.mouse.wheel(0, 100);
-  await expect(titled(page, /^CPU load: the last 10 s$/)).toBeVisible();
-  // Configure... opens Configure's CPU load section alone; its colours are seen as they are chosen.
+  await expect(titled(page, /^Usage: the last 10 s$/)).toBeVisible();
+  // Configure... opens Configure's Usage section alone; its colours are seen as they are chosen.
   /** Pixels inside the bar's well that are exactly this colour. */
   const count = (rgb: number[]) => cpu.locator("canvas").evaluate((c: HTMLCanvasElement, rgb) => {
     const gh = Math.min(c.height - 12, 40), gy = Math.floor((c.height - gh) / 2);
@@ -466,7 +466,7 @@ test("the CPU load applet, once on the bar, draws the load; a busy program raise
   await expect.poll(() => count([0, 0, 0])).toBeGreaterThan(0);
   await press(page, load, "right");
   await choose(page, ["Configure..."]);
-  const pane = titled(page, /^CPU load configuration$/);
+  const pane = titled(page, /^Usage configuration$/);
   await expect(pane).toBeVisible({ timeout: 30_000 });
   await pickFrom(pane.locator('select[data-name="cpumon.background"]'), "White");
   await expect.poll(() => count([255, 255, 255]), { timeout: 10_000 }).toBeGreaterThan(0);

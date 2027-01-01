@@ -6,10 +6,12 @@
 // cannot be read out. Not among the stored options, where the relay's token is: those are kept in /home, so they would
 // take it to other browsers and computers, where it is no use, and any program may read them.
 //
-// A pairing covers the jobs the user said yes to, each by itself: "network" (ADR 0199) and "models" (net-helper-models.ts, ADR 0201).
+// A pairing covers the jobs the user said yes to, each by itself: "network" (ADR 0199), "models" (net-helper-models.ts, ADR 0201) and
+// "usage" (net-helper-usage.ts, ADR 0204).
 import { err, ok, type Caller, type HelperState, type Result } from "@ossys/abi";
 import type { NetPort, WebSocketLike } from "@ossys/kernel";
-import { line, models, MODELS, type Line } from "./net-helper-models.ts";
+import { line, models, MODELS, type HelperNeeds, type Line } from "./net-helper-models.ts";
+import { usage, USAGE } from "./net-helper-usage.ts";
 import type { HelperTerms, RelayConfig } from "./net-relay.ts";
 
 /** Where the app listens (its fixed port, on this computer alone). */
@@ -18,7 +20,7 @@ const AT = `ws://127.0.0.1:${HELPER_PORT}`;
 export const HELPER_DB = "ossys-helper";
 /** The versions of the pairing's words, and of the app's Network job, spoken here. */
 const PAIRING = 1, NETWORK = 1;
-const JOBS: Record<string, number> = { network: NETWORK, models: MODELS };
+const JOBS: Record<string, number> = { network: NETWORK, models: MODELS, usage: USAGE };
 /** How long the app has to answer, once connected; and how long the browser's own question may stand first. */
 const ANSWER_MS = 5000, ASKED_MS = 120_000;
 
@@ -119,8 +121,10 @@ export interface HelperNet {
 
 export function control(net: HelperNet, port: NetPort | undefined, log: (m: string) => void, product: string, store: PairingStore = browserPairing) {
   let kept: Pairing | null = null, trouble = "";
-  /** How the last use of the app's models went. */
-  let used = { name: "", problem: "" };
+  /** How the last use of each job but the network's went. */
+  let used: Record<string, { name: string; problem: string }> = {};
+  const needs = (job: string, path: string): HelperNeeds => ({ url: `${AT}${path}`, openMs: ASKED_MS, pairing: () => kept, terms, told: (name, problem) => { used[job] = { name, problem }; } });
+  const busy = usage(port, needs("usage", `/ossys-usage/${USAGE}`));
   let asking: { ws: WebSocketLike; number: string; answer: Promise<Result<void, string>> } | null = null;
   /** The app's word on its list, kept with the pairing: it holds while the app is away, and after OSSys has been closed. */
   const listed = (p: Pairing) => (on: boolean) => {
@@ -131,7 +135,8 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
   };
   const use = (p: Pairing | null) => {
     kept = p;
-    used = { name: "", problem: "" };
+    used = {};
+    busy.reset();
     net.useHelper(p?.token && p.jobs.includes("network") ? helperRelay(p, listed(p)) : null);
     net.listed = !!p?.listed;
   };
@@ -167,11 +172,14 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
     status(job = "network"): HelperState {
       const h = net.helper, paired = !!kept?.jobs.includes(job), number = asking?.number ?? "";
       if (trouble || !paired) return { paired: !!trouble, connected: false, number, message: trouble && net.listed ? trouble + LISTED : trouble };
-      if (job !== "models") return { paired, connected: !!h?.ready, number, message: messageOf(h) + (net.listed ? LISTED : "") };
-      return { paired, connected: !!used.name, number, message: used.name ? `It answered: ${used.name}.` : used.problem ? `Not there at the last try: ${used.problem}.` : "Not tried yet." };
+      if (job === "network") return { paired, connected: !!h?.ready, number, message: messageOf(h) + (net.listed ? LISTED : "") };
+      const last = used[job];
+      return { paired, connected: !!last?.name, number, message: last?.name ? `It answered: ${last.name}.` : last?.problem ? `Not there at the last try: ${last.problem}.` : "Not tried yet." };
     },
     /** The app's models, for net-model.ts. */
-    models: models(port, { url: `${AT}/ossys-models/${MODELS}`, openMs: ASKED_MS, pairing: () => kept, terms, told: (name, problem) => { used = { name, problem }; } }),
+    models: models(port, needs("models", `/ossys-models/${MODELS}`)),
+    /** How busy the computer is, for ossys:helper/usage. */
+    usage: busy,
     async pair(caller: Caller, job = "network"): Promise<Result<string, string>> {
       if (!Object.hasOwn(JOBS, job)) return err("OSSys Helper has no such job.");
       asking?.ws.close();

@@ -58,8 +58,8 @@ type System interface {
 	Store() (string, error)   // where large things go: the user's own, and never one that is copied to other computers
 	LoginStart() (bool, bool) // whether the app can be started when the user signs in to the computer, and whether it is
 	SetLoginStart(bool) error
-	Asked() // a site asks to pair: the window is to be seen, without taking what the user is typing
-	Usage() *Usage
+	Asked()                  // a site asks to pair: the window is to be seen, without taking what the user is typing
+	Usage(cards bool) *Usage // how busy the computer is now, with its graphics cards or without
 }
 
 // The operations every job's protocol begins with, and its error (PROTOCOL.md, "Frames" and "Proof").
@@ -70,6 +70,7 @@ const (
 	codeInvalid          = 8
 	codeAuth             = 9
 	codeUnsupported      = 10
+	codeOff              = 14 // the job is off, or the app paused
 )
 
 // ErrorPayload is an ERROR's payload.
@@ -151,12 +152,12 @@ func (a *App) set(j Job) {
 }
 
 // cut ends the connections `which` picks, saying why. Called with the lock.
-func (a *App) cut(why string, which func(*live) bool) {
+func (a *App) cut(code int, why string, which func(*live) bool) {
 	for l := range a.live {
 		if which(l) {
 			delete(a.live, l)
 			go func() {
-				l.c.Send(ws.Binary, append([]byte{OpError, 0, 0, 0, 0}, ErrorPayload(codeDenied, why)...))
+				l.c.Send(ws.Binary, append([]byte{OpError, 0, 0, 0, 0}, ErrorPayload(code, why)...))
 				l.c.Close(1008, why)
 			}()
 		}
@@ -175,7 +176,7 @@ func (a *App) Turn(name string, on bool) error {
 	k.On = on
 	a.kept.Jobs[name] = k
 	if !on {
-		a.cut(j.Title()+" was turned off in "+Name, func(l *live) bool { return l.job == name })
+		a.cut(codeOff, j.Title()+" was turned off in "+Name, func(l *live) bool { return l.job == name })
 	}
 	a.set(j)
 	return a.keep()
@@ -251,7 +252,7 @@ func (a *App) Pause(on bool) {
 	defer a.mu.Unlock()
 	a.paused = on
 	if on {
-		a.cut(Name+" was paused", func(*live) bool { return true })
+		a.cut(codeOff, Name+" was paused", func(*live) bool { return true })
 	}
 	for _, j := range a.jobs {
 		a.set(j)
@@ -272,7 +273,7 @@ func (a *App) Remove(id string) error {
 	for i, s := range a.kept.Sites {
 		if s.ID == id {
 			a.kept.Sites = append(a.kept.Sites[:i:i], a.kept.Sites[i+1:]...)
-			a.cut("this site was removed in "+Name, func(l *live) bool { return l.site == id })
+			a.cut(codeDenied, "this site was removed in "+Name, func(l *live) bool { return l.site == id })
 			return a.keep()
 		}
 	}
@@ -296,7 +297,7 @@ func (a *App) Allow(id, job string, on bool) error {
 	if on {
 		jobs = append(jobs, job)
 	} else {
-		a.cut("this site may no longer use "+a.job(job).Title(), func(l *live) bool { return l.site == id && l.job == job })
+		a.cut(codeDenied, "this site may no longer use "+a.job(job).Title(), func(l *live) bool { return l.site == id && l.job == job })
 	}
 	s.Jobs = jobs
 	return a.keep()
