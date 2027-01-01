@@ -269,6 +269,9 @@ while True:
   await page.keyboard.press("Enter");
   const win = page.locator('.window[data-kind="canvas"]');
   await expect(win.locator(".direct")).toBeVisible({ timeout: 60_000 });
+  // (No scroll bar of the desktop's, as it has nothing to scroll: the picture has the whole width.)
+  await expect(win.locator(".vbar")).toBeHidden();
+  expect(await win.locator("canvas").evaluate((c: HTMLElement) => c.offsetWidth)).toBeGreaterThan(await win.evaluate((w) => w.clientWidth) - 4);
   const said = async () => (await win.locator(".titlebar .title").textContent())!.split(" ").map(Number) as [far: number, presses: number, y: number];
   /** What it says once it has said the same for a while. */
   const rest = async () => { for (let was = await said(); ;) { await page.waitForTimeout(500); const now = await said(); if (`${now}` === `${was}`) return now; was = now; } };

@@ -767,6 +767,9 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] #iconbar > * { flex-shrink: 0; }
 /* Bars: the one along the bottom only when there is something to it, and to the corner the resize icon had. */
 #desktop[data-small] .window.barred.no-hbar > .hbar { display: none; }
+/* (A drawn window filling the room is always as large as its picture, unless it has a work area: nothing for a bar to do. Left
+   out whatever the sizes are at the moment, so that none comes and goes, its program told of each width, as the keyboard does.) */
+#desktop[data-small] .window.barred[data-kind="canvas"]:not(.extent, .fixed, [data-transient]) > .scroll { display: none; }
 #desktop[data-small] .window.barred > .hbar { grid-column: 1 / 3; }
 #desktop[data-small] .window.barred > .vbar { margin-bottom: 0; }
 /* A finger scrolls a viewer, wherever it begins. */
