@@ -72,6 +72,8 @@ you, even if it is paired for the network already.</li>
 </ol>
 <p>The first answer takes longer, as the model is read from the disc: up to some minutes for the largest. Angus says what is
 being done meanwhile. The model then stays in memory for fifteen minutes after the last question; <b>Free the memory</b> ends that at once. The tab shows how much of it is on the graphics card and how fast it wrote.</p>
+<p>An answer has two stages. In <b>prefill</b> the model processes the whole conversation, which keeps the graphics card busy and takes longer as the conversation grows. In <b>decode</b> it writes, a word or
+so at a time: its thinking first, if it thinks, and then the answer. Where part of the model is in main memory the processor does much of that, and the card is less busy.</p>
 <p>If the tab says that the graphics card had no room for part of a model, answers are slow. Close programs that use the card, such as games
 and other browsers, press <b>Free the memory</b> and ask again, or choose a smaller model. The two largest are made to lie mostly in main memory, and do not say this.</p>
 <p><b>Context size</b>, under each model you have, is how much it can hold at once: the conversation, the files you show it and its thinking. One answer may take half of it, so if a

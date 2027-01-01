@@ -224,7 +224,7 @@ p = a.Provider(asker, asker.status()); p.tell = print
 r = a.converse(p, [{"role": "user", "text": "What is there?", "files": [{"path": "/home/p.png", "pictures": [{"data": "/9j/", "width": 9, "height": 9}]}]}], lambda t: None, stop, Acts())
 print(json.dumps([r["text"], r["end"], r["used"]]))
 ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small:4b): what you write and show does not leave it.", " to OSSys Helper on this computer None True",
-      'look {"at":"x"}', "to OSSys Helper on this computer", "Loading the model into memory. This can take some minutes...", "Thinking...", '["Let me look.\\n\\nIt is blue.", "stop", 24]', '["", "failed", 0, 0, "That is too long for this model."]', ""].join("\n"));
+      'look {"at":"x"}', "to OSSys Helper on this computer", "Loading the model into memory. This can take some minutes...", "Thinking (decode)...", '["Let me look.\\n\\nIt is blue.", "stop", 24]', '["", "failed", 0, 0, "That is too long for this model."]', ""].join("\n"));
     const [first, second] = app.asked as { messages: Record<string, unknown>[]; tools: unknown[]; model: string }[];
     expect(first).toMatchObject({ model: "small:4b", tools: [{ name: "look", description: "Looks", parameters: { type: "object" } }] });
     expect(first!.messages.at(-1)).toMatchObject({ role: "user", pictures: ["/9j/"] });

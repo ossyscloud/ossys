@@ -161,7 +161,7 @@ class Talk(Angus):
                 self.say(words if words.startswith("    ") else f"- {words}")
             else:
                 self.screen.draw(self.dress(words))
-        coming, status = "" if whole else a.show(work.text[self.seen:]), "" if whole else f"{work.note or work.working() or 'Answering...'}  Ctrl-C stops"
+        coming, status = "" if whole else a.show(work.text[self.seen:]), "" if whole else f"{work.note or work.working() or ('Writing the answer (decode)...' if getattr(work.model, 'free', False) else 'Answering...')}  Ctrl-C stops"
         if (coming, status) != (self.screen.coming, self.screen.status):
             self.screen.coming, self.screen.status = coming, status
             self.screen.draw()

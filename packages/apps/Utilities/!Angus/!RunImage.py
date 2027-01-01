@@ -185,7 +185,7 @@ class Main(Window):
         if not work or work.talk is not self.app.talk or isinstance(work, Test):
             return ""
         t = int(time.monotonic() - work.begun)
-        doing = ("Waiting for your answer" if work.waiting else work.note or work.working() or ("Writing" if work.text else "Working")).rstrip(".")
+        doing = ("Waiting for your answer" if work.waiting else work.note or work.working() or (("Writing the answer (decode)" if getattr(work.model, "free", False) else "Writing") if work.text else "Working")).rstrip(".")
         return f"{TURNS[t % len(TURNS)]} {doing}... {f'{t // 60} min {t % 60} s' if t >= 60 else f'{t} s'}"
 
     def yeses(self):
