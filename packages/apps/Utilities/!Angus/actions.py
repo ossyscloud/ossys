@@ -47,6 +47,7 @@ FILES_MOST = 5              # files with one message
 ACTIONS_MOST = 30           # actions in one answer, and again each time the user says that it may go on
 PLANNING_MOST = 40          # calls that only make or mark a plan: after these, each counts as an action
 NOT_ONE = "Angus has no such action."
+ASKED_MOST = 4000        # characters shown of what a model asked for
 
 
 class Refused(Exception):
@@ -793,14 +794,15 @@ class Actions:
 
     def do(self, name, given):
         """Does what a model asked for, or does not: (what it is told, whether that is a refusal). Never raises. `given`: its arguments, as JSON text."""
-        self.pictures = []
+        self.pictures, act = [], True
         name, given = str(name), str(given)
         if name in PLANS and self.planned < PLANNING_MOST and not self.stopped() and not self.over():
             self.planned += 1
             return self.planning(name, given)
-        asked, wrote = f"{a.one_line(clean(name), 60)} {a.one_line(json.dumps(clean(given), ensure_ascii=False)[1:-1], 300)}", "refused"
+        asked, wrote = f"{a.one_line(clean(name), 60)} {a.one_line(json.dumps(clean(given), ensure_ascii=False)[1:-1], ASKED_MOST)}", "refused"
+        brief = f"{a.one_line(clean(name), 60)} {a.one_line(json.dumps(clean(given), ensure_ascii=False)[1:-1], 300)}"
         # (What a file is to hold is in the conversation, and not in the record.)
-        noted = f"{name}, {len(given):,} characters" if name in WRITES else asked
+        noted = f"{name}, {len(given):,} characters" if name in WRITES else brief
         if name == "read_page":
             noted = f"read_page {a.one_line(clean(given), 1100)}"
         try:
@@ -815,7 +817,7 @@ class Actions:
             self.spend(name, args)
             act = getattr(self, name) if name in self.MAY else None
             if act is None:
-                raise Refused(NOT_ONE)
+                raise Refused(NOT_ONE if name in WORDS else f"Angus does not know how to do the action '{a.one_line(clean(name), 60)}', which the model asked for.")
             if not isinstance(args, dict) or len(given) > 20_000:
                 raise Refused("What the model asked for could not be read.")
             if name in WRITES and isinstance(args.get("path"), str):
@@ -881,9 +883,10 @@ class Actions:
         except Refused:
             pass
         # (Some of an arrangement may have been done before it failed: that too can be undone.)
-        self.done.append({"line": f"Not done: {self.words(name)}. {why}", "asked": asked, "sent": why, **({"undo": True} if self.before and name in ARRANGES else {})})
+        self.done.append({"line": f"Not done: {'' if act is None and name not in WORDS else self.words(name) + '. '}{why}", "asked": asked, "sent": why, **({"undo": True} if self.before and name in ARRANGES else {})})
         self.acted(why)
-        return why.replace("You said no", "The user said no"), True
+        # (The model is told what there is, so that it may ask again in those words.)
+        return why.replace("You said no", "The user said no") + (f" The actions are: {', '.join(t[0] for t in self.tools())}." if act is None else ""), True
 
     def together(self, calls):
         """What the model asked for in one go, [(name, its arguments as JSON text)]: those of it that are plain changes the user would be asked about one by
@@ -1045,7 +1048,7 @@ class Actions:
     @staticmethod
     def only(args, *names):
         if set(args) - set(names):
-            raise Refused("What the model asked for has something in it that this action does not take.")
+            raise Refused(f"What the model asked for has something in it that this action does not take: {a.one_line(clean(', '.join(map(str, sorted(set(args) - set(names))))), 100)}.")
 
     def keyboard(self, opened=False):
         """Raises Refused unless the keyboard is in Angus's own window and nothing is being written there: what takes the
@@ -1240,8 +1243,13 @@ class Actions:
         return self.changing(path, old, mode, changes.Text(old), new, whole=True)
 
     def edit_file(self, args):
-        self.only(args, "path", "find", "replace")
+        self.only(args, *(("path", "hunks") if "hunks" in args else ("path", "find", "replace")))      # (`hunks`: of a patch, by meant.py)
         path, find, new = args.get("path"), args.get("find"), args.get("replace")
+        hunks = args.get("hunks")
+        if hunks is not None:
+            if not (isinstance(hunks, list) and hunks and all(isinstance(h, list) and len(h) == 3 and isinstance(h[0], str) and all(isinstance(x, list) and all(isinstance(s, str) for s in x) for x in h[1:]) for h in hunks)):
+                raise Refused("The model did not say what is to be changed.")
+            find = new = "x"
         if not isinstance(find, str) or not isinstance(new, str):
             raise Refused("The model did not say what is to be changed.")
         old, mode = changes.target(path)
@@ -1254,6 +1262,12 @@ class Actions:
         # (Whether some words are in a file is something of what is in it: only of one the model has been given, or might be unasked.)
         if path not in self.seen and (secret(path) or not self.readable(path)) and not self.session.theirs(path, self.to):
             raise Refused("Angus has not read this file. It has to be read first, or words added at its end." if not secret(path) else f"Angus cannot read this file: {secret(path)}. It can add words at its end.")
+        if hunks is not None:
+            import meant
+            after = meant.patched(text.text, hunks)
+            if after is None:
+                raise Refused("The lines to be changed are not in the file.")
+            return self.changing(path, old, mode, text, after)
         if text.text.count(find) != 1:
             raise Refused("The words to be changed are not in the file." if find not in text.text else "The words to be changed are in the file more than once.")
         return self.changing(path, old, mode, text, text.text.replace(find, new))

@@ -25,6 +25,7 @@ import time
 import unicodedata
 import urllib.parse
 
+import meant
 import plan
 from ossys import localmodel
 
@@ -567,12 +568,13 @@ def events(read, stop):
 
 
 def whole(calls):
-    """The calls of an answer as (id, name, arguments' text), 64 at most, fit to be sent back: each with an id of its own and a name of plain letters."""
+    """The calls of an answer as (id, name, arguments' text), 64 at most, fit to be sent back: each with an id of its own, a name of plain letters, and in Angus's own words where
+    it is known what was meant (meant.py; a patch of several files is a call for each)."""
     out, seen = [], set()
-    for i, name, given in list(calls)[:64]:
+    for i, name, given in [(i if n == 0 else None, *one) for i, name, given in list(calls)[:64] for n, one in enumerate(meant.meant(name, given))][:64]:
         i = i if isinstance(i, str) and re.fullmatch(r"[\w.:-]{1,200}", i, re.A) and i not in seen else "call_" + secrets.token_hex(8)
         seen.add(i)
-        out.append((i, name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) else "unknown", given))
+        out.append((i, re.sub(r"[^A-Za-z0-9_-]+", "_", name if isinstance(name, str) else "")[:64] or "unknown", given))
     return out
 
 
