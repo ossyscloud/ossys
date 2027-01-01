@@ -1737,12 +1737,12 @@ describe("Wimp", () => {
   it("gives programs Configure's tick for the browser's video decoder, on unless turned off, and leaves a value of the user's alone", async () => {
     const vars = await client.lookupAsync<SystemEnv>("ossys:system/env@1");
     const after = async (tick: string) => { await wimp.setOptionAsync("video.browser-decoder", tick); return vars.getAsync("OSSYS_WEBCODECS"); };
-    expect(await vars.getAsync("OSSYS_WEBCODECS")).toBe("auto");
+    expect([await vars.getAsync("OSSYS_WEBCODECS"), await vars.getAsync("OSSYS_WEBCODECS_PAGES")]).toEqual(["auto", "auto"]);
     expect(await after("off")).toBeUndefined();
     expect(await after("on")).toBe("auto");
     await vars.setAsync("OSSYS_WEBCODECS", "0");
     expect([await after("on"), await after("off")]).toEqual(["0", "0"]);
-    // Whether the browser shows web pages' video itself: off unless turned on, and only with the browser's decoder.
+    // Whether the browser shows web pages' video itself: on unless turned off, and only with the browser's decoder.
     const pages = async (tick: string, decoder: string) => { await wimp.setOptionAsync("video.pages-direct", tick); await after(decoder); return vars.getAsync("OSSYS_WEBCODECS_PAGES"); };
     expect(await vars.getAsync("OSSYS_WEBCODECS_PAGES")).toBeUndefined();
     expect([await pages("on", "on"), await pages("on", "off"), await pages("on", "on"), await pages("off", "on")]).toEqual(["auto", undefined, "auto", undefined]);

@@ -17,7 +17,7 @@
     ["heading", "", "Video", "", null],
     ["tick", "video.browser-decoder", "Decode video with the browser's decoder", "on", null],
     ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder does the rest, or takes over if it fails. Untick it to have OSSys's own always. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
-    ["tick", "video.pages-direct", "Let the browser show web pages' video itself (on trial)", "off", null],
+    ["tick", "video.pages-direct", "Let the browser show web pages' video itself", "on", null],
     ["label", "", "A video in a web page then goes from the browser's decoder to the screen without passing through OSSys, which costs much less, most of all on a dense screen. Where a page does something to a video that this cannot show, it is shown as before. It needs the browser's decoder, above. Applies to programs started after the change.", "", null],
     ["heading", "", "Graphics card", "", null],
     ["tick", "compute.graphics-card", "Let programs use the graphics card for computing", "off", null],

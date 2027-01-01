@@ -1497,7 +1497,7 @@ test("a session chosen as the start's is resumed without the chooser, kept after
     await page.reload();
     await expect(chooser.locator(".list li")).toHaveCount(1, { timeout: 60_000 });
     await expect(chooser.locator(".error")).toHaveText("The session 'Gone', which the start resumes, was not resumed: it is no longer kept.");
-    await expect(chooser.locator(".list li .about")).toHaveText(new RegExp(`^Suspended \\S+ \\d+ Dec \\d\\d:\\d\\d, ${sizeText(keptBytes(dropbox, "Mine"))}\\.$`));
+    await expect(chooser.locator(".list li .about")).toHaveText(new RegExp(`^Suspended \\S+ \\d+ \\w+ \\d\\d:\\d\\d, ${sizeText(keptBytes(dropbox, "Mine"))}\\.$`));
   } finally {
     server.close();
   }

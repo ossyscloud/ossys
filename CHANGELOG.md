@@ -10,7 +10,7 @@ Not yet released. This section is not shown on the public page.
 
 - OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
 - Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus.
-- Models inside OSSys read a text about three to four times as fast on AMD graphics cards. `ask --compare` measures several ways of reading on yours, as a table to copy.
+- Models inside OSSys read a text about three to four times as fast on AMD graphics cards, and two and a half times or more on NVIDIA ones. `ask --compare` measures several ways of reading on yours, as a table to copy.
 - Models inside OSSys write faster on every graphics card. `ask --times` shows where the time goes, as a table to copy.
 - On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
 - Programs read large files about one and a half times as fast, so large models load sooner.
@@ -36,7 +36,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
-- On trial: the browser can show web pages' video itself, which takes much less of the processor, most of all on a dense screen. Turn it on in Configure ▸ System, under Video; WebDog uses it from its next start.
+- Video in web pages plays more smoothly in WebDog, and takes much less of the processor, most of all on a dense screen: the browser shows it itself. If a video looks wrong, untick "Let the browser show web pages' video itself" in Configure ▸ System, under Video, and start WebDog again.
+- WebDog tells a page when its window changes size, so what a page sizes by script, such as YouTube's video, follows the window.
 - WebDog: half-clear bars no longer grow darker as a page is redrawn.
 - WebDog: pages with an empty style element no longer lose the scripts after it.
 - Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).

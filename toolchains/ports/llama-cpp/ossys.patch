@@ -755,7 +755,7 @@ OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
 +}
 +// (Only where it was measured: ADR 0202. `ask --compare` measures.)
 +inline int ggml_webgpu_way_for(const std::string & vendor) {
-+    return ggml_webgpu_way_chosen() >= 0 ? ggml_webgpu_way_chosen() : vendor == "amd" ? 6 : 0;
++    return ggml_webgpu_way_chosen() >= 0 ? ggml_webgpu_way_chosen() : vendor == "amd" ? 6 : vendor == "nvidia" ? 3 : 0;
 +}
 +
  // Same hash combine function as in boost
