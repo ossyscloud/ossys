@@ -261,7 +261,7 @@ def hold(starter, args, lent, env, cannot, apart=False):
     return child.wait, end, r, errors if apart else None
 
 
-TRY_SECONDS = (180, 60)     # a program may take to be built, and to run
+TRY_SECONDS = (180, 30)     # a program may take to be built, and to run
 
 
 def tried(files, build, run, given, stopped, begun):

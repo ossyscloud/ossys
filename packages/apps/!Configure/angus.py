@@ -31,7 +31,7 @@ RIGHTS = [
     ("ask-close", "Close a window", "Work not saved in it may be lost. A yes is for that program's windows."),
     "Files",
     ("ask-read", "Read files and folders you did not show it", "A yes is for that folder and those in it, never for keys. With Don't ask, a text that misleads the model could have any other file of yours sent to the company."),
-    ("ask-write", "Make or change a plain text file (txt, md, csv, log)", "A yes is for that one file. The old one is kept for 30 days. With Don't ask, files may change without your knowing until you look."),
+    ("ask-write", "Make or change a file: text, or a program's source", "A yes is for that one file, and a program is asked about each time. With Don't ask, files, programs among them, may change without your knowing until you look. The old one is kept for 30 days."),
     "The web",
     ("ask-pages", "Read a web page", "A yes is for 20 pages of that site. With Don't ask, a text that misleads the model could have what it has read sent to any site, inside an address."),
     ("ask-open-addresses", "Open a web address in your browser", "It opens with your sign-ins, and an address can carry your words. A yes is for 20 pages of that site."),
@@ -128,7 +128,7 @@ class Form:
         out = lines("heading", ["When Angus is about to do one of these things, does OSSys ask you first?",
                                 "Ask once: your first yes counts until Angus quits or you log out. The question says for what.",
                                 "The model inside OSSys can do these and nothing else, five in one answer at most. The choices are the same ones an online model goes by." if inside else
-                                "Always asked: a command that may change files or is not confined, and a file that something may run later."])
+                                "Always asked: a command that may change files or is not confined, and a file that runs by itself (set-up files, applications, git's, the clock's)."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
         for row in INSIDE_RIGHTS if inside else RIGHTS:

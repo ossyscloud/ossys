@@ -1,7 +1,7 @@
 """What Angus changes, once the user has said so, and how it is put back (ADR 0171): files, and a few settings.
 
   target       whether a file may be made or changed at all, and what is there now
-  later        what may run a file, or act by it, afterwards: such a change is asked about whatever the user chose
+  later        what may run a file, or act by it, afterwards: such a change is asked about whatever the user chose, but for a program's own file where the user chose never to be asked
   difference   the whole difference, a line each, as the page's question shows it; refused if nobody could judge it
   put          writes a file so that a write that fails leaves the old one whole
   Kept         the old contents, in HOME/kept, 30 days and 100 MB of them at most; `put_back`

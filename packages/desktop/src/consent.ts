@@ -193,8 +193,8 @@ const SHEET = `
 header { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; background: #b00020; color: #fff; font-weight: 600; font-size: 13px; }
 header span { flex: 1; overflow-wrap: anywhere; }
 header button { flex: none; width: 32px; height: 32px; border: 0; background: none; color: inherit; font: 20px/1 system-ui, sans-serif; cursor: pointer; }
-.body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 4px; }
-h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
+.body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 6px; }
+h2 { flex: 1 1 200px; margin: 0; font-size: 17px; line-height: 1.3; }
 .label { font-size: 12px; color: #444; }
 .value { margin: 1px 0 10px; padding: 6px 8px; border: 1px solid #999; border-radius: 3px; background: #f3f3f3; font: 14px/1.4 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; direction: ltr; user-select: text; }
 .line { padding: 0 2px 0 1.5ch; text-indent: -1.5ch; min-height: 1.4em; }
@@ -210,12 +210,12 @@ fieldset.out > :not(.pick) { opacity: .45; }
 .code { background: #ffd54a; border-radius: 2px; }
 .note { margin: 0 0 10px; white-space: pre-line; }
 .warn { font-weight: 600; color: #b00020; }
-.more { flex: 1 1 100%; font-size: 13px; color: #444; text-align: right; }
+.more { flex: 1 1 100%; margin-top: -4px; font-size: 13px; color: #444; text-align: right; }
 .more[hidden] { display: none; }
-footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 10px 16px 14px; }
-footer button { min-width: 96px; min-height: 40px; padding: 4px 16px; border: 1px solid #333; border-radius: 4px; background: #eee; color: #000; font: inherit; cursor: pointer; }
-footer .no { background: #fff; border-width: 2px; font-weight: 600; }
-footer .yes[aria-disabled="true"] { opacity: .5; }
+.ask { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #999; }
+.ask button { min-width: 96px; min-height: 40px; padding: 4px 16px; border: 1px solid #333; border-radius: 4px; background: #eee; color: #000; font: inherit; cursor: pointer; }
+.ask .no { background: #fff; border-width: 2px; font-weight: 600; }
+.ask .yes[aria-disabled="true"] { opacity: .5; }
 button:focus-visible { outline: 3px solid #1f5fbf; outline-offset: 2px; }
 header button:focus-visible { outline-color: #fff; outline-offset: -4px; }
 `;
@@ -259,7 +259,7 @@ export class Consent {
 
     const cross = element("button", "", { type: "button", "aria-label": "No" }, "\u00d7");
     const no = element("button", "no", { type: "button" }, "No"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, "Yes");
-    const body = element("div", "body", { tabindex: "0" }, element("h2", "", {}, words.ask));
+    const body = element("div", "body", { tabindex: "0" });
     const draw = (into: HTMLElement, words: Words, details: Record<string, string>) => { for (const [name, label] of words.details) {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
@@ -304,19 +304,22 @@ export class Consent {
     }
     const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
     if (note) body.append(element("p", "note", {}, note));
-    if (lasts) body.append(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
-    // A change, a command, a window's text, an address to be read or what else a yes covers is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
-    const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !several && !details.change && !details.command && !details.run && !details.printed && !details.text && !lasts && !q.pictures && q.kind !== "read-page";
+    // (First, where it is seen without scrolling.)
+    if (lasts) body.prepend(element("p", "lasts", {}, shown(lasts).map((p) => p.text).join("")));
+    // A command, a window's text or an address to be read is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen. So is a change to a file
+    // that runs by itself. Any other change can be put back, and is not held up (the owner, 1 Jan 2027): that there is more is said beside Yes.
+    const heldUp = !several && (!!details.command || !!details.text || !!q.pictures || q.kind === "read-page" || (!!details.change && !["no", "script", "other"].includes(details.later!)));
+    const rest = element("div", "more", { hidden: "" }, heldUp ? "Scroll down to see all of it, then answer." : "There is more below.");
+    let live = Infinity, seen = !heldUp, ended = false;
     const none = () => ticks.length > 0 && !ticks.some((t) => t.checked);
     const look = () => {
-      if (!seen && drawn && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
-      rest.hidden = seen;
+      if (drawn && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = ended = true;
+      rest.hidden = ended;
       yes.setAttribute("aria-disabled", String(!seen || none() || performance.now() < live));
     };
     body.addEventListener("scroll", look);
     // (The asker by the kernel's name for it, as a window's mark says it.)
-    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), body, element("footer", "", {}, rest, no, yes)));
+    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), element("div", "ask", {}, element("h2", "", {}, words.ask), no, yes, rest), body));
 
     const end = (said: boolean) => { const { id } = q; const chosen = several ? ticks.map((t) => said && t.checked) : undefined; this.#close(); answer(id, said, false, chosen); };
     let down = false;

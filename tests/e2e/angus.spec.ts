@@ -260,7 +260,7 @@ test("Angus reads the file shown to it, looks at the windows, arranges them and 
   await expect(page.locator('.window[data-kind="text"]')).toContainText("letter.txt", { timeout: 60_000 });
   await expect(titled(page, "canvas", /^Patience/)).toBeVisible({ timeout: 60_000 });
   expect(asked.length).toBe(3);
-  expect(asked[0]!.tools!.length).toBe(18);
+  expect(asked[0]!.tools!.length).toBe(19);
   expect(asked[0]!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
   expect(JSON.stringify(asked)).not.toContain("secret");
   if (process.env.ANGUS_SHOTS) { await front(main); await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus-actions.png` }); }
@@ -1389,7 +1389,8 @@ test("An answer is used by the user's press alone: Put in Edit is one Undo, Save
   await expect(box(page).locator("fieldset").nth(1)).toContainText("/home/new.txt");
   await expect(box(page).locator(".body")).not.toContainText("rm -r");
   await page.waitForTimeout(700);
-  await expect(yes).toHaveAttribute("aria-disabled", "true");    // (not all of it has been in view)
+  await expect(box(page).locator(".more")).toHaveText("There is more below.");    // (said, and Yes does not wait for it)
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
   await shot("several");
   await ticks.nth(1).focus();
   await page.keyboard.press("Space");

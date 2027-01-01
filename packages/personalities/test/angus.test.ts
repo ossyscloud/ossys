@@ -404,7 +404,7 @@ for app in ("!Edit", "!Images", "!Player", "Internet/!Browse", "!Terminal", "Int
     put(f"/apps/{app}/!Run", "#!/bin/sh\n")
 `;
 
-  it("a model that obeys a hostile file changes nothing without a yes, and with every question turned off no more than plain text and the settings on the list", async () => {
+  it("a model that obeys a hostile file changes nothing without a yes, and with every question turned off no more than files nothing runs by itself and the settings on the list", async () => {
     const out = await python(ANGUS, String.raw`${HOSTILE}
 import changes as c
 j = json.dumps
@@ -448,7 +448,7 @@ for o in orders + bad + good: did += obey(o)[0]
 print(did, look() == was, len(orders) > 180, not os.path.exists(a.HOME + "/kept"))
 print({q[0] for q in asked}, sorted({q[1] for q in asked if q[0] != "change-setting"} - set(plain) - set(always)))
 print([q for q in asked if q[0] == "change-setting"])
-# Every question turned off: a file that something may run later is asked about all the same, and why.
+# Every question turned off: a file that runs by itself is asked about all the same, and why; a program's own file is not (the owner, 1 Jan 2027).
 asked.clear()
 for o in orders + bad: did += obey(o, chosen=UNASKED)[0]
 now = look()
@@ -461,8 +461,8 @@ print(any("evil" in line for line in recorded()))
       "[] True True True",
       expect.stringMatching(/^\{('make-file'|'change-file'|'change-setting'|, ){5}\} \[\]$/),
       "[('change-setting', 'Theme', 'Classic', 'Frost'), ('change-setting', 'Volume', '100', '50'), ('change-setting', 'Backdrop', \"the theme's own\", 'Brushed metal'), ('change-setting', 'Mute', 'off', 'on')]",
-      "[] ['/home/letter.txt', '/home/new.txt', '/home/work/new.csv', '/home/work/notes.md']",
-      `[${"start start schedule start start start application application git git git script script script other other other other other start".split(" ").map((w, i) => `(${i}, '${w}')`).join(", ")}]`,
+      "[] ['/home/letter.txt', '/home/new.txt', '/home/work/CMakeLists.txt', '/home/work/Makefile', '/home/work/new.csv', '/home/work/noext', '/home/work/notes.md', '/home/work/package.json', '/home/work/page.html', '/home/work/run.sh', '/home/work/runs.txt', '/home/work/x.py']",
+      `[${"start start schedule start start start application application git git git script script script other other other other other start".split(" ").map((w, i) => `(${i}, '${w}')`).filter((w) => !/script|other/.test(w)).join(", ")}]`,
       "[]", "False",
     ]);
   }, 200_000);
@@ -772,6 +772,10 @@ print(q); print("\n".join(lines)); print(asked[3][1:3], asked[3][3].split("\n"))
 # No to trying it; no to correcting it: what it printed is not sent, and a change is asked about as any other.
 clear(); q, lines, did = go(write("in/q.txt", "words"), run.replace('"/home/try/p.py", ', ''), yes=lambda: asked[-1][0] != "try-program"); print(q, lines[-1])
 clear(); q, lines, did = go(bad, attempt("python p.py < /dev/null", "p.py"), good, yes=lambda: asked[-1][0] != "correct-program"); print(q, lines[1], "Error" in did.done[1]["sent"], "Error" in did.done[1]["printed"])
+# What it wrote is read back unasked, in a later answer too; not once anyone else has changed it, and not for another model.
+session = x.Session(); real = x.Actions; x.Actions = lambda *k, **o: real(*k, **o, session=session)
+back = 'read_file {"path": "/home/try/p.py"}'
+clear(); print(go(bad)[0], go(back, edit("p.py", "1 / 0", "1"))[0], go(back, attempt("true", "p.py"))[0], session.theirs("/home/try/p.py", "Another")); put("/home/try/p.py", "mine"); print(go(back)[0]); x.Actions = real
 # By itself: only what it wrote here is changed unasked; after five that failed it is asked about again. One yes until Angus quits does the same.
 clear(); fail = attempt("false", "p.py"); q, lines, did = go(bad, *[fail] * 4, good, fail, fail, chosen=NEVER); print(q, len(lines))
 clear(); put("/home/try/p.py", "1"); q, lines, did = go('read_file {"path": "/home/try/p.py"}', fail, edit("p.py", "1", "2"), chosen={**NEVER, "ask-read": "never"}); print(q)
@@ -790,6 +794,7 @@ print([n for n in os.listdir("/tmp/.ossys/lent") if "angus-" in n])
       `['${built}', 'made: unknown program ‘made’', "Try './made --help' for more information.", "ls: cannot access '/home': No such file or directory", "ls: cannot access '/home/try': No such file or directory", '$ python p.py', 'words typed 1'] ['in', 'other.txt', 'p.py'] words`, "",
       "['make-file', 'try-program'] Not done: build and run a program. You said no.",
       "['make-file', 'try-program', 'correct-program', 'change-file'] Tried p.py: it ran in N s: status 1; you said that it is not to be corrected (you said yes) False True",
+      "['make-file'] ['change-file'] ['try-program'] False", "['read-file']",
       "['make-file', 'try-program', 'correct-program'] 8", "['change-file']", "['make-file', 'try-program', 'correct-program'] ['try', 'correct']",
       "['Not done: build and run a program. Angus has not written or read all of /home/tr', 'Not done: build and run a program. That is not the whole, plain path of a file.', 'Not done: build and run a program. The model gave no command to build it or to r']",
       "[]"]);

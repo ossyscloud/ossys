@@ -183,8 +183,7 @@ there, or a long run of letters you cannot explain, say no.</li>
 </ul>
 <h2 id="change">Changing files and settings</h2>
 <p>Angus can make a text file in your home folder, change one, or add to the end of one, and change these settings: theme, zoom, backdrop, tabs, workspaces,
-volume, mute and the beep. The question shows every line that goes (-) and comes (+). If there is more than fits, scroll to the end; only then can you
-say yes. A change too long to be read through is refused: ask for a smaller part at a time.</p>
+volume, mute and the beep. The question shows every line that goes (-) and comes (+). Yes and No are at the top; if there is more than fits, scroll to see it. For a command, and a file that runs by itself, Yes waits until you have seen the end. A change too long to be read through is refused: ask for a smaller part at a time.</p>
 <p>If something may run the file later, as with a script, an application's files, or names that begin with a dot such as <code>.bashrc</code>, OSSys always asks, whatever you chose in
 Configure, and says so in red. Say yes to those only if you understand each line.</p>
 <p><b>Put back</b>, beside the line in the conversation, undoes a change. <b>Put back...</b> in the menu of Angus's icon lists them all. What was there before is kept for 30
@@ -214,7 +213,7 @@ and the conversation shows how it ended and what it printed.</p>
 build it yourself with the same command.</li>
 <li><b>If it fails</b>, you see the error and are asked <b>Have it corrected, and try again?</b> Yes sends the error to the model, lets it change the files named there, and runs the program once more. No stops there.
 Each change is in the conversation, with <b>Put back</b>.</li>
-<li>It may take three minutes to build and one to run. OSSys has compilers for C, C++ and Fortran (<code>clang</code>, <code>clang++</code>, <code>flang</code>), Python and Node. A program that needs a library OSSys does not have cannot be tested; Angus is told to say so.</li>
+<li>It may take three minutes to build and 30 seconds to run. Angus is told to test a small case; to choose it yourself, say so as you ask: "test it with a 64 by 64 grid on 4 ranks". OSSys has compilers for C, C++ and Fortran (<code>clang</code>, <code>clang++</code>, <code>flang</code>), Python and Node. A program that needs a library OSSys does not have cannot be tested; Angus is told to say so.</li>
 </ul>
 <p><b>To have Angus do this by itself</b>, choose Don't ask for <b>Build and run a program it wrote to test it, and correct it</b>, in Configure &#9656; Angus &#9656; What it may do. It then builds, runs and corrects the files it wrote for that request,
 and asks you again after five failures. Writing a file the first time still asks, unless you chose otherwise.</p>
@@ -222,7 +221,7 @@ and asks you again after five failures. Writing a file the first time still asks
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
 not Angus's description of it. <b>Read it before you say yes.</b> Its buttons are always <b>No</b> and <b>Yes</b>. Return and Escape mean no. If you say no twice, Angus stops and waits for you.
 A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
-<p>When Angus has several changes to files or settings to make, OSSys may ask about up to twelve <b>in one question</b>. It shows each change whole. Take the tick from any you do not want; Yes makes the others. Scroll to the end first, as Yes waits until you have seen them all.
+<p>When Angus has several changes to files or settings to make, OSSys may ask about up to twelve <b>in one question</b>. It shows each change whole. Take the tick from any you do not want; Yes makes the others. Scroll to see them all.
 Commands, addresses, and files that Angus was not shown and did not make are never in such a list.</p>
 <p>In Configure &#9656; Angus, <b>What it may do...</b> has a choice for each kind of action. Angus cannot change them, and As shipped puts them back.</p>
 <ul>
@@ -236,9 +235,10 @@ Commands, addresses, and files that Angus was not shown and did not make are nev
 <li><b>A web page</b>: 20 more pages of that website.</li>
 <li><b>An application, a file to open, a setting, a command</b>: that one. Another command asks again.</li>
 </ul>
+<p>A file that Angus wrote is read back without a question, as long as nothing else has changed it and the same company's model answers.</p>
 <p>What you have said yes to is listed at the end of the conversation, each with <b>Take back</b>. It is kept only while Angus runs: nothing of it is left after Quit, after logging out, or in a session you suspended and took up again.
 Stop, New and closing the window leave it as it is.</p>
-<p><b>Always asked, whatever you choose:</b> a command that may change files or is not confined, and a file that something may run later.</p>
+<p><b>Always asked, whatever you choose:</b> a command that may change files or is not confined, and a file that runs by itself: set-up files (names beginning with a dot, and !Boot), files of applications, git's own, and what the clock runs. A program's source, or a script, is asked about each time too, unless you chose Don't ask for making and changing files.</p>
 <p><b>Never, whatever you choose:</b> keys and passwords, mail, Angus's own files and choices, and what is kept in !Boot's Choices.</p>
 <p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
 <p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
