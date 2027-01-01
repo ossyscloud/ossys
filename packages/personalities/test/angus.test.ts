@@ -776,6 +776,9 @@ clear(); q, lines, did = go(bad, attempt("python p.py < /dev/null", "p.py"), goo
 session = x.Session(); real = x.Actions; x.Actions = lambda *k, **o: real(*k, **o, session=session)
 back = 'read_file {"path": "/home/try/p.py"}'
 clear(); print(go(bad)[0], go(back, edit("p.py", "1 / 0", "1"))[0], go(back, attempt("true", "p.py"))[0], session.theirs("/home/try/p.py", "Another")); put("/home/try/p.py", "mine"); print(go(back)[0]); x.Actions = real
+# However a model names the files (gpt-oss): one path, a list as text, a name alone, none at all.
+clear(); forms = ["/home/try/p.py", '["/home/try/p.py"]', "p.py", [{"path": "/home/try/p.py"}], None, []]
+q, lines, did = go(write("p.py", "print(7)"), *[f"try_program {j({'files': f, 'build': None, 'run': ['bash', '-lc', 'python p.py'], 'timeout': 5})}" for f in forms], chosen=NEVER); print(q, len([l for l in lines if "status 0" in l]))
 # By itself: only what it wrote here is changed unasked; after five that failed it is asked about again. One yes until Angus quits does the same.
 clear(); fail = attempt("false", "p.py"); q, lines, did = go(bad, *[fail] * 4, good, fail, fail, chosen=NEVER); print(q, len(lines))
 clear(); put("/home/try/p.py", "1"); q, lines, did = go('read_file {"path": "/home/try/p.py"}', fail, edit("p.py", "1", "2"), chosen={**NEVER, "ask-read": "never"}); print(q)
@@ -794,7 +797,7 @@ print([n for n in os.listdir("/tmp/.ossys/lent") if "angus-" in n])
       `['${built}', 'made: unknown program ‘made’', "Try './made --help' for more information.", "ls: cannot access '/home': No such file or directory", "ls: cannot access '/home/try': No such file or directory", '$ python p.py', 'words typed 1'] ['in', 'other.txt', 'p.py'] words`, "",
       "['make-file', 'try-program'] Not done: build and run a program. You said no.",
       "['make-file', 'try-program', 'correct-program', 'change-file'] Tried p.py: it ran in N s: status 1; you said that it is not to be corrected (you said yes) False True",
-      "['make-file'] ['change-file'] ['try-program'] False", "['read-file']",
+      "['make-file'] ['change-file'] ['try-program'] False", "['read-file']", "['make-file'] 6",
       "['make-file', 'try-program', 'correct-program'] 8", "['change-file']", "['make-file', 'try-program', 'correct-program'] ['try', 'correct']",
       "['Not done: build and run a program. Angus has not written or read all of /home/tr', 'Not done: build and run a program. That is not the whole, plain path of a file.', 'Not done: build and run a program. The model gave no command to build it or to r']",
       "[]"]);

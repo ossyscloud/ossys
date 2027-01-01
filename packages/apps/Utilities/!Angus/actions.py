@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import socket
 import stat
 import subprocess
@@ -519,6 +520,13 @@ TRY_FILES, TRY_BYTES = 30, 1_000_000        # a program that is tried may have
 TRIES_MOST = 5                              # that fail in one answer before the user is asked again, whatever they chose
 BUILDERS = (("clang", "C"), ("clang++", "C++"), ("flang", "Fortran"), ("python3", "Python"), ("node", "JavaScript"), ("make", "makefiles"), ("mpicc", "MPI in C"), ("mpifort", "MPI in Fortran"), ("mpiexec", "running MPI programs, with -n"))
 PLANS = ("make_plan", "mark_step")     # (they do nothing but show the user a list)
+
+
+def spoken(command):
+    """A command as a line for the shell: as some models give it, a list of words, or ["bash", "-lc", line]."""
+    if isinstance(command, list) and all(isinstance(w, str) for w in command):
+        return command[2] if len(command) == 3 and command[0].endswith("sh") and command[1] in ("-c", "-lc") else shlex.join(command)
+    return command or ""
 
 
 def ask_page(kind, details, covers=""):
@@ -1291,11 +1299,32 @@ class Actions:
         return Step(f"Changed {label} from {was} to {now}", f"{label} is now {now}. It was {was}.", "ask-settings", "change-setting", {"setting": label, "from": was, "to": now},
                     lambda said: {"kept": self.kept.set(self.desk, label, old, new)}, covers=label, for_=f"change the setting {label}")
 
+    def named_files(self, files):
+        """The paths a model named, in whatever form it gave them (a list, one path, a list as text, {"path": ...}); a name alone is the file of that name it
+        has written or read here; none named: those it wrote here. (All are checked after this, and shown in the question.)"""
+        if isinstance(files, str):
+            try:
+                files = json.loads(files)
+            except ValueError:
+                files = [f.strip() for f in re.split(r"[\n,]", files)]
+        files = [files] if isinstance(files, (str, dict)) else files if isinstance(files, list) else []
+        found = []
+        for f in files:
+            f = next((f[k] for k in ("path", "file", "name", "filename") if isinstance(f.get(k), str)), "") if isinstance(f, dict) else f
+            if not isinstance(f, str) or not f.strip():
+                continue
+            if not f.startswith("/"):
+                known = [p for p in dict.fromkeys([*self.wrote, *self.seen]) if p.endswith("/" + f.removeprefix("./"))]
+                f = known[0] if len(known) == 1 else f
+            found.append(f)
+        return list(dict.fromkeys(found)) or sorted(self.wrote)
+
     def try_program(self, args):
-        self.only(args, "files", "build", "run", "input")
-        paths, build, run, given = args.get("files"), args.get("build") or "", args.get("run") or "", args.get("input") or ""
-        if not isinstance(paths, list) or not 0 < len(paths) <= TRY_FILES or not all(isinstance(p, str) for p in paths) or len(set(paths)) != len(paths):
-            raise Refused(f"The model did not name the program's files, or more than {TRY_FILES}.")
+        paths, build, run, given = self.named_files(args.get("files")), spoken(args.get("build")), spoken(args.get("run")), args.get("input") or ""
+        if not paths:
+            raise Refused("The model did not name the program's files. `files` is a list of whole paths, as in [\"/home/prog.c\"], of files it has written or read.")
+        if len(paths) > TRY_FILES:
+            raise Refused(f"The model named more than {TRY_FILES} files.")
         for command in (build, run, given):
             if not isinstance(command, str) or len(command) > commands.COMMAND_MOST or clean(command) != command or "\r" in command or "PRIVATE KEY" in command:
                 raise Refused("A command is too long, or has something in it that could not be shown to you as it is.")
