@@ -586,7 +586,7 @@ def args_of(given):
 
 
 # What OSSys Helper says it does before the model answers (tools/ossys-helper/MODELS.md).
-DOING = {"starting": "Starting Ollama...", "loading": "Loading the model into memory. This can take some minutes...", "reading": "Reading what you asked...", "waiting": "Waiting for another question to be answered..."}
+DOING = {"starting": "Starting Ollama...", "loading": "Loading the model into memory. This can take some minutes...", "reading": "Computing the answer...", "waiting": "Waiting for another question to be answered..."}
 
 
 # Whether a question is about programming, for the model set for that (ADR 0206): by its words and what is shown with it, in plain rules. What is missed is asked of the

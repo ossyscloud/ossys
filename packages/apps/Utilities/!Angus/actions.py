@@ -820,6 +820,7 @@ class Actions:
                 raise Refused("What the model asked for could not be read.")
             if name in WRITES and isinstance(args.get("path"), str):
                 noted = f"{name} {json.dumps(a.one_line(clean(args['path']), 1000), ensure_ascii=False)}, {len(given):,} characters"
+            args = self.whole(args)
             step = act(args)
             when, free = self.rule(step), "free"
             said, lasting = when != "never", when == "once" and step.covers != ""
@@ -897,7 +898,7 @@ class Actions:
                 continue
             try:
                 args = json.loads(given)
-                step = getattr(self, name)(args) if isinstance(args, dict) else None
+                step = getattr(self, name)(self.whole(args)) if isinstance(args, dict) else None
             except Exception:  # (`do` says why, when its turn comes)
                 continue
             if step is None or (step.row is None and not self.mends(step)) or (step.kind, *step.details.items()) in self.refused or step.details.get("later", "no") != "no" or (step.kind == "change-file" and step.details["path"] not in self.known):
@@ -1299,6 +1300,22 @@ class Actions:
         return Step(f"Changed {label} from {was} to {now}", f"{label} is now {now}. It was {was}.", "ask-settings", "change-setting", {"setting": label, "from": was, "to": now},
                     lambda said: {"kept": self.kept.set(self.desk, label, old, new)}, covers=label, for_=f"change the setting {label}")
 
+    def at(self, path):
+        """The whole path a model meant: quotes round it, "~/x", "./x", "a//b" and a name alone are as good as a whole one. A name alone is the file of that name that it has written or read here, or
+        one in the home folder. (What comes of it is checked, and shown in the question, as any other path is.)"""
+        if not isinstance(path, str) or not (p := path.strip().strip("`'\"")) or "/../" in f"/{p}/":      # (nor does it guess where ".." leads)
+            return path
+        if p == "~" or p.startswith("~/"):
+            p = "/home" + p[1:]
+        if not p.startswith("/"):
+            p = os.path.normpath(p)
+            known = [k for k in dict.fromkeys([*self.wrote, *self.seen]) if k.endswith("/" + p)]
+            p = known[0] if len(known) == 1 else "/home/" + p
+        return os.path.normpath(p.replace("//", "/"))
+
+    def whole(self, args):
+        return {k: self.at(v) if k == "path" else v for k, v in args.items()}
+
     def named_files(self, files):
         """The paths a model named, in whatever form it gave them (a list, one path, a list as text, {"path": ...}); a name alone is the file of that name it
         has written or read here; none named: those it wrote here. (All are checked after this, and shown in the question.)"""
@@ -1313,10 +1330,10 @@ class Actions:
             f = next((f[k] for k in ("path", "file", "name", "filename") if isinstance(f.get(k), str)), "") if isinstance(f, dict) else f
             if not isinstance(f, str) or not f.strip():
                 continue
-            if not f.startswith("/"):
-                known = [p for p in dict.fromkeys([*self.wrote, *self.seen]) if p.endswith("/" + f.removeprefix("./"))]
-                f = known[0] if len(known) == 1 else f
-            found.append(f)
+            f = self.at(f)
+            # (In a folder that it made up, as /workspace: the one of that name it has written here.)
+            same = [p for p in self.wrote if os.path.basename(p) == os.path.basename(f)]
+            found.append(same[0] if f not in self.seen and f not in self.wrote and len(same) == 1 and not os.path.lexists(f) else f)
         return list(dict.fromkeys(found)) or sorted(self.wrote)
 
     def try_program(self, args):
@@ -1344,6 +1361,8 @@ class Actions:
             raise Refused("The program's files are too large to be tried.")
         top = os.path.commonpath([os.path.dirname(p) for p in paths])
         files = {os.path.relpath(p, top): data for p, data in whole.items()}
+        # (It is built and run on copies in another folder: where a command names theirs, it means that one.)
+        build, run = (re.sub(rf"(?<![\w./~-]){re.escape(top)}(?=/|$|[\s;&|'\"])", ".", c) for c in (build, run))
         name = os.path.basename(paths[0]) + (f" and {len(paths) - 1} more" if len(paths) > 1 else "")
         details = {"files": "\n".join(paths), "build": build or "none", "run": run or "none", "input": given or "none", "to": self.to}
         # (After so many that failed it is asked about whatever was chosen.)

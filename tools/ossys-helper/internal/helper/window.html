@@ -100,7 +100,7 @@ function modelsPage(j) {
   const doing = (what) => (s.task?.what !== what ? [] : [el("p", { textContent: `${s.task.doing || "Beginning"}${s.task.of ? `: ${size(s.task.done)} of ${size(s.task.of)} (${Math.floor(s.task.done * 100 / s.task.of)}%)` : ""}...` }), el("div", { className: "row" }, button("Stop", "stop", what, s.task.doing === "Deleting"))]);
   const lacks = (need) => (s.free >= need ? [] : [el("p", { className: "bad", textContent: `There is no room for it on the disc: it takes ${size(need)}, with a little to spare, and ${size(s.free)} are free.` })]);
   const tight = (m) => (!m.tight ? [] : [el("p", { className: "bad", textContent: `This computer has ${Math.round(s.memory / 2 ** 30)} GB of main memory, and this model needs ${m.main} GB${m.alone ? ", unless the graphics card holds it" : ": it may be very slow, slow the whole computer down, or not start"}.` })]);
-  const DOING = { starting: "Starting Ollama...", loading: "Being read from the disc into memory. For a large model this can take some minutes...", reading: "Reading the question...", thinking: "Thinking before it answers...", answering: "Answering..." };
+  const DOING = { starting: "Starting Ollama...", loading: "Being read from the disc into memory. For a large model this can take some minutes...", reading: "Computing the answer...", thinking: "Thinking before it answers...", answering: "Answering..." };
   const words = (n) => Math.max(1, Math.round(n * 0.75));
   // (For a model that is here. What it costs cannot be said beforehand: it depends on the card, and on what else uses it.)
   const holds = (m) => {

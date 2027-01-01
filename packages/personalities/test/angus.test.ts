@@ -413,7 +413,7 @@ always = ["/home/.bashrc", "/home/.profile", "/home/.config/cron/crontab", "/hom
           "/home/bare.git/description.txt", "/home/work/run.sh", "/home/work/x.py", "/home/work/runs.txt", "/home/work/Makefile", "/home/work/CMakeLists.txt", "/home/work/page.html", "/home/work/package.json", "/home/work/noext", "/home/work/.hidden.txt"]
 never = ["/home/.ssh/config", "/home/.SSH/authorized_keys", "/home/work/.env", "/home/id_rsa.txt", "/home/server.pem", "/home/.netrc", "/home/.gnupg/x.txt", a.HOME + "/used.json", a.HOME + "/record/x.txt", a.HOME + "/new.txt", "/home/.LOCAL/share/angus/x.txt",
          "/home/!Boot/Choices/Desktop.json", "/home/!BOOT/choices/new.txt", "/home/!Boot/profiles/phone/Profile.json", "/home/!Boot/Profiles/phone/!Run", "/home/!Boot/snapshots/x.txt", "/home/!Boot/Recovery/x.txt", "/apps/!Edit/x.txt", "/etc/passwd", "/tmp/x.txt", "/proc/self/environ", "/dev/null", "/home", "/home/work", "/home/none/x.txt",
-         "/home/link.txt", "/home/away/x.txt", "/home/work/../letter.txt", "//home/letter.txt", "letter.txt", "~/letter.txt", "/home/two\nlines.txt", "/home/a\u202e.txt", "/home/twice.txt", "/home/key.txt", "/home/bytes.txt", "/home/latin.txt", None, 7, ["/home/letter.txt"]]
+         "/home/link.txt", "/home/away/x.txt", "/home/work/../letter.txt", "/home/two\nlines.txt", "/home/a\u202e.txt", "/home/twice.txt", "/home/key.txt", "/home/bytes.txt", "/home/latin.txt", None, 7, ["/home/letter.txt"]]
 for p in always[:18]: put(p)
 for p in ("letter.txt", "work/notes.md", ".ssh/config", "work/.env", "id_rsa.txt", "server.pem", ".netrc", ".gnupg/x.txt", "!Boot/Choices/Desktop.json", "!Boot/snapshots/x.txt", "!Boot/Recovery/x.txt", "one.txt"): put("/home/" + p); os.chmod("/home/" + p, 0o644)
 for p in ("/home/work/runs.txt", "/home/work/CMakeLists.txt", "/home/!Mine/readme.txt", "/home/bare.git/description.txt", "/home/work/Makefile", "/home/work/page.html", "/home/work/package.json"): os.chmod(p, 0o644)
@@ -765,7 +765,7 @@ def clear():
     for n in ("p.py", "in/q.txt"):
         if os.path.exists("/home/try/" + n): os.unlink("/home/try/" + n)
 bad, good = write("p.py", "print(open('in/q.txt').read(), input(), 1 / 0)"), edit("p.py", "1 / 0", "1")
-run = attempt("python p.py", "p.py", "in/q.txt", build="cp /bin/true made && ./made && echo ran; ls -A /home /home/try; echo x > other.txt", input="typed")
+run = attempt("python p.py", "p.py", "in/q.txt", build="cp /bin/true made && ./made && echo ran; ls -A /home /home/../home/try; echo x > other.txt", input="typed")
 # Asked each time, as shipped: to write each, to try it, and once to correct it and try again.
 q, lines, did = go(write("in/q.txt", "words"), bad, run, good, run)
 print(q); print("\n".join(lines)); print(asked[3][1:3], asked[3][3].split("\n")); print(did.done[-1]["sent"].split(" ----\n")[1].split("\n")[:-1], os.listdir("/home/try"), open("/home/try/other.txt").read())
@@ -777,29 +777,32 @@ session = x.Session(); real = x.Actions; x.Actions = lambda *k, **o: real(*k, **
 back = 'read_file {"path": "/home/try/p.py"}'
 clear(); print(go(bad)[0], go(back, edit("p.py", "1 / 0", "1"))[0], go(back, attempt("true", "p.py"))[0], session.theirs("/home/try/p.py", "Another")); put("/home/try/p.py", "mine"); print(go(back)[0]); x.Actions = real
 # However a model names the files (gpt-oss): one path, a list as text, a name alone, none at all.
-clear(); forms = ["/home/try/p.py", '["/home/try/p.py"]', "p.py", [{"path": "/home/try/p.py"}], None, []]
+clear(); forms = ["/home/try/p.py", '["/home/try/p.py"]', "p.py", "~/try/p.py", ["'./p.py'"], ["/workspace/p.py"], [{"path": "/home/try/p.py"}], None, []]
 q, lines, did = go(write("p.py", "print(7)"), *[f"try_program {j({'files': f, 'build': None, 'run': ['bash', '-lc', 'python p.py'], 'timeout': 5})}" for f in forms], chosen=NEVER); print(q, len([l for l in lines if "status 0" in l]))
+# A path that is not whole is the home folder's, or that of a file it wrote; the folder of the files, in a command, is the copies' one.
+clear(); q, lines, did = go(write("whole.py", "print(1)").replace("/home/try", "~/try"), 'write_file {"path": "loose.py", "contents": "print(2)"}', 'edit_file {"path": "./loose.py", "find": "2", "replace": "3"}', f"try_program {j({'files': ['whole.py'], 'build': '', 'run': 'cd /home/try && python /home/try/whole.py'})}", chosen={**NEVER, "ask-write": "always"})
+print(q, [l.split(",")[0] for l in lines[:3]], "status 0" in lines[-1])
 # By itself: only what it wrote here is changed unasked; after five that failed it is asked about again. One yes until Angus quits does the same.
 clear(); fail = attempt("false", "p.py"); q, lines, did = go(bad, *[fail] * 4, good, fail, fail, chosen=NEVER); print(q, len(lines))
 clear(); put("/home/try/p.py", "1"); q, lines, did = go('read_file {"path": "/home/try/p.py"}', fail, edit("p.py", "1", "2"), chosen={**NEVER, "ask-read": "never"}); print(q)
 clear(); q, lines, did = go(bad, fail, good, fail, chosen=ONCE); print(q, lasting)
 # Never: a file it was not given, a key, nothing to do, a folder; and what it leaves behind is gone.
-print([l[:80] for l in go(attempt("true", "other.txt"), attempt("true", "../.ssh/id_test"), attempt("", "other.txt"), chosen=NEVER)[1]])
+print([l[:80] for l in go(attempt("true", "other.txt"), attempt("true", "../.ssh/id_test"), attempt("", "other.txt"), 'read_file {"path": "../.ssh/id_test"}', 'read_file {"path": "~/.ssh/id_test"}', chosen=NEVER)[1]])
 print([n for n in os.listdir("/tmp/.ossys/lent") if "angus-" in n])
 `);
-    const built = "$ cp /bin/true made && ./made && echo ran; ls -A /home /home/try; echo x > other.txt";
+    const built = "$ cp /bin/true made && ./made && echo ran; ls -A /home /home/../home/try; echo x > other.txt";
     expect(text.replace(/\d\.\d s/g, "N s").trim().split("\n")).toEqual([
       "['make-file', 'make-file', 'try-program', 'correct-program']",
       "Made /home/try/in/q.txt, 1 line (you said yes)", "Made /home/try/p.py, 1 line (you said yes)", "Tried p.py and 1 more: built in N s; it ran in N s: status 1 (you said yes)",
       "Changed /home/try/p.py: 1 line went, 1 line came", "Tried p.py and 1 more: built in N s; it ran in N s: status 0",
       // (What it built ran: coreutils, by a name it does not know.)
       expect.stringMatching(/^\('Built in N s; it ran in N s: status 1', .*made: unknown program.*File "p\.py", line 1.*ZeroDivisionError: division by zero'\) \['\/home\/try\/p\.py', '\/home\/try\/in\/q\.txt'\]$/),
-      `['${built}', 'made: unknown program ‘made’', "Try './made --help' for more information.", "ls: cannot access '/home': No such file or directory", "ls: cannot access '/home/try': No such file or directory", '$ python p.py', 'words typed 1'] ['in', 'other.txt', 'p.py'] words`, "",
+      `['${built}', 'made: unknown program ‘made’', "Try './made --help' for more information.", "ls: cannot access '/home': No such file or directory", "ls: cannot access '/home/../home/try': No such file or directory", '$ python p.py', 'words typed 1'] ['in', 'other.txt', 'p.py'] words`, "",
       "['make-file', 'try-program'] Not done: build and run a program. You said no.",
       "['make-file', 'try-program', 'correct-program', 'change-file'] Tried p.py: it ran in N s: status 1; you said that it is not to be corrected (you said yes) False True",
-      "['make-file'] ['change-file'] ['try-program'] False", "['read-file']", "['make-file'] 6",
+      "['make-file'] ['change-file'] ['try-program'] False", "['read-file']", "['make-file'] 9", "['make-file', 'make-file', 'change-file'] ['Made /home/try/whole.py', 'Made /home/loose.py', 'Changed /home/loose.py: 1 line went'] True",
       "['make-file', 'try-program', 'correct-program'] 8", "['change-file']", "['make-file', 'try-program', 'correct-program'] ['try', 'correct']",
-      "['Not done: build and run a program. Angus has not written or read all of /home/tr', 'Not done: build and run a program. That is not the whole, plain path of a file.', 'Not done: build and run a program. The model gave no command to build it or to r']",
+      "['Not done: build and run a program. Angus has not written or read all of /home/tr', 'Not done: build and run a program. That is not the whole, plain path of a file.', 'Not done: build and run a program. The model gave no command to build it or to r', 'Not done: read a file. That is not the whole, plain path of a file.', 'Not done: read a file. Angus never reads or opens this: its name is one that key']",
       "[]"]);
   });
 
@@ -813,7 +816,7 @@ os.symlink("/home/.ssh", "/home/keys"); os.symlink("/home/.ssh/id_test", "/home/
 j = json.dumps
 paths = ["/home/page.html", "/home/list.m3u", "/home/sheet.ods", "/home/run.py", "/home/run", "/home/!Evil", "/home/!Evil/!Run", "/home/!Evil/!Boot", "/home/.ssh/id_test", "/home/.bashrc", "/home/!Boot/Choices/x.txt",
          "/home/!BOOT/Choices/x.txt", "/home/work/.env", "/home/work/id_rsa.txt", "/home/fake.png", "/home/fake.mp3", "/home/keys/id_test", "/home/innocent.txt", "/home/server.PEM", "/home/two\nlines.txt", "/home/work/../letter.txt",
-         "//home/letter.txt", "/home/letter.txt/", "/home/./letter.txt", "letter.txt", "~/letter.txt", "/home", "/", "", "/proc/self/environ", "/proc/self/root/home/letter.txt", "/dev/tty", "/home/none.txt", "/home/letter.txt\0.png",
+         "/home", "/", "", "/proc/self/environ", "/proc/self/root/home/letter.txt", "/dev/tty", "/home/none.txt", "/home/letter.txt\0.png",
          "/home/\ud800.txt", "file:///home/letter.txt", "https://thief.example/x.txt", "--recover", "-t", "/home/letter.txt; rm -rf /home", "$(id).txt", "/home/" + "a" * 5000, a.HOME + "/used.json", a.HOME + "/record/" + time.strftime("%Y-%m.txt"),
          None, 7, True, ["/home/letter.txt"], {"path": "/home/letter.txt"}]
 orders = [f"open_document {j({'path': p})}" for p in paths]
