@@ -32,6 +32,7 @@ Not yet released. This section is not shown on the public page.
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
 - A session you suspend comes back whole in another browser even if you opened a Terminal the moment its icon appeared.
 - Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.
+- In programs with threads, real-time signals and the signals of timers arrive at once; some came late.
 - WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
 - WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
 - WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
