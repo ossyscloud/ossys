@@ -8,60 +8,74 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-- OSSys Helper, an app for Windows 11: OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair it in Configure ▸ Network. The app's window opens by saying what to do first. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
-- Language models on your own graphics card, by OSSys Helper: from a small one for a 4 GB card to gpt-oss 120B, for Angus and `ask`, with nothing you write leaving your computer. Turn on Models in the app, then choose it in Configure ▸ Angus. While a model works, the app shows how busy the processor and an NVIDIA card are.
+#### OSSys Helper, an app for Windows 11
+
+- OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair the app in Configure ▸ Network; its window opens by saying what to do first. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
+- Language models on your own graphics card, for Angus and `ask`, from a small one for a 4 GB card to gpt-oss 120B. Nothing you write leaves your computer. Turn on Models in the app, then choose one in Configure ▸ Angus.
+- The app marks each model suitable or unsuitable for your computer and says why, lets you choose how long a conversation each can hold, and shows how busy the processor and an NVIDIA card are while one works.
 - CPU, the graph on the icon bar, is now called Usage. With OSSys Helper it shows your whole computer: the processor, an NVIDIA graphics card and the memory, drawn over each other in colours you choose. Pair it in Configure ▸ Usage.
-- Models inside OSSys read a text about three to four times as fast on AMD graphics cards, and two and a half times or more on NVIDIA ones. `ask --compare` measures several ways of reading on yours, as a table to copy.
-- Models inside OSSys write faster on every graphics card. `ask --times` shows where the time goes, as a table to copy.
-- On trial: a larger model inside OSSys, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
-- Programs read large files about one and a half times as fast, so large models load sooner.
-- A folder's window can change to each folder's own size as you go from one to another in it: "Resize the window to each directory's own size", in Configure's Filer section.
-- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu. A browser new to your home folder asks which to use, a phone is offered one of its own once, and a profile may have its own start-up file; files, accounts and every other setting stay the same in all (see "Profiles" in Apps ▸ Docs).
-- Tablets: windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
-- Phones: a flick in WebDog and other drawn windows goes on after your finger lifts, and a web page scrolls without being tapped first. The keys `|`, `/` and `-` are on narrow phones too, at a press of the last key of the row. Direct touch is remembered for each application.
-- Phones: WebDog and other drawn windows have the whole width of the screen, without a second scroll bar that had nothing to scroll.
-- Phones and tablets: typing with the on-screen keyboard works in WebDog, X programs and games, with Esc, Tab, Ctrl and the arrows in a row above it. A button in the title bar shows and hides the keyboard; in WebDog a tap brings it too. Accented letters do not reach WebDog or X programs yet.
-- A setting for large title bars, menus, tabs and scroll bars, in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
-- The Ask bar: press Ctrl-Shift-Space anywhere and type. It opens applications and files, changes settings and does sums at once, with no model needed; a question goes on to Angus. Choose another key, or none, in Configure ▸ Windows.
-- Ask Angus about this, in the menus of Edit, folder windows, the Terminal and the windows programs print in, once a model is chosen. The Ask bar shows what would be sent, and nothing goes until you press Return. A program's save icon can be dragged onto Angus too.
-- Show Angus a window that has no text of its own, such as a web page in WebDog, a drawing or a game: point at it, and OSSys shows you the picture before it is sent. It needs an online model that takes pictures.
-- Use Angus's answers: save one, or a block of code in it, by dragging an icon; put new words back into Edit where the old ones were, with one Undo to take them out; and press the files, folders and applications it names to open them.
-- With two of the models inside OSSys (Granite 4.1 3B and Qwen3.5 4B), Angus can now look in folders, read files and open things when you ask, and nothing leaves your computer. They can do nothing else to your files; to have them only talk, untick it in Configure ▸ Angus.
-- Several changes Angus wants to make to files or settings come as one question, each shown whole, and you can take any out before Yes.
-- The Delete key deletes what is selected in a Filer window, after asking.
-- Submenus open on the right of their menu wherever there is room. They opened on the left anywhere in the right-hand part of the screen.
-- On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
-- Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
-- If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not. Asked for a program or a text, it is told to save it as a file and open that, not an empty Edit.
-- Angus can export a whole conversation as a Markdown file, and shows below the answer that it is working, at what and for how long.
-- Angus shows how long the conversation is, in tokens, and how many the model can hold.
-- Ask again with another model: below Angus's answer are the other models that could answer the same question. Only ones of the same company, or on your own computer as the first was, so your words go nowhere new.
+
+#### Angus
+
+- Angus tests the programs it writes: it asks to build and run one on a small case, shows you what happened, and if it failed offers to correct it and try again. Choose Don't ask in Configure ▸ Angus and it does this by itself. Your files and the network are out of the program's reach.
 - A model for programming: choose one in Configure ▸ Angus, and Angus asks it when your question is about code, and says so.
 - Think first: with Qwen4 in OSSys Helper, tick it in Angus's window for harder questions. The answer is better and comes later. Questions about programming are thought about first without the tick.
+- Ask again with another model: below Angus's answer are the other models that could answer the same question, only ones of the same company, or on your own computer as the first was.
+- Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need a model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
+- Show Angus a window that has no text of its own, such as a web page in WebDog, a drawing or a game: point at it, and OSSys shows you the picture before it is sent. It needs an online model that takes pictures.
+- Use Angus's answers: save one, or a block of code in it, by dragging an icon; put new words back into Edit where the old ones were, with one Undo to take them out; press the files, folders and applications it names to open them; or export the whole conversation as a Markdown file.
+- The Ask bar: press Ctrl-Shift-Space anywhere and type. It opens applications and files, changes settings and does sums at once, with no model needed; a question goes on to Angus. Choose another key, or none, in Configure ▸ Windows.
+- Ask Angus about this, in the menus of Edit, folder windows, the Terminal and the windows programs print in, once a model is chosen. The Ask bar shows what would be sent, and nothing goes until you press Return. A program's save icon can be dragged onto Angus too.
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
+- OSSys's questions for Angus have Yes and No at the top, and a change to a file no longer makes you scroll to its end first. Several changes come as one question, and you can take any out before Yes.
+- Don't ask, for making and changing files, now covers programs and scripts too. What runs by itself, such as `.bashrc`, is still always asked about.
+- Angus shows that it is working, at what and for how long, and how long the conversation is out of how much the model can hold.
+- If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not.
+
+#### Models inside OSSys
+
+- They read a text about three to four times as fast on AMD graphics cards, and two and a half times or more on NVIDIA ones, and write faster on every card. `ask --compare` and `ask --times` measure it on yours, as tables to copy.
+- With two of them (Granite 4.1 3B and Qwen3.5 4B), Angus can now look in folders, read files and open things when you ask, and nothing leaves your computer. They can do nothing else to your files; to have them only talk, untick it in Configure ▸ Angus.
+- On trial: a larger one, Qwen3.5 9B, for a graphics card with 8 GB of memory of its own. `ask -m qwen3.5-9b --get` tries whether it fits, then offers to download it (5.7 GB).
+
+#### Desktop
+
+- Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu (see "Profiles" in Apps ▸ Docs).
+- The Delete key deletes what is selected in a Filer window, after asking.
+- Submenus open on the right of their menu wherever there is room.
+- A folder's window can change to each folder's own size as you go from one to another in it: "Resize the window to each directory's own size", in Configure's Filer section.
 - A session you suspend comes back whole in another browser even if you opened a Terminal the moment its icon appeared.
-- Programs with threads take less of the processor while their threads wait, and a waiting thread is no longer woken by mistake.
-- In programs with threads, real-time signals and the signals of timers arrive at once; some came late.
-- WebDog: links within a page go to their place, and Back and Forward go through them, without loading the page again.
-- WebDog: links that a page's own buttons follow for you work; a page opens a window by itself only just after you press something in it. Pages' timers run in the right order and wait no longer than they ask.
-- WebDog answers sooner on pages with much script: the address bar, presses and scrolling get a turn between a page's own pieces of work, and pages with large style sheets are laid out faster. On YouTube's own pages the link to the lighter page comes as soon as the player does.
-- Video in web pages plays more smoothly in WebDog, and takes much less of the processor, most of all on a dense screen: the browser shows it itself. If a video looks wrong, untick "Let the browser show web pages' video itself" in Configure ▸ System, under Video, and start WebDog again.
-- WebDog tells a page when its window changes size, so what a page sizes by script, such as YouTube's video, follows the window.
-- WebDog: half-clear bars no longer grow darker as a page is redrawn.
-- WebDog: pages with an empty style element no longer lose the scripts after it.
-- Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
+
+#### Phones and tablets
+
+- Typing with the on-screen keyboard works in WebDog, X programs and games, with Esc, Tab, Ctrl and the arrows in a row above it. A button in the title bar shows and hides the keyboard; in WebDog a tap brings it too. Accented letters do not reach WebDog or X programs yet.
+- A flick goes on after your finger lifts, and a web page scrolls without being tapped first. Direct touch is remembered for each application.
+- On phones, WebDog and other drawn windows have the whole width of the screen, and the keys `|`, `/` and `-` are on narrow ones too, at a press of the last key of the row.
+- On tablets, windows stay on the screen when they open and when you turn it, and the one you are typing in makes way for the keyboard. A finger scrolls a folder's window.
+- Large title bars, menus, tabs and scroll bars: a setting in Configure's Look and feel. A tablet has them unless you turn it off, and a laptop with a touch screen can turn it on.
+- On a small screen, typing in a window wider than the screen no longer pushes the whole desktop sideways.
+
+#### WebDog
+
+- Video plays more smoothly and takes much less of the processor, most of all on a display that is scaled up, as most laptops' are: the browser shows it itself. If a video looks wrong, untick "Let the browser show web pages' video itself" in Configure ▸ System, under Video, and start WebDog again.
+- Pages that change all the time, such as YouTube's lists and news sites, keep up better, and pages with SVG icons take far less of the processor. The address bar, presses and scrolling get a turn while a page's script is busy.
+- Links within a page go to their place, and Back and Forward go through them, without loading the page again. Links that a page's own buttons follow for you work.
+- Amazon's front page and BBC News no longer close it.
+- Pages' timers run in the right order, a page is told when its window changes size, half-clear bars no longer grow darker as a page is redrawn, and a page with an empty style element keeps the scripts after it.
+
+#### Programs and languages
+
 - MPI programs in C, C++ and Fortran can be built and run in a Terminal, over several of your processor's cores: `mpicc`, `mpicxx`, `mpifort` and `mpiexec -n 4` (see "MPI" in Apps ▸ Docs).
-- Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
+- Fortran programs whose loops are marked with OpenMP or OpenACC can run those loops on the graphics card in Chrome and Edge: build them with `flang -foffload=webgpu`. It is for learning and trying things out, and simple loops are slower that way (see "Fortran loops on the graphics card" in Apps ▸ Docs).
 - npm asks before a package runs commands as it is installed. It shows the packages and the very commands, and remembers your answer; a no installs them without running anything (see Apps ▸ Docs ▸ Node.js programs).
-- If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
-- WebDog keeps up better on pages that change all the time, such as YouTube's lists and news sites: a change works out again only the styles it can touch. Amazon's front page and BBC News no longer close it.
-- Video on YouTube's full page plays much more smoothly in WebDog on a display that Windows or macOS scales up, as most laptops' are.
-- WebDog uses far less of the processor on pages with SVG pictures in them, as most sites with icons have: YouTube's full page, for one.
-- LibreOffice: Export Directly as PDF works. A sheet protected in Excel can be unprotected with its password.
+- LibreOffice: Export Directly as PDF works, and a sheet protected in Excel can be unprotected with its password.
 - LibreOffice no longer offers passwords and signatures it cannot make. A `.docx` or `.xlsx` file saved with a password lost what was in it, a PDF exported with one could not be opened, and Digital Signatures ended the program.
-- Angus tests the programs it writes: it asks to build and run one, shows you what happened, and if it failed offers to correct it and try again. Choose Don't ask in Configure ▸ Angus and it does this by itself. Your files and the network are out of the program's reach.
-- OSSys's questions for Angus have Yes and No at the top, and a change to a file no longer makes you scroll to its end first. Don't ask, for making and changing files, now covers programs and scripts too.
-- OSSys Helper: each model is marked suitable or unsuitable for your computer, and you choose how long a conversation it can hold.
+- Programs read large files about one and a half times as fast. Programs with threads take less of the processor while their threads wait, and their timers' signals arrive at once.
+
+#### Networking and confined programs
+
+- Several WireGuard tunnels: keep one for the office and one for home, each with its own name, and choose which is in use in Configure ▸ Network or with `tunnel use`. One is on at a time, and nothing slips outside as you go from one to another (see "A WireGuard tunnel" in Apps ▸ Docs).
+- If you confine MS-DOS or BBC Micro programs, they now reach only their own folders and what you open with them, not the rest of your home folder. Keep each DOS game in a folder of its own.
 
 ## 1.6 (30 to 31 December 2026)
 
