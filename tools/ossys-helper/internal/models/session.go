@@ -504,24 +504,29 @@ func (j *Job) begins(ctx context.Context, m *model, as string, piece func(any) b
 		before--
 	}
 	ctx, stop := context.WithCancel(ctx)
-	over := make(chan struct{})
+	over, last := make(chan struct{}), ""
+	say := func() {
+		now := "reading"
+		if j.engine.loadings() == before {
+			if now = "loading"; j.engine.at() == "" {
+				now = "starting"
+			}
+		}
+		if now != last {
+			last = now
+			j.now(m, now)
+			piece(map[string]string{"doing": now})
+		}
+	}
+	say() // (the first before the model is asked, so that no answer comes before it)
 	go func() {
 		defer close(over)
-		for last := ""; last != "reading" && ctx.Err() == nil; {
-			now := "reading"
-			if j.engine.loadings() == before {
-				if now = "loading"; j.engine.at() == "" {
-					now = "starting"
-				}
-			}
-			if now != last {
-				last = now
-				j.now(m, now)
-				piece(map[string]string{"doing": now})
-			}
+		for last != "reading" {
 			select {
 			case <-ctx.Done():
+				return
 			case <-time.After(100 * time.Millisecond):
+				say()
 			}
 		}
 	}()
