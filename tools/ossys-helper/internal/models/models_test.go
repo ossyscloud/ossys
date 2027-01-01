@@ -37,6 +37,7 @@ func TestMain(m *testing.M) {
 		case r.URL.Path != "/api/chat":
 			w.WriteHeader(404)
 		case bytes.Contains(body, []byte("too much")):
+			time.Sleep(50 * time.Millisecond) // (so that it is heard to load first)
 			w.WriteHeader(400)
 			say(`{"error":"request (9 tokens) exceeds the available context size (5 tokens), try increasing it"}`)
 		case bytes.Contains(body, []byte("aloud")):
