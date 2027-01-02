@@ -27,7 +27,7 @@ export class HelperStandIn {
     ws.send = (data: unknown) => {
       if (url.endsWith("/ossys-helper")) {
         const m = JSON.parse(String(data)) as { type: string; id?: string; proof?: string };
-        if (m.type === "hello") say({ type: "hello", version: "0.2.13", protocols: [1], nonce: "bm9uY2U=", jobs: { network: { protocols: [1] }, models: { protocols: [1] } } });
+        if (m.type === "hello") say({ type: "hello", version: "0.2.14", protocols: [1], nonce: "bm9uY2U=", jobs: { network: { protocols: [1] }, models: { protocols: [1] } } });
         if (m.type === "services") say({ type: "services", services: [{ name: "network", title: "Network", on: false }, { name: "models", title: "Models", on: true }] });
         if (m.type === "pair") {
           const mine = m.id === ID && m.proof === createHmac("sha256", createHash("sha256").update(TOKEN).digest()).update("OSSys Helper site 1\0bm9uY2U=").digest("base64");

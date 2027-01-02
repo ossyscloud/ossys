@@ -69,24 +69,23 @@ var pinned embed.FS
 
 const apache = "Apache 2.0"
 
-// The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for a
-// computer with a great deal of memory. ADR 0201 has why these.
+// From the smallest to the largest, as the window and OSSys list them. ADR 0201 has why these.
 var offered = read([]model{
-	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Card: 8, Alone: true,
-		Good:   "Quick answers and pictures, on a graphics card of 8 GB. A good one to start with.",
-		digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
-	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, batch: 2048, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
-		Good:   "Better answers than the smaller Qwens, and pictures, for a graphics card of 8 GB and 48 GB of main memory.",
-		digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
-	{Name: "flint-1.1:latest", Title: "Flint 1.1", Thinks: true, batch: 2048, Maker: "Recursive", Licence: apache, Context: 65536, Tools: true, Main: 32, Card: 8, Sparse: true,
-		Good:   "For programming. It thinks at length, so an answer can take many minutes. For a graphics card of 8 GB and 32 GB of main memory.",
-		digest: "30fdf40783d20f2dff249039dc7e55afa3121e68d82285824b8224b44460de28"},
-	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Card: 6, Alone: true,
-		Good:   "A smaller one that takes pictures, for a graphics card of 6 GB, or none and 8 GB of free main memory.",
-		digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
 	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Card: 4, Alone: true,
 		Good:   "The smallest and quickest, for a graphics card of 4 GB. It makes more mistakes.",
 		digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
+	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Card: 6, Alone: true,
+		Good:   "A smaller one that takes pictures, for a graphics card of 6 GB, or none and 8 GB of free main memory.",
+		digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
+	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Card: 8, Alone: true,
+		Good:   "Quick answers and pictures, on a graphics card of 8 GB. A good one to start with.",
+		digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
+	{Name: "flint-1.1:latest", Title: "Flint 1.1", Thinks: true, batch: 2048, Maker: "Recursive", Licence: apache, Context: 65536, Tools: true, Main: 32, Card: 8, Sparse: true,
+		Good:   "For programming. It thinks at length, so an answer can take many minutes. For a graphics card of 8 GB and 32 GB of main memory.",
+		digest: "30fdf40783d20f2dff249039dc7e55afa3121e68d82285824b8224b44460de28"},
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, batch: 2048, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
+		Good:   "Better answers than the smaller Qwens, and pictures, for a graphics card of 8 GB and 48 GB of main memory.",
+		digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
 	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", batch: 2048, Maker: "OpenAI", Licence: "Apache 2.0, with OpenAI's usage policy", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
 		Good:  "The largest, and good at programming. It always thinks first, briefly unless you choose longer. For a graphics card of 8 GB and 128 GB of main memory.",
 		think: "low", levels: []value{{"low", "Briefly"}, {"medium", "Longer"}, {"high", "Longest"}}, digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},

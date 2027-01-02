@@ -320,7 +320,7 @@ func TestRefused(t *testing.T) {
 	for _, c := range []struct {
 		memory, card int64
 		want         string
-	}{{127, 8, "qwen3.5:9b qwen4:35b-a3b flint-1.1:latest qwen3.5:4b qwen3.5:2b gpt-oss:120b"}, {63, 8, "qwen3.5:9b qwen4:35b-a3b flint-1.1:latest qwen3.5:4b qwen3.5:2b"}, {16, 4, "qwen3.5:4b qwen3.5:2b"}, {16, -1, "qwen3.5:4b qwen3.5:2b"}, {4, -1, ""}} {
+	}{{127, 8, "qwen3.5:2b qwen3.5:4b qwen3.5:9b flint-1.1:latest qwen4:35b-a3b gpt-oss:120b"}, {63, 8, "qwen3.5:2b qwen3.5:4b qwen3.5:9b flint-1.1:latest qwen4:35b-a3b"}, {16, 4, "qwen3.5:2b qwen3.5:4b"}, {16, -1, "qwen3.5:2b qwen3.5:4b"}, {4, -1, ""}} {
 		got := []string{}
 		for i := range offered {
 			if ok, _ := offered[i].suits(c.memory<<30, c.card<<30); ok {
