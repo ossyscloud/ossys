@@ -116,11 +116,11 @@ function modelsPage(j) {
     : [el("p", { textContent: "The program that runs the models. It is made by Ollama, Inc., under the MIT licence (the libraries for NVIDIA cards in it are under NVIDIA's), and comes from its makers' page on github.com." }),
       el("p", { textContent: `${size(o.size)} to fetch, ${size(o.unpacked)} on the disc. This app checks that it is the very file it knows, and keeps it in a folder of its own: ${s.folder}. It installs nothing, runs only while Models is on, and an Ollama you already have is left alone.` }),
       ...doing("ollama"), ...(s.task?.what === "ollama" ? [] : [...lacks(o.room), el("div", { className: "row" }, button(o.part ? "Go on fetching Ollama" : "Get Ollama", "get", "ollama", !j.on || busy || s.free < o.room), ...(o.part ? [button("Delete what has come", "delete", "ollama", !j.on || busy)] : []))])])));
-  out.push(el("section", {}, el("h2", { textContent: "Models" }), dim(`They come from Ollama's library (registry.ollama.ai). ${size(s.free)} of the disc are free.`), ...s.models.flatMap((m, i) => {
+  out.push(el("section", {}, el("h2", { textContent: "Models" }), dim(`They come from Ollama's library (registry.ollama.ai). ${size(s.free)} of the disc are free.`), ...s.models.flatMap((m) => {
     const l = s.loaded?.name === m.name ? s.loaded : null;
     return [el("p", { className: "named" }, el("span", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`), ...(m.suits ? [el("span", { className: `tag ${m.suits === "yes" ? "good" : "bad"}`, textContent: m.suits === "yes" ? "Suitable" : "Unsuitable" })] : [])),
       ...(m.suits ? [el("p", { className: m.suits === "yes" ? "" : "bad", textContent: m.why })] : []),
-      dim(`${m.good} By ${m.maker}. It needs ${m.needs}. Licence: ${m.licence}.${i === 0 ? " Suggested for a card of 8 GB." : ""}`),
+      dim(`${m.good} Licence: ${m.licence}.`),
       ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.holds ? ` It holds ${l.holds.toLocaleString("en-GB")} tokens: choose how many in OSSys, in Configure, under Angus.` : ""}${l.card ? "" : " It runs by the processor alone."}` }),
         ...(l.card && !m.sparse && l.size - l.card > 1e8 ? [el("p", { className: "bad", textContent: `The graphics card had no room for ${size(l.size - l.card)} of it. The processor does that part, which makes the model slow. Close programs that use the card (browsers and games do), press Free the memory and ask again; or take ${m.holds > m.context ? "a smaller context size" : "a smaller model"}.` })] : [])] : []),
       ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...(m.suits ? [] : tight(m)),

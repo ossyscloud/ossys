@@ -38,8 +38,7 @@ type model struct {
 	Title    string `json:"title"`
 	Maker    string `json:"maker"`
 	Licence  string `json:"licence"`
-	Good     string `json:"good"`  // what it is good for
-	Needs    string `json:"needs"` // of the computer
+	Good     string `json:"good"` // what it is good for and the computer it is for, in a sentence
 	Context  int    `json:"context"`
 	Tools    bool   `json:"tools"`
 	Pictures bool   `json:"pictures"`
@@ -68,29 +67,29 @@ type blob struct {
 //go:embed pinned
 var pinned embed.FS
 
-const apache = "Apache 2.0: anyone may use it, for any purpose"
+const apache = "Apache 2.0"
 
 // The first is what the app suggests for a card of 8 GB (the larger one's speed is not measured yet); the last is for a
 // computer with a great deal of memory. ADR 0201 has why these.
 var offered = read([]model{
 	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Card: 8, Alone: true,
-		Good:  "Quick on a card of 8 GB, which holds all of it.",
-		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
+		Good:   "Quick answers and pictures, on a graphics card of 8 GB. A good one to start with.",
+		digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
 	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, batch: 2048, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
-		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
-		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
+		Good:   "Better answers than the smaller Qwens, and pictures, for a graphics card of 8 GB and 48 GB of main memory.",
+		digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
 	{Name: "flint-1.1:latest", Title: "Flint 1.1", Thinks: true, batch: 2048, Maker: "Recursive", Licence: apache, Context: 65536, Tools: true, Main: 32, Card: 8, Sparse: true,
-		Good:  "For programming: in our trial it wrote more programs that worked at once than Qwen4, when it thought first. Most of it stays in main memory. It takes no pictures.",
-		Needs: "a graphics card of 8 GB and 32 GB of main memory or more", digest: "30fdf40783d20f2dff249039dc7e55afa3121e68d82285824b8224b44460de28"},
+		Good:   "The one for programming, for a graphics card of 8 GB and 32 GB of main memory.",
+		digest: "30fdf40783d20f2dff249039dc7e55afa3121e68d82285824b8224b44460de28"},
 	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Card: 6, Alone: true,
-		Good:  "The smaller one: for a card of 6 GB, or for a computer without one. A card of 4 GB holds most of it, not all, and it is slower there.",
-		Needs: "a graphics card of 6 GB, or 8 GB of free main memory", digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
+		Good:   "A smaller one that takes pictures, for a graphics card of 6 GB, or none and 8 GB of free main memory.",
+		digest: "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"},
 	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Card: 4, Alone: true,
-		Good:  "The smallest, and quick: a card of 4 GB holds all of it. It knows less, and makes more mistakes.",
-		Needs: "a graphics card of 4 GB, or 6 GB of free main memory", digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
-	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", batch: 2048, Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
-		Good:  "The largest, for a computer with a great deal of memory. It always thinks before it answers, so its first words take longer. It takes no pictures.",
-		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", levels: []value{{"low", "Briefly"}, {"medium", "Longer"}, {"high", "Longest"}}, digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
+		Good:   "The smallest and quickest, for a graphics card of 4 GB. It makes more mistakes.",
+		digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
+	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", batch: 2048, Maker: "OpenAI", Licence: "Apache 2.0, with OpenAI's usage policy", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
+		Good:  "The largest, and slow: it always thinks first. For a graphics card of 8 GB and 128 GB of main memory.",
+		think: "low", levels: []value{{"low", "Briefly"}, {"medium", "Longer"}, {"high", "Longest"}}, digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
 })
 
 func read(list []model) []model {
