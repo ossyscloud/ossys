@@ -13,6 +13,7 @@ Not yet released. This section is not shown on the public page.
 - OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair the app once, in Configure ▸ OSSys Helper, which lists what it provides; its window opens by saying what to do first. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
 - Language models on your own graphics card, for Angus and `ask`, from a small one for a 4 GB card to gpt-oss 120B, with Flint 1.1 for programming. Nothing you write leaves your computer. Turn on Models in the app, then choose one in Configure ▸ Angus.
 - The app marks each model suitable or unsuitable for your computer and says why, and shows how busy the processor and an NVIDIA card are while one works.
+- The larger models read long conversations and files faster than in our first trials, and change a program already in the conversation faster than they write a new one.
 - CPU, the graph on the icon bar, is now called Usage. With OSSys Helper it shows your whole computer: the processor, an NVIDIA graphics card and the memory, drawn over each other in colours you choose.
 
 #### Angus
