@@ -17,6 +17,8 @@ import helppage
 
 INTERFACE = "ossys:helper/pairing@0.4"
 TITLE, CLAIM, WAKE = "OSSys Helper", "configure-helper", "helper:answered"
+# (The newest first, whichever release of OSSys this is.)
+GET = "https://github.com/ossyscloud/ossys/releases?q=helper&expanded=true"
 USES = {"network": "programs reach the internet from this computer. See Configure ▸ Network.",
         "models": "language models on this computer. Choose one in Configure ▸ Angus.",
         "usage": "how busy the whole computer is. See Configure ▸ Usage."}
@@ -92,20 +94,20 @@ class Form:
             out += label(self.said)
         if not have:
             return [*out, *label("An app for Windows 11 that does for OSSys what a web page cannot. Start it on this computer, tick there what it may provide, then press Pair."),
-                    b("pair", "Pair"), *([b("forget", "Forget")] if s["paired"] else []), help_]
+                    b("pair", "Pair"), b("get", "Get the app..."), *([b("forget", "Forget")] if s["paired"] else []), help_]
         try:
             with ossys.lookup("ossys:helper/about@0.4") as about:
                 version = about.version()
         except (LookupError, ossys.Error, ossys.CallError):
             version = ""
-        out += label(f"This browser is paired with OSSys Helper{version and ' '}{version}. You choose what it provides in the app's own window. Press Refresh after a change there.")
+        out += label(f"This browser is paired with OSSys Helper{version and ' v'}{version}. You choose what it provides in the app's own window. Press Refresh after a change there.")
         out.append({"kind": "heading", "label": "What it provides"})
         for it in have:
             # (How networking stands is said here too: that its list of addresses holds while it is away, and that Forget lifts that.)
             out += label(f"{it['title']}: {'on' if it['on'] else 'off'} ({USES.get(it['name'], '').partition('. ')[0]}). {USES.get(it['name'], '').partition('. ')[2]} {s['message'] if it['name'] == 'network' else ''}".strip())
         if not any(it["on"] for it in have):
             out += label("Nothing is on. Open the app, turn on what you want in its tabs, then press Refresh.")
-        return [*out, b("refresh", "Asking..." if self.doing else "Refresh"), b("pair", "Pair again"), b("forget", "Forget"), help_]
+        return [*out, b("refresh", "Asking..." if self.doing else "Refresh"), b("pair", "Pair again"), b("forget", "Forget"), b("get", "Newer versions..."), help_]
 
     def attach(self, pane):
         self.pane = pane
@@ -164,6 +166,11 @@ class Form:
                 self.said = f"Not done: {e}"
             for wake in list(_watching.values()):
                 wake()
+        elif text == "get":
+            try:
+                wimp.open_url(GET)
+            except (ossys.Error, ossys.CallError) as e:
+                self.said = f"The page of the app cannot be opened: {e}"
         elif text == "help":
             helppage.open_page("Helper.html")
         self.refresh()

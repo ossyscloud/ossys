@@ -84,6 +84,7 @@ func ErrorPayload(code int, why string) []byte {
 // App is the whole.
 type App struct {
 	Version string
+	Release string // of OSSys, that it goes with
 	jobs    []Job
 	system  System
 	port    int

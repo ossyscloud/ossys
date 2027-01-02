@@ -14,7 +14,7 @@ in the dev container. It vets the program for both systems and puts `OSSysHelper
 `ossys-helper` (Linux) in `.cache/helper/`. The first run fetches Go, pinned in `toolchains/go/install.sh`, into `.cache`, and the two
 libraries `go.sum` pins. No C compiler is used. `go.sh` runs that Go for anything else (`go.sh fmt ./...`).
 
-`OSSysHelper.exe` runs from wherever it is put. There is no installer yet, it is not signed, and it has no picture in Explorer.
+`OSSysHelper.exe` runs from wherever it is put. Users get it from the releases of this repository tagged `helper-v<version>`, where Configure ▸ OSSys Helper leads. There is no installer yet, it is not signed, and it has no picture in Explorer.
 
 ## Where things are
 

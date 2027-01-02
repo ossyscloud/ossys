@@ -152,7 +152,7 @@ function sitesPage(s) {
 function appPage(s) {
   return [...(s.sites.length ? [] : [el("section", {}, el("p", { textContent: `No site may use this computer yet. ${NEXT}` }))]), el("section", {}, tick("Pause everything", s.paused, (on) => send({ do: "pause", on })), el("p", { className: "dim", textContent: "Until you untick it, or start the app again." }),
     ...(s.login.can ? [tick("Start when I sign in to this computer", s.login.on, (on) => send({ do: "login", on }))] : [])),
-  el("section", {}, el("p", { textContent: `OSSys Helper ${s.version}` }), el("p", { className: "dim", textContent: `Listens on this computer alone (127.0.0.1, port ${s.port}). It sends no reports and looks for no updates.` }))];
+  el("section", {}, el("p", { textContent: `OSSys Helper v${s.version}${s.release ? ` (release ${s.release})` : ""}` }), el("p", { className: "dim", textContent: `Listens on this computer alone (127.0.0.1, port ${s.port}). It sends no reports and looks for no updates.` }))];
 }
 function got(s) {
   const at = performance.now();

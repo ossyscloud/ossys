@@ -41,6 +41,7 @@ type questionState struct {
 
 type state struct {
 	Version  string          `json:"version"`
+	Release  string          `json:"release"`
 	Port     int             `json:"port"`
 	Paused   bool            `json:"paused"`
 	Problems []string        `json:"problems"`
@@ -56,7 +57,7 @@ type state struct {
 func (a *App) state() state {
 	can, is := a.system.LoginStart()
 	a.mu.Lock()
-	s := state{Version: a.Version, Port: a.port, Paused: a.paused, Problems: []string{}, Login: map[string]bool{"can": can, "on": is}, Sites: []siteState{}, Shut: a.asking.shut || len(a.asking.noTo) > 0}
+	s := state{Version: a.Version, Release: a.Release, Port: a.port, Paused: a.paused, Problems: []string{}, Login: map[string]bool{"can": can, "on": is}, Sites: []siteState{}, Shut: a.asking.shut || len(a.asking.noTo) > 0}
 	for _, p := range []string{a.problem, a.keepFail} {
 		if p != "" {
 			s.Problems = append(s.Problems, p)

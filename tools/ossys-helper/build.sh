@@ -4,7 +4,7 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/../../.cache/helper"
 mkdir -p "$out"
-flags="-s -w -buildid= -X main.version=$(cat "$here/version")"
+flags="-s -w -buildid= -X main.version=$(cat "$here/version") -X main.release=$(sed -n 's/^OSSys \([0-9]*\.[0-9]*\).*/\1/p' "$here/../../packages/image/root/sys/version")"
 "$here/go.sh" vet ./...
 GOOS=windows GOARCH=amd64 "$here/go.sh" vet ./...
 GOOS=linux "$here/go.sh" build -trimpath -buildvcs=false -ldflags "$flags" -o "$out/ossys-helper" .

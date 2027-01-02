@@ -14,8 +14,8 @@ import (
 	"ossys-helper/internal/usage"
 )
 
-// Set by build.sh, from the file `version`.
-var version = "0"
+// Set by build.sh, from the file `version`, and from OSSys's own: the release this one goes with, as 1.7.
+var version, release = "0", ""
 
 func main() {
 	port := flag.Int("port", helper.DefaultPort, "the port to listen on, on 127.0.0.1 (OSSys looks for the usual one)")
@@ -39,6 +39,7 @@ func main() {
 		sys.Trouble(fmt.Sprintf("%s could not start: %v", helper.Name, err))
 		os.Exit(1)
 	}
+	app.Release = release
 	ctx, end := context.WithCancel(context.Background())
 	go app.Listen(ctx, sys.Listening)
 	sys.Run(app, !*background)
