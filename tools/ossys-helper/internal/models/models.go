@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,7 +45,6 @@ type Job struct {
 	doing   *doings
 	card    int64 // the memory of the largest card; -1: none was found, 0: not looked yet
 	sought  time.Time
-	sizes   map[string]int // the contexts the user chose, by model
 }
 
 type doings struct {
@@ -71,7 +70,7 @@ type rate struct {
 
 // New makes the job, off. `store` is the folder it keeps Ollama and the models in.
 func New(version, store string) *Job {
-	return &Job{version: version, store: store, turn: make(chan struct{}, 1), sizes: map[string]int{}}
+	return &Job{version: version, store: store, turn: make(chan struct{}, 1)}
 }
 
 func (j *Job) Name() string     { return "models" }
@@ -87,28 +86,32 @@ func (j *Job) SetTick(string, bool) {}
 // sizes are the contexts offered, in tokens. Every model here was made for the largest or more; what it costs is memory, mostly the card's.
 var sizes = []int{16384, 32768, 65536, 131072}
 
-// SetSize chooses how long a conversation with a model may be. It counts from the next question, for which Ollama loads the model again.
-func (j *Job) SetSize(name string, size int) error {
-	if find(name) == nil {
-		return errors.New("there is no such model")
-	}
-	if !slices.Contains(sizes, size) {
-		return errors.New("there is no such context size")
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.sizes[name] = size
-	return nil
+// option is something of a model that OSSys may set for a question, and its user there: what it is, what it may be, and what it is when
+// the question does not say.
+type option struct {
+	Name   string  `json:"name"`
+	Title  string  `json:"title"`
+	About  string  `json:"about"`
+	Values []value `json:"values"`
+	Value  string  `json:"value"`
 }
 
-// context is how many tokens a model is loaded to hold: the user's choice, or as shipped.
-func (j *Job) context(m *model) int {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if n := j.sizes[m.Name]; n > 0 {
-		return n
+type value struct {
+	Value string `json:"value"`
+	Title string `json:"title"`
+}
+
+// options are those of a model.
+func (m *model) options() []option {
+	o := option{Name: "context", Title: "How much it can hold", About: "The conversation, files and its thinking, in tokens: about three quarters as many words. More takes more memory, and may be slower. The model is loaded again when this changes.", Value: strconv.Itoa(m.Context)}
+	for _, n := range sizes {
+		o.Values = append(o.Values, value{strconv.Itoa(n), fmt.Sprintf("%d,%03d", n/1000, n%1000)})
 	}
-	return m.Context
+	list := []option{o}
+	if m.levels != nil {
+		list = append(list, option{"thinking", "How long it thinks", "Before it answers, and between the things it does. Longer takes more time, and may be more often right.", m.levels, m.think.(string)})
+	}
+	return list
 }
 
 func (j *Job) Start() {
@@ -407,7 +410,6 @@ type shown struct {
 	Here  bool   `json:"here"`
 	Part  int64  `json:"part"`  // bytes of it that have come, where it is not all here
 	Room  int64  `json:"room"`  // of the disc, that the rest takes with some to spare
-	Holds int    `json:"holds"` // its context now; `context` is as shipped
 	Suits string `json:"suits"` // "yes", "no", or "" while the cards are being looked for; and why
 	Why   string `json:"why"`
 	Tight bool   `json:"tight"` // this computer has less main memory than it needs
@@ -466,7 +468,7 @@ func (j *Job) State() any {
 	j.mu.Unlock()
 	for i := range offered {
 		m := &offered[i]
-		s := shown{model: m, Here: j.has(m), Holds: j.context(m), Tight: m.tight(memory)}
+		s := shown{model: m, Here: j.has(m), Tight: m.tight(memory)}
 		if card != 0 {
 			ok, why := m.suits(memory, card)
 			if s.Suits, s.Why = "no", why; ok {
@@ -512,6 +514,6 @@ func (j *Job) State() any {
 	return map[string]any{
 		"since": since, "down": j.down.Load(), "up": j.up.Load(), "folder": j.store, "free": free, "memory": memory, "task": t, "problem": j.problem,
 		"ollama": map[string]any{"version": ours.version, "size": ours.size, "unpacked": ours.unpacked, "here": here, "part": part, "room": ours.size - part + ours.unpacked + spare, "offered": ours.url != "", "runs": runs},
-		"models": list, "sizes": sizes, "loaded": j.loaded, "asked": j.asked, "doing": j.doing, "last": j.last,
+		"models": list, "loaded": j.loaded, "asked": j.asked, "doing": j.doing, "last": j.last,
 	}
 }

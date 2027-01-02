@@ -277,6 +277,8 @@ def sound(m):
             for x in m[part]:
                 if "pictures" in x and not (isinstance(x["pictures"], list) and all(map(sound_picture, x["pictures"]))):
                     del x["pictures"]
+    if not isinstance(m.get("level", ""), str):
+        del m["level"]
     if "plan" in m and not plan.sound(m["plan"]):
         del m["plan"]
     return m
@@ -643,6 +645,43 @@ def standing(messages, again=False):
     return out[:-1] if again and out and out[-1]["role"] == "assistant" else out
 
 
+SET = "angus.models"     # (the option: what the user chose of OSSys Helper's models' settings, {model: {name: value}} as JSON)
+
+
+def chosen():
+    """What the user chose of OSSys Helper's models' settings, for Angus and ask alike: another context for each would have the model loaded again and again."""
+    try:
+        from ossys import wimp
+        d = json.loads(wimp.get_option(SET) or "{}")
+        return {m: {n: v for n, v in some.items() if isinstance(v, str)} for m, some in d.items() if isinstance(some, dict)}
+    except Exception:       # (no desktop, or not JSON: as the app has it)
+        return {}
+
+
+def choose(model, name, value):
+    """Keeps a choice; "": as the app has it."""
+    from ossys import wimp
+    d = chosen()
+    some = {**d.get(model, {}), name: value}
+    d[model] = {n: v for n, v in some.items() if v}
+    wimp.set_option(SET, json.dumps({m: some for m, some in d.items() if some}))
+
+
+def levels(model):
+    """What the app says of how long this model may think, None where it cannot be told."""
+    return next((o for o in Provider.OPTIONS.get(model, ()) if o["name"] == "thinking" and o["values"]), None)
+
+
+def settings_of(some):
+    """The settings listed with a model, those that can be made out. (They are shown as they come, so that a new one needs no change here.)"""
+    good = []
+    for o in some if isinstance(some, list) else ():
+        if isinstance(o, dict) and isinstance(o.get("name"), str) and isinstance(o.get("value"), str) and isinstance(o.get("values"), list):
+            values = [(v["value"], one_line(v.get("title") or v["value"], 40)) for v in o["values"][:20] if isinstance(v, dict) and isinstance(v.get("value"), str)]
+            good.append({"name": o["name"], "title": one_line(o.get("title") or o["name"], 60), "about": one_line(o.get("about") or "", 400), "values": values, "value": o["value"]})
+    return good[:20]
+
+
 class Provider:
     """The model Configure has set, asked through the Net module, which adds the key and chooses the address.
 
@@ -653,6 +692,7 @@ class Provider:
     LEARNT = {}
     SIZES = {}      # the tokens each model holds, as its provider says; 0: it does not
     HERE = []       # OSSys Helper's models as it last listed them: (its name for one, its title, whether it takes pictures, whether it can think first when asked)
+    OPTIONS = {}    # what may be set of each of those, as it listed them: {model: [{"name", "title", "about", "values": [(value, title)], "value"}]}
     SEES = {}       # why each model asked about is given no pictures; "": it is
 
     def __init__(self, asker, settings):
@@ -667,6 +707,7 @@ class Provider:
         self.how = self.LEARNT.get(self.name, 0)
         self.written = False    # (that the file asked for is written and little is left to do: `converse`)
         self.think = False      # (that it is to think before it answers: OSSys Helper's alone, and those of its models that can)
+        self.set = chosen().get(self.model, {}) if self.free else {}    # (what the user chose of its settings, which hold for the whole answer)
 
     def acts(self):
         """Whether it is to be offered tools."""
@@ -698,11 +739,17 @@ class Provider:
                 some = [m for m in (self.listed() if self.settings["provider"] != "openai" else ()) if isinstance(m, dict)]
                 if self.free:
                     Provider.HERE = [(m["id"], one_line(m.get("title") or m["id"], 60), sees(m), (m.get("capabilities") or {}).get("reasoning") is True) for m in some if isinstance(m.get("id"), str)]
+                    Provider.OPTIONS = {m["id"]: settings_of(m.get("options")) for m in some if isinstance(m.get("id"), str)}
                 m = next((m for m in some if m.get("id") == self.model), {})
                 self.SIZES[self.name] = next((n for k in ("context", "context_length", "max_input_tokens", "max_model_len") if type(n := m.get(k)) is int and n > 0), 0)
             except Failure:
                 pass
-        return self.SIZES[self.name]
+        return int(self.settled().get("context", 0)) or self.SIZES[self.name]
+
+    def settled(self):
+        """What is asked of OSSys Helper for this model: what the user chose, where the app still lists it. (One older than 0.2.10 lists nothing, and is asked for nothing.)"""
+        may = {o["name"]: [v for v, _ in o["values"]] for o in self.OPTIONS.get(self.model, ())}
+        return {n: v for n, v in self.set.items() if v in may.get(n, ())}
 
     def thinks(self):
         """Whether this model can think first when it is asked to. (Asks the app what it has, the first time.)"""
@@ -788,6 +835,11 @@ class Provider:
         # (Not once the file is written: what is left, to open it or say so, needs no second long thought.)
         if self.think and not self.written and self.thinks():
             body["reasoning_effort"] = "high"
+        if self.set:
+            if self.model not in self.OPTIONS:
+                self.size()
+            if settled := self.settled():
+                body["ossys_helper"] = {"set": settled}
         # (OpenAI's own words, which others may refuse: a limit to the answer, and that it is not to be stored for the account.)
         return {**body, "max_completion_tokens": ANSWER_MOST, "store": False} if self.settings["provider"] == "openai" else body
 

@@ -1182,8 +1182,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.21.2", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0", "ossys:model/local@0.6.0", "ossys:helper/pairing@0.3.0", "ossys:helper/usage@0.3.0"], grantOnly: ["ossys:model/local@0.6.0", "ossys:helper/pairing@0.3.0", "ossys:helper/usage@0.3.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
+    title: "Net", version: "0.21.3", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0", "ossys:model/local@0.6.0", "ossys:helper/pairing@0.4.0", "ossys:helper/usage@0.4.0", "ossys:helper/about@0.4.0"], grantOnly: ["ossys:model/local@0.6.0", "ossys:helper/pairing@0.4.0", "ossys:helper/usage@0.4.0", "ossys:helper/about@0.4.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1298,6 +1298,7 @@ export default {
     ctx.grant?.("/apps/!Configure", "ossys:helper/pairing@0.1");
     // How busy the whole computer is: for the applet that shows it, and not every program's to know (ADR 0204).
     ctx.grant?.("/apps/Utilities/!Usage", "ossys:helper/usage@0.3");
+    for (const app of ["/apps/!Configure", "/apps/Utilities/!Tasks"]) ctx.grant?.(app, "ossys:helper/about@0.4");
     net.helperModels = async () => (await helper()).models;
     // (OSSys Helper's model for the command ask, and no other provider's: any program may run it.)
     ctx.grant?.("/bin/ask", "ossys:model/local@0.6");
@@ -1369,13 +1370,14 @@ export default {
           note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
         },
         "ossys:model/local@0.6.0": { model: async () => (await model()).local.model(), ask: async (body, caller) => (await model()).local.ask(body, caller) },
-        "ossys:helper/pairing@0.3.0": {
-          pairFor: async (job, caller) => (await helper()).pair(caller, job), statusFor: async (job) => (await helper()).status(job),
+        "ossys:helper/pairing@0.4.0": {
+          pairFor: async (_job, caller) => (await helper()).pair(caller), services: async () => (await helper()).services(), refresh: async () => (await helper()).refresh(), statusFor: async (job) => (await helper()).status(job),
           status: async () => (await helper()).status(), pair: async (caller) => (await helper()).pair(caller), outcome: async (caller) => (await helper()).outcome(caller),
           cancel: async () => (await helper()).cancel(), forget: async () => (await helper()).forget(),
         },
         // (With no pairing none of the helper's code is loaded, and a call is this line.)
-        "ossys:helper/usage@0.3.0": { latest: async (cards) => (helpers ? (await helpers).usage.latest(cards) : err("not-paired")) },
+        "ossys:helper/about@0.4.0": { version: async () => (helpers ? (await helpers).version() : "") },
+        "ossys:helper/usage@0.4.0": { latest: async (cards) => (helpers ? (await helpers).usage.latest(cards) : err("not-paired")) },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind, caller) => {
             if (kind === "icmp" && !net.tunnel) {

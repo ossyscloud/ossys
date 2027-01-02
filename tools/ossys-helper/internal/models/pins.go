@@ -49,11 +49,12 @@ type model struct {
 	Alone    bool   `json:"alone"`  // or little where the graphics card holds it
 	Sparse   bool   `json:"sparse"` // a mixture of experts: a small part is at work at a time, so that it need not all be on the card
 
-	Thinks   bool   `json:"thinks"` // it can think before it answers, when it is asked to
-	think    any    // what Ollama is told of thinking first; nil: not to
-	draft    int    // words ahead that its own draft layer guesses, to be checked together; 0: none, or left to Ollama (measured: ADR 0201)
-	batch    int    // tokens read at a time; 0: as Ollama has it, 512 (measured where most of it is in main memory: ADR 0201)
-	digest   string // SHA-256 of the manifest
+	Thinks   bool    `json:"thinks"` // it can think before it answers, when it is asked to
+	think    any     // what Ollama is told of thinking first; nil: not to
+	levels   []value // how long it may think, where it is made to be told that: `think` is the one as shipped
+	draft    int     // words ahead that its own draft layer guesses, to be checked together; 0: none, or left to Ollama (measured: ADR 0201)
+	batch    int     // tokens read at a time; 0: as Ollama has it, 512 (measured where most of it is in main memory: ADR 0201)
+	digest   string  // SHA-256 of the manifest
 	manifest []byte
 	words    []byte // the same without the part that looks at pictures, nil if it has none: see wordsAt
 	files    []blob
@@ -89,7 +90,7 @@ var offered = read([]model{
 		Needs: "a graphics card of 4 GB, or 6 GB of free main memory", digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
 	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", batch: 2048, Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
 		Good:  "The largest, for a computer with a great deal of memory. It always thinks before it answers, so its first words take longer. It takes no pictures.",
-		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
+		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", levels: []value{{"low", "Briefly"}, {"medium", "Longer"}, {"high", "Longest"}}, digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
 })
 
 func read(list []model) []model {

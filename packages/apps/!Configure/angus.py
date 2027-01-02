@@ -13,8 +13,9 @@ import textwrap
 import threading
 
 import ossys
-import pairing
 from ossys import localmodel, wimp
+
+import helper
 from wrapped import wrapped
 
 sys.path.insert(1, "/apps/Utilities/!Angus")
@@ -61,7 +62,7 @@ INSIDE_RIGHTS = [
 SHIPPED = {TITLES: True, CONFINE: True, "ask-look": "never", "ask-arrange": "never", "ask-close": "always", "ask-read": "once", "ask-write": "always", "ask-pages": "once",
            "ask-open-addresses": "always", "ask-open-reviewed": "never", "ask-open-others": "once", "ask-open-documents": "never", "ask-open-files": "once", "ask-commands": "once", "ask-try": "always",
            "ask-settings": "once"}
-CLAIM, WAKE, TEST, CLEARED, PAIRED = "angus-configure", "angus:asked", "angus:test", "angus:cleared", "angus:paired"
+CLAIM, WAKE, TEST, CLEARED, PAIRED = "angus-configure", "angus:asked", "angus:test", "angus:cleared", "angus:helper"
 BY = [("", "Automatic"), ("processor", "The processor"), ("card", "The graphics card")]     # (the model inside OSSys)
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("helper", "OSSys Helper on this computer"), ("inside", "The model inside OSSys")]
@@ -77,7 +78,7 @@ WHERE = {
     "openrouter": ["What you write to Angus and show it, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
     "compatible": ["What you write to Angus and show it, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
                    "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs OSSys Helper (with 'this computer itself' ticked) or ossys-netd running: see Help."],
-    "helper": ["What you write to Angus and show it stays on this computer: OSSys Helper, the app, runs the model here.", "Get a model in the app's window first, under Models. The command ask uses the same one."],
+    "helper": ["What you write to Angus and show it stays on this computer: OSSys Helper, the app, runs the model here.", "Get a model in the app's window first, under Models. The command ask uses the same one, with the same settings."],
     "inside": ["What you write to Angus and show it goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers."],
 }
 
@@ -99,7 +100,8 @@ class Form:
     def __init__(self):
         self.pane, self.said, self.found, self.busy, self.rights, self.record = None, "", [], False, False, None
         self.keeper = ossys.lookup("ossys:model/keeper@0.6")
-        self.pairing = pairing.Pairing("models", lambda: wimp.offer_file(PAIRED, CLAIM))
+        self.options = {}     # (what the pane shows of the settings of OSSys Helper's models, by model and name, until Save)
+        helper.watch("angus", lambda: wimp.offer_file(PAIRED, CLAIM))
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
 
@@ -229,8 +231,8 @@ class Form:
             out.append({"kind": "button", "name": "speed-test", "label": "Test the speed"})
             if any(m.here() for m in localmodel.OFFERED):
                 out.append({"kind": "button", "name": "remove", "label": "Delete downloads"})
-        if provider == "helper" and not self.pairing.asking:
-            if self.pairing.paired():
+        if provider == "helper":
+            if helper.provides("models"):
                 out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"}]
             out.append({"kind": "button", "name": "rights", "label": "What it may do..."})
         if self.set["provider"] != "none":
@@ -239,23 +241,36 @@ class Form:
         return out
 
     def helper_controls(self):
-        """OSSys Helper's part: the pairing for its models, and which of them."""
-        n, p, label = self.now, self.pairing, lambda t: {"kind": "label", "label": t}
-        out = [label(w) for t in p.words() for w in textwrap.wrap(t, 95)]
-        if p.asking:
-            return [*out, {"kind": "button", "name": "pair-cancel", "label": "Stop asking", "options": ["here"]}]
-        if not p.paired():
-            return [*out, {"kind": "button", "name": "pair", "label": "Pair", "options": ["here"]}]
+        """OSSys Helper's part: which of its models, and what the app says may be set of each."""
+        n, label = self.now, lambda t: [{"kind": "label", "label": w} for w in textwrap.wrap(t, 95)]
+        if not helper.provides("models"):
+            return [w for t in helper.service("models", "") if t for w in label(t)] + [helper.button("helper-open")]
         some = [m for m in self.found if m] or ([n["model"]] if n["model"] else [])
-        if some:
-            code = list(dict.fromkeys([SAME, *some, *([n["code"]] if n["code"] else [])]))
-            return [*out, {"kind": "choice", "name": "found", "label": "Model", "value": n["model"] if n["model"] in some else "", "options": some},
-                    *([{"kind": "choice", "name": "code", "label": "For programming", "value": n["code"] or SAME, "options": code},
-                       label("Angus asks this one when your question is about code, and says so. The first answer waits while it is loaded.")] if len(code) > 2 else [])]
-        return [*out, label("Press List models to see those the app has.")]
+        if not some:
+            return label("Asking for its models..." if self.busy else "Press List models to see those the app has.")
+        code = list(dict.fromkeys([SAME, *some, *([n["code"]] if n["code"] else [])]))
+        out = [{"kind": "choice", "name": "found", "label": "Model", "value": n["model"] if n["model"] in some else "", "options": some}]
+        if len(code) > 2:
+            out += [{"kind": "choice", "name": "code", "label": "For programming", "value": n["code"] or SAME, "options": code},
+                    *label("Angus asks this one when your question is about code, and says so. The first answer waits while it is loaded.")]
+        for model in dict.fromkeys(m for m in (n["model"], n["code"]) if m):
+            options = anguslib.Provider.OPTIONS.get(model, [])
+            if options:
+                out.append({"kind": "heading", "name": f"options-{model}", "label": f"{model} in OSSys Helper"})
+            for o in options:
+                names = dict(o["values"])
+                out.append({"kind": "choice", "name": f"set:{o['name']}:{model}", "label": o["title"], "value": names.get(self.chosen(model, o), ""), "options": list(names.values())})
+                out += label(o["about"])
+        return out
+
+    def chosen(self, model, option):
+        """What a model's setting is: the user's choice, here or kept, or as the app has it."""
+        now = self.options.get((model, option["name"])) or anguslib.chosen().get(model, {}).get(option["name"])
+        return now if now in dict(option["values"]) else option["value"]
 
     def attach(self, pane):
         self.pane = pane
+        self.list_helpers()
 
     def refresh(self):
         if self.pane is not None:
@@ -273,6 +288,11 @@ class Form:
                 self.now[k] = v[k].strip()
         if self.now["code"] == SAME:
             self.now["code"] = ""
+        for k in (k for k in v if k.startswith("set:")):
+            _, name, model = k.split(":", 2)
+            o = next((o for o in anguslib.Provider.OPTIONS.get(model, ()) if o["name"] == name), None)
+            if o and (value := next((w for w, t in o["values"] if t == v[k]), None)):
+                self.options[model, name] = value
         return v.get("key", "")
 
     def save(self):
@@ -291,6 +311,11 @@ class Form:
         except ossys.Error as e:
             self.say(str(e.code))
             return False
+        for (model, name), value in self.options.items():
+            # (As the app has it is kept as no choice, so that it goes on being so.)
+            o = next((o for o in anguslib.Provider.OPTIONS.get(model, ()) if o["name"] == name), {})
+            anguslib.choose(model, name, "" if value == o.get("value") else value)
+        self.options = {}
         self.kept()
         return True
 
@@ -298,15 +323,24 @@ class Form:
         """List models and Test: what the pane shows is kept first; then a thread asks, since a server may be slow."""
         if self.busy or not self.save():
             return
+        self.begin(what)
+
+    def list_helpers(self):
+        """OSSys Helper's models and their settings, as the pane shows it, if that is the provider kept: nothing is kept for it."""
+        if self.now["provider"] == self.set["provider"] == "helper" and not self.found and not self.busy and helper.provides("models"):
+            self.begin("look")
+
+    def begin(self, what):
         if what == "test" and not self.now["model"]:
             return self.say("Press List models and choose one first." if self.now["provider"] == "helper" else "Give a model's name first, or press List models and choose one.")
         self.busy = True
-        self.say("Asking...")
+        if what != "look":
+            self.say("Asking...")
         provider = anguslib.Provider(None, self.keeper.status())
 
         def work():
             try:
-                r = (self.keeper.models if what == "list" else self.keeper.test)()
+                r = (self.keeper.test if what == "test" else self.keeper.models)()
                 body = b""
                 while len(body) < 8_000_000 and (piece := bytes(r["body"].read(262144))):
                     body += piece
@@ -336,6 +370,10 @@ class Form:
             return self.say(f"{who} answered, but not as a language model's server does. Check the address.")
         if self.set["provider"] == "helper":
             self.found = names
+            anguslib.Provider.OPTIONS = {m["id"]: anguslib.settings_of(m.get("options")) for m in said["data"] if isinstance(m.get("id"), str)}
+            if what == "look":
+                # (Nobody pressed anything: the models and their settings are there to choose from.)
+                return self.say(self.said)
             if names and self.now["model"] not in names:
                 self.now["model"] = names[0]
             return self.say(f"OSSys Helper has {len(names)} model{'' if len(names) == 1 else 's'} here. Choose one, then Save." if names else "OSSys Helper has no model yet: get one in its window, under Models.")
@@ -358,9 +396,9 @@ class Form:
             self.answered()
             return True
         if kind == "file-offered" and text == PAIRED:
-            if self.pairing.done():
-                self.ask("list")
-            elif not self.rights:
+            if not self.rights:
+                self.read()
+                self.list_helpers()
                 self.refresh()
             return True
         if kind == "file-offered" and text == CLEARED:
@@ -382,7 +420,8 @@ class Form:
             provider = next((p for p, w in PROVIDERS if w == chosen), "none")
             same = provider == self.set["provider"]
             self.now.update(provider=provider, model=self.set["model"] if same else "", code=self.set["code"] if same else "", address=self.set["address"] if same else "")
-            self.found, self.said = [], ""
+            self.found, self.said, self.options = [], "", {}
+            self.list_helpers()
             self.refresh()
         elif kind == "form-changed" and text == "by":
             chosen = dict(self.pane.get_values()).get("by", "")
@@ -400,13 +439,11 @@ class Form:
                 return self.say(str(e.code)) or True
             self.kept_choices()
             self.say("")
-        elif kind == "form-button" and text == "pair":
+        elif kind == "form-button" and text == "helper-open":
+            helper.open_section()
+        elif kind == "form-changed" and text == "code" and self.now["provider"] == "helper":
+            # (Its settings are shown with it.)
             self.read()
-            self.said = ""
-            self.pairing.ask()
-            self.refresh()
-        elif kind == "form-button" and text == "pair-cancel":
-            self.pairing.cancel()
             self.refresh()
         elif kind == "form-button" and text == "remove":
             try:
@@ -427,8 +464,10 @@ class Form:
                                      stderr=subprocess.DEVNULL, start_new_session=True)
                 self.say("Angus's window shows how the test goes.")
         elif kind == "form-changed" and text == "found":
+            self.read()
             self.now["model"] = dict(self.pane.get_values()).get("found", "")
             if self.now["provider"] == "helper":
+                self.refresh()
                 return True
             self.pane.update_controls([{"kind": "field", "name": "model", "label": "Model", "value": self.now["model"], "options": []}])
         elif kind == "form-button" and text == "rights":
@@ -466,7 +505,7 @@ class Form:
         return True
 
     def close(self):
-        self.pairing.close()
+        helper.unwatch("angus")
         try:
             self.claim.close()
         except Exception:

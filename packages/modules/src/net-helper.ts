@@ -6,9 +6,9 @@
 // cannot be read out. Not among the stored options, where the relay's token is: those are kept in /home, so they would
 // take it to other browsers and computers, where it is no use, and any program may read them.
 //
-// A pairing covers the jobs the user said yes to, each by itself: "network" (ADR 0199), "models" (net-helper-models.ts, ADR 0201) and
-// "usage" (net-helper-usage.ts, ADR 0204).
-import { err, ok, type Caller, type HelperState, type Result } from "@ossys/abi";
+// One pairing is for all the app provides (ADR 0211): "network" (ADR 0199), "models" (net-helper-models.ts, ADR 0201) and "usage"
+// (net-helper-usage.ts, ADR 0204), each while the user has it on in the app. Which those are it says when asked, after a pairing and by `refresh`.
+import { err, ok, type Caller, type HelperService, type HelperState, type Result } from "@ossys/abi";
 import type { NetPort, WebSocketLike } from "@ossys/kernel";
 import { line, models, MODELS, type HelperNeeds, type Line } from "./net-helper-models.ts";
 import { usage, USAGE } from "./net-helper-usage.ts";
@@ -20,14 +20,14 @@ const AT = `ws://127.0.0.1:${HELPER_PORT}`;
 export const HELPER_DB = "ossys-helper";
 /** The versions of the pairing's words, and of the app's Network job, spoken here. */
 const PAIRING = 1, NETWORK = 1;
-const JOBS: Record<string, number> = { network: NETWORK, models: MODELS, usage: USAGE };
+const JOBS: Record<string, [title: string, speaks: number]> = { network: ["Network", NETWORK], models: ["Models", MODELS], usage: ["Usage", USAGE] };
 /** How long the app has to answer, once connected; and how long the browser's own question may stand first. */
 const ANSWER_MS = 5000, ASKED_MS = 120_000;
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
 
 /** `listed`: the app said that it lets only the addresses on the user's list through (`Net.listed`). A token that is "" could not be read. */
-export interface Pairing { id: string; token: string; jobs: string[]; listed?: boolean }
+export interface Pairing { id: string; token: string; /** Those the app has on, as it last said. */ jobs: string[]; version?: string; listed?: boolean }
 export interface PairingStore { load(): Promise<Pairing | null>; save(p: Pairing | null): Promise<void> }
 
 function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -42,8 +42,8 @@ function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBReq
     };
   });
 }
-/** (`jobs`: not there in a pairing kept before there were two. `listed` is not sealed, so that it holds though the token cannot be read.) */
-interface Kept { id: string; jobs?: string[]; listed?: boolean; by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer }
+/** (`jobs` and `version`: not there in an older one. `listed` is not sealed, so that it holds though the token cannot be read.) */
+interface Kept { id: string; jobs?: string[]; version?: string; listed?: boolean; by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer }
 
 /** This browser's IndexedDB; in Node, which has none, nothing is kept beyond the module. */
 export const browserPairing: PairingStore = {
@@ -52,13 +52,13 @@ export const browserPairing: PairingStore = {
     const k = await inStore("readonly", (s) => s.get("pairing") as IDBRequest<Kept | undefined>);
     if (!k) return null;
     const token = await crypto.subtle.decrypt({ name: "AES-GCM", iv: k.iv, additionalData: utf8.encode(k.id) }, k.by, k.sealed).then((b) => text.decode(b), () => "");
-    return { id: k.id, jobs: k.jobs ?? ["network"], token, listed: !!k.listed };
+    return { id: k.id, jobs: k.jobs ?? ["network"], version: k.version ?? "", token, listed: !!k.listed };
   },
   async save(p) {
     if (typeof indexedDB === "undefined") return;
     if (!p) { await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(HELPER_DB); r.onsuccess = r.onblocked = () => done(); r.onerror = () => fail(r.error); }); return; }
     const by = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]), iv = crypto.getRandomValues(new Uint8Array(12));
-    const kept: Kept = { id: p.id, jobs: p.jobs, listed: !!p.listed, by, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(p.id) }, by, utf8.encode(p.token)) };
+    const kept: Kept = { id: p.id, jobs: p.jobs, version: p.version ?? "", listed: !!p.listed, by, iv, sealed: await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(p.id) }, by, utf8.encode(p.token)) };
     await inStore("readwrite", (s) => s.put(kept, "pairing"));
   },
 };
@@ -106,7 +106,7 @@ async function known(p: Pairing | null, nonce: unknown): Promise<{ id?: string; 
   return { id: p.id, proof: b64(await crypto.subtle.sign("HMAC", await keyed(p.token, "sign"), utf8.encode(`OSSys Helper site 1\0${nonce}`))) };
 }
 
-interface Said { type?: unknown; name?: unknown; version?: unknown; protocols?: unknown; jobs?: Record<string, { protocols?: unknown } | undefined>; number?: unknown; id?: unknown; token?: unknown; nonce?: unknown; message?: unknown }
+interface Said { type?: unknown; name?: unknown; version?: unknown; protocols?: unknown; jobs?: Record<string, { protocols?: unknown } | undefined>; number?: unknown; id?: unknown; token?: unknown; nonce?: unknown; message?: unknown; services?: unknown }
 
 /** One connection to the app's pairing path, whose words are JSON. */
 const talk = (port: NetPort): Line<Said> => line(port, `${AT}/ossys-helper`, ASKED_MS, (data) => JSON.parse(String(data)) as Said);
@@ -123,7 +123,11 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
   let kept: Pairing | null = null, trouble = "";
   /** How the last use of each job but the network's went. */
   let used: Record<string, { name: string; problem: string }> = {};
-  const needs = (job: string, path: string): HelperNeeds => ({ url: `${AT}${path}`, openMs: ASKED_MS, pairing: () => kept, terms, told: (name, problem) => { used[job] = { name, problem }; } });
+  const needs = (job: string, path: string): HelperNeeds => ({ url: `${AT}${path}`, openMs: ASKED_MS, pairing: () => kept, terms, told(name, problem) {
+    used[job] = { name, problem };
+    // (Turned on in the app since it was last asked: what else has changed there is found out with it.)
+    if (!problem && kept && !kept.jobs.includes(job)) void refresh();
+  } });
   const busy = usage(port, needs("usage", `/ossys-usage/${USAGE}`));
   let asking: { ws: WebSocketLike; number: string; answer: Promise<Result<void, string>> } | null = null;
   /** The app's word on its list, kept with the pairing: it holds while the app is away, and after OSSys has been closed. */
@@ -137,12 +141,13 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
     kept = p;
     used = {};
     busy.reset();
-    net.useHelper(p?.token && p.jobs.includes("network") ? helperRelay(p, listed(p)) : null);
+    // (With its list on it stays the one way out, though its networking is off.)
+    net.useHelper(p?.token && (p.jobs.includes("network") || p.listed) ? helperRelay(p, listed(p)) : null);
     net.listed = !!p?.listed;
   };
 
-  /** A connection on which each side has said what it speaks, the app that it has these jobs; or why there is none, in words. */
-  const greet = async (jobs: string[] = []): Promise<Result<{ t: Line<Said>; nonce: unknown }, string>> => {
+  /** A connection on which each side has said what it speaks; or why there is none, in words. */
+  const greet = async (): Promise<Result<{ t: Line<Said>; nonce: unknown; version: string }, string>> => {
     if (!port) return err("There is no network here.");
     let t: Line<Said>;
     try { t = talk(port); } catch (e) { return err(`The browser would not try to reach this computer (${e instanceof Error ? e.message : String(e)}).`); }
@@ -151,12 +156,35 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
     const hello = await t.next(ANSWER_MS);
     if (hello?.type !== "hello") { t.ws.close(); return err("Something else than OSSys Helper answers on this computer (port 7678)."); }
     const speaks = (v: unknown, one: number) => Array.isArray(v) && v.includes(one);
-    if (!speaks(hello.protocols, PAIRING) || !jobs.every((j) => speaks(hello.jobs?.[j]?.protocols, JOBS[j]!))) {
+    if (!speaks(hello.protocols, PAIRING) || Object.entries(hello.jobs ?? {}).some(([j, has]) => Object.hasOwn(JOBS, j) && !speaks(has?.protocols, JOBS[j]![1]))) {
       const why = (await t.next(1000))?.message;
       t.ws.close();
       return err(typeof why === "string" ? `${why.slice(0, 300)}.` : `This OSSys and OSSys Helper ${String(hello.version).slice(0, 20)} do not speak the same version: update the older of the two.`);
     }
-    return ok({ t, nonce: hello.nonce });
+    return ok({ t, nonce: hello.nonce, version: /^[\w.-]{1,20}$/.exec(String(hello.version))?.[0] ?? "" });
+  };
+
+  /** Asks the app which services it provides here now, and goes by that. */
+  const refresh = async (): Promise<Result<void, string>> => {
+    const p = kept;
+    if (!p?.token) return err("This browser is not paired with OSSys Helper.");
+    const g = await greet();
+    if (!g.ok) return g;
+    const { t, nonce, version } = g.value;
+    t.ws.send(JSON.stringify({ type: "services", ...await known(p, nonce) }));
+    const s = await t.next(ANSWER_MS);
+    t.ws.close();
+    if (s?.type !== "services" || !Array.isArray(s.services)) {
+      return err(s?.type === "refused" && typeof s.message === "string" ? `${s.message.slice(0, 300)}.` : `OSSys Helper ${version} did not say what it provides: a version before 0.2.10 cannot.`);
+    }
+    if (kept !== p) return err("The pairing was changed meanwhile.");
+    const jobs = (s.services as { name?: unknown; on?: unknown }[]).filter((x) => x?.on === true && typeof x.name === "string" && Object.hasOwn(JOBS, x.name)).map((x) => x.name as string);
+    if (jobs.join() === p.jobs.join() && version === p.version) return ok(undefined);
+    const now = { ...p, jobs, version };
+    // (What works goes on: a connection is not made anew for another service's sake, nor for a version alone.)
+    if (jobs.join() === p.jobs.join()) kept = Object.assign(p, now); else use(now);
+    try { await store.save(now); } catch { return err("This browser would not keep that: it lasts until OSSys is closed."); }
+    return ok(undefined);
   };
 
   const LISTED = " It allows only the addresses on its list, so OSSys's programs use no other way out while it is away. Forget lifts that: they may then use the site's relay again.";
@@ -171,7 +199,7 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
     },
     status(job = "network"): HelperState {
       const h = net.helper, paired = !!kept?.jobs.includes(job), number = asking?.number ?? "";
-      if (trouble || !paired) return { paired: !!trouble, connected: false, number, message: trouble && net.listed ? trouble + LISTED : trouble };
+      if (trouble || !paired) return { paired: !!trouble, connected: false, number, message: (trouble + (net.listed && (trouble || job === "network") ? LISTED : "")).trim() };
       if (job === "network") return { paired, connected: !!h?.ready, number, message: messageOf(h) + (net.listed ? LISTED : "") };
       const last = used[job];
       return { paired, connected: !!last?.name, number, message: last?.name ? `It answered: ${last.name}.` : last?.problem ? `Not there at the last try: ${last.problem}.` : "Not tried yet." };
@@ -180,18 +208,21 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
     models: models(port, needs("models", `/ossys-models/${MODELS}`)),
     /** How busy the computer is, for ossys:helper/usage. */
     usage: busy,
-    async pair(caller: Caller, job = "network"): Promise<Result<string, string>> {
-      if (!Object.hasOwn(JOBS, job)) return err("OSSys Helper has no such job.");
+    refresh,
+    services: (): HelperService[] => (kept ? Object.entries(JOBS).map(([name, [title]]) => ({ name, title, on: kept!.jobs.includes(name) })) : []),
+    /** The app's version, as it last said of itself on any connection. */
+    version: (): string => (kept ? /^OSSys Helper ([\w.-]{1,20})$/.exec([net.helper?.name, ...Object.values(used).map((u) => u.name)].find((n) => n) ?? "")?.[1] ?? kept.version ?? "" : ""),
+    async pair(caller: Caller): Promise<Result<string, string>> {
       asking?.ws.close();
       asking = null;
       let left = false;
       const stop = caller.onInterrupt(() => { left = true; });
       try {
-        const g = await greet([job]);
+        const g = await greet();
         if (!g.ok) return g;
-        const { t, nonce } = g.value, had = kept, mine = had?.token ? had : null;
+        const { t, nonce, version } = g.value, had = kept, mine = had?.token ? had : null;
         if (left) { t.ws.close(); return err("It was left off."); }
-        t.ws.send(JSON.stringify({ type: "pair", jobs: [job], ...await known(mine, nonce) }));
+        t.ws.send(JSON.stringify({ type: "pair", ...await known(mine, nonce) }));
         const n = await t.next(ANSWER_MS);
         if (n?.type !== "number" || typeof n.number !== "string" || !/^\d{3} \d{3}$/.test(n.number)) {
           t.ws.close();
@@ -200,17 +231,18 @@ export function control(net: HelperNet, port: NetPort | undefined, log: (m: stri
         const answer = (async (): Promise<Result<void, string>> => {
           const a = await t.next(ASKED_MS + ANSWER_MS);
           t.ws.close();
-          // (No token: the app knows this browser already, and the job is added to what it may use.)
+          // (No token: the app knows this browser already, and the one it has goes on.)
           const more = a?.type === "paired" && a.token === undefined && !!mine && a.id === mine.id;
           if (!more && (a?.type !== "paired" || typeof a.id !== "string" || typeof a.token !== "string" || !/^[\w-]{20,200}$/.test(a.token) || !/^\w{1,64}$/.test(a.id))) {
             return err(a?.type === "refused" && typeof a.message === "string" ? `Not paired: ${a.message.slice(0, 300)}.` : "Not paired: OSSys Helper was closed, or the question was left.");
           }
-          const p: Pairing = more ? { ...mine, jobs: [...new Set([...mine.jobs, job])] } : { id: a!.id as string, token: a!.token as string, jobs: [job], listed: !!had?.listed };
+          const p: Pairing = more ? { ...mine, version } : { id: a!.id as string, token: a!.token as string, jobs: [], version, listed: !!had?.listed };
           trouble = "";
           use(p);
-          log(`helper: paired with OSSys Helper on this computer (${p.jobs.join(", ")})`);
           try { await store.save(p); } catch { return err("Paired, but this browser would not keep it (its storage may be full or turned off): it lasts until OSSys is closed."); }
-          return ok(undefined);
+          const r = await refresh();
+          log(`helper: paired with OSSys Helper on this computer (${kept?.jobs.join(", ") || "nothing is on in it"})`);
+          return r.ok ? r : err(`Paired. ${r.error}`);
         })();
         const now = { ws: t.ws, number: n.number, answer };
         asking = now;

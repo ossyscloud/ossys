@@ -440,6 +440,14 @@ typedef struct { bool paired; bool connected; const char *number; const char *me
 static inline void ossys_put_helper_state(const ossys_helper_state_t *v) { ossys_w_bool(v->paired); ossys_w_bool(v->connected); ossys_w_string(v->number); ossys_w_string(v->message); }
 static inline void ossys_get_helper_state(ossys_helper_state_t *v) { v->paired = ossys_r_bool(); v->connected = ossys_r_bool(); v->number = ossys_r_string(); v->message = ossys_r_string(); }
 
+typedef struct { const char *name; const char *title; bool on; } ossys_helper_service_t;
+static inline void ossys_put_helper_service(const ossys_helper_service_t *v) { ossys_w_string(v->name); ossys_w_string(v->title); ossys_w_bool(v->on); }
+static inline void ossys_get_helper_service(ossys_helper_service_t *v) { v->name = ossys_r_string(); v->title = ossys_r_string(); v->on = ossys_r_bool(); }
+
+typedef struct { ossys_helper_service_t *items; uint32_t len; } ossys_helper_service_list_t;
+static inline void ossys_put_helper_service_list(const ossys_helper_service_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_helper_service(&v->items[i]); } }
+static inline void ossys_get_helper_service_list(ossys_helper_service_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_helper_service(&v->items[i]); } }
+
 typedef struct { const char *name; uint8_t busy; uint64_t memory; uint64_t used; } ossys_helper_card_t;
 static inline void ossys_put_helper_card(const ossys_helper_card_t *v) { ossys_w_string(v->name); ossys_w_u8(v->busy); ossys_w_u64(v->memory); ossys_w_u64(v->used); }
 static inline void ossys_get_helper_card(ossys_helper_card_t *v) { v->name = ossys_r_string(); v->busy = ossys_r_u8(); v->memory = ossys_r_u64(); v->used = ossys_r_u64(); }
@@ -3469,14 +3477,14 @@ static inline int ossys_fs_filesystem_root(ossys_handle self, ossys_handle *out,
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:helper/pairing@0.3.0 ------------------------------------------------------ */
+/* ---- ossys:helper/pairing@0.4.0 ------------------------------------------------------ */
 
 /* OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
-#define OSSYS_HELPER_PAIRING "ossys:helper/pairing@0.3"
+#define OSSYS_HELPER_PAIRING "ossys:helper/pairing@0.4"
 
 static inline int ossys_helper_pairing_status(ossys_handle self, ossys_helper_state_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_helper_state_t got; ossys_get_helper_state(&got); if (out) *out = got; }
@@ -3486,7 +3494,7 @@ static inline int ossys_helper_pairing_status(ossys_handle self, ossys_helper_st
 /* Asks the app to pair for its networking, and gives the number once the app shows it. The browser may ask the user first whether this site may reach this computer: it waits for that. An error in words where it cannot. */
 static inline int ossys_helper_pairing_pair(ossys_handle self, const char **out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "pair"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "pair"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3497,7 +3505,7 @@ static inline int ossys_helper_pairing_pair(ossys_handle self, const char **out,
 /* Waits for the user's answer in the app's window to what `pair` asked: kept, or why not. */
 static inline int ossys_helper_pairing_outcome(ossys_handle self, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "outcome"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "outcome"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3507,7 +3515,7 @@ static inline int ossys_helper_pairing_outcome(ossys_handle self, const char **e
 /* Leaves off asking: the app's window asks no more. */
 static inline int ossys_helper_pairing_cancel(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "cancel"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "cancel"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -3516,17 +3524,17 @@ static inline int ossys_helper_pairing_cancel(ossys_handle self) {
 /* Forgets the pairing here, and has the app forget it if it is running. */
 static inline int ossys_helper_pairing_forget(ossys_handle self, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "forget"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "forget"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage", how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is added to the pairing there is. */
+/* The same as `pair` since 0.4 (ADR 0211): one pairing is for all the app provides. */
 static inline int ossys_helper_pairing_pair_for(ossys_handle self, const char *job, const char **out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "pair-for"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "pair-for"))) return -1;
   ossys_w_reset(); ossys_w_string(job);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3534,29 +3542,64 @@ static inline int ossys_helper_pairing_pair_for(ossys_handle self, const char *j
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the last use of it went. */
+/* `status` for one of the app's jobs (0.2): "network" (as `status`), "models", its language models (ADR 0201), or "usage", how busy the computer is (ADR 0204). `paired`: whether the app provides it here, as it last said. For "models" and "usage" `connected` and `message` are how the last use of it went. */
 static inline int ossys_helper_pairing_status_for(ossys_handle self, const char *job, ossys_helper_state_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.3.0", "status-for"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "status-for"))) return -1;
   ossys_w_reset(); ossys_w_string(job);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_helper_state_t got; ossys_get_helper_state(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:helper/usage@0.3.0 -------------------------------------------------------- */
+/* The app's services as it last said, none where there is no pairing (0.4). Asks nobody. */
+static inline int ossys_helper_pairing_services(ossys_handle self, ossys_helper_service_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "services"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_helper_service_list_t got; ossys_get_helper_service_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Asks the app again which services it provides (0.4): the user may have turned one on or off there. An error in words where it cannot. */
+static inline int ossys_helper_pairing_refresh(ossys_handle self, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/pairing@0.4.0", "refresh"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:helper/usage@0.4.0 -------------------------------------------------------- */
 
 /* How busy the user's whole computer is, as OSSys Helper's job Usage tells it (0.3, ADR 0204): the Net module's. Privileged: granted to /apps/Utilities/!Usage alone, as what the whole computer is doing is not for every program to know. */
-#define OSSYS_HELPER_USAGE "ossys:helper/usage@0.3"
+#define OSSYS_HELPER_USAGE "ossys:helper/usage@0.4"
 
 /* The latest sample, at once. Called once a second for as long as they are wanted: the first call opens the connection to the app, and ten seconds without one close it. `cards`: whether the graphics cards are wanted, which the app measures only then. */
 static inline int ossys_helper_usage_latest(ossys_handle self, bool cards, ossys_helper_sample_t *out, ossys_helper_absence_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:helper/usage@0.3.0", "latest"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/usage@0.4.0", "latest"))) return -1;
   ossys_w_reset(); ossys_w_bool(cards);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_helper_absence_t got; ossys_get_helper_absence(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_helper_sample_t got; ossys_get_helper_sample(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:helper/about@0.4.0 -------------------------------------------------------- */
+
+/* Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks alone. */
+#define OSSYS_HELPER_ABOUT "ossys:helper/about@0.4"
+
+/* The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody. */
+static inline int ossys_helper_about_version(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:helper/about@0.4.0", "version"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

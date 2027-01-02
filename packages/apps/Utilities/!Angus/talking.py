@@ -337,6 +337,7 @@ class Talker:
             return False
         return True
 
+    levels = {}      # how long the model is to think, as the user chose in a conversation, by its name
     fetch = None     # the model inside OSSys the user has said may be downloaded, until it is
 
     def within(self):
@@ -364,7 +365,7 @@ class Talker:
         return fetch if fetch and not fetch.here() else None
 
     def others(self):
-        """The models the last question may be asked again with: [(name, title, whether it is to think first)]. Only the same provider's, so that the conversation goes nowhere new: of OSSys
+        """The models the last question may be asked again with: [(name, title, whether it is to think first, or for how long)]. Only the same provider's, so that the conversation goes nowhere new: of OSSys
         Helper's all it has, of another's the one set and the one for programming."""
         p, said = self.settings["provider"], self.talk.messages
         if p in ("none", "inside") or not said:
@@ -375,12 +376,26 @@ class Talker:
         else:
             some = [] if pictures else [n for n in (self.settings["model"], self.code_model()) if n]
         last, can = said[-1].get("model"), {h[0] for h in a.Provider.HERE if h[3]} if p == "helper" else set()
-        return [(n, title.get(n, n), False) for n in dict.fromkeys(some) if a.one_line(n, 80) != last or said[-1].get("think")] + \
-               [(n, f"{title.get(n, n)}, thinking first", True) for n in dict.fromkeys(some) if n in can and not (a.one_line(n, 80) == last and said[-1].get("think"))]
+        levels = {n: o["values"] for n in some if (o := a.levels(n))} if p == "helper" else {}
+        return [(n, title.get(n, n), False) for n in dict.fromkeys(some) if n not in levels and (a.one_line(n, 80) != last or said[-1].get("think"))] + \
+               [(n, f"{title.get(n, n)}, thinking {t.lower()}", v) for n, values in levels.items() for v, t in values if a.one_line(n, 80) != last or said[-1].get("level") != v] + \
+               [(n, f"{title.get(n, n)}, thinking first", True) for n in dict.fromkeys(some) if n in can and n not in levels and not (a.one_line(n, 80) == last and said[-1].get("think"))]
+
+    def level(self, model=None):
+        """How long the model that answers next (or `model`) is to think, where it can be told: (the values, each with its words; the one in force). What the user chose beside the field for
+        this conversation, else as its last answer was made, else as Configure has it. None: it cannot be told (or what may be set is not known yet)."""
+        model = model or self.model_now()
+        o = a.levels(model) if self.settings["provider"] == "helper" else None
+        if not o:
+            return None
+        # (One asked again was made so for that once.)
+        last = next((m["level"] for m in reversed(self.talk.messages) if m.get("level") and not m.get("again")), "")
+        may = dict(o["values"])
+        return o["values"], next((v for v in (self.levels.get(self.talk.name), last, a.chosen().get(model, {}).get("thinking")) if v in may), o["value"])
 
     def think_first(self):
         """Whether the user has ticked that the model is to think before it answers."""
-        return self.may_think() and wimp.get_option(THINK) == "on"
+        return wimp.get_option(THINK) == "on"
 
     def code_model(self):
         """The model of the same provider set for programming; "": the one set does it all."""
@@ -396,11 +411,12 @@ class Talker:
             self.ask(again=name, think=think)
 
     def may_think(self):
-        """Whether the model set may be able to think first: one of OSSys Helper's, until the app has said that it cannot."""
+        """Whether the model that answers next thinks or does not, as it is asked, and so has the tick: one of OSSys Helper's, until the app has said that it cannot. (Never one that is told
+        for how long: that has the choice, `level`, and not both.)"""
         if self.settings["provider"] != "helper":
             return False
-        names = {self.settings["model"], self.code_model()}
-        return not a.Provider.HERE or any(h[3] for h in a.Provider.HERE if h[0] in names)
+        model = self.model_now()
+        return not a.levels(model) and (not a.Provider.HERE or any(h[3] for h in a.Provider.HERE if h[0] == model))
 
     def ask(self, ready=False, again="", think=None):
         """Asks for an answer to the conversation's last message; `again`: by this model, though there is one. `think`: whether it is to think first (None: as the user has it)."""
@@ -422,7 +438,9 @@ class Talker:
             name = again or (name if code else "")
             model = a.Provider(self.asker, {**self.settings, "model": name} if name else self.settings)
             # (About programming it thinks first whatever the tick says: there it is worth the wait.)
-            model.think = program or self.think_first() if think is None else think
+            model.think = program or self.think_first() if think is None else think is True
+            if level := think if isinstance(think, str) else (self.level(model.model) or ((), ""))[1]:
+                model.set = {**model.set, "thinking": level}
         self.why.pop(self.talk.name, None)
         limit = self.limit()
         try:
@@ -471,7 +489,7 @@ class Talker:
         if cost is not None:
             cost["took"] = round(max(0, time.monotonic() - work.begun - getattr(work.actions, "waited", 0)), 1)
         if result["text"].strip() or did or steps or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("cost", cost), ("code", work.code), ("program", work.program), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("cost", cost), ("code", work.code), ("program", work.program), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks()), ("level", work.model.settled().get("thinking") if isinstance(work.model, a.Provider) else "")) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(work.model.model or work.model.who, 80), **more)
                 if work.actions and work.actions.before:

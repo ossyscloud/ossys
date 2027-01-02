@@ -1,4 +1,4 @@
-package ossys:helper@0.3.0;
+package ossys:helper@0.4.0;
 
 /// OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's.
 /// Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token
@@ -24,13 +24,23 @@ interface pairing {
   cancel: func();
   /// Forgets the pairing here, and has the app forget it if it is running.
   forget: func() -> result<_, string>;
-  /// `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage",
-  /// how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is
-  /// added to the pairing there is.
+  /// The same as `pair` since 0.4 (ADR 0211): one pairing is for all the app provides.
   pair-for: func(job: string) -> result<string, string>;
-  /// `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the
-  /// last use of it went.
+  /// `status` for one of the app's jobs (0.2): "network" (as `status`), "models", its language models (ADR 0201), or "usage", how busy the
+  /// computer is (ADR 0204). `paired`: whether the app provides it here, as it last said. For "models" and "usage" `connected` and `message` are
+  /// how the last use of it went.
   status-for: func(job: string) -> state;
+
+  /// One of the things the app can do for OSSys, and whether the user lets this browser have it now.
+  record service {
+    name: string,
+    title: string,
+    on: bool,
+  }
+  /// The app's services as it last said, none where there is no pairing (0.4). Asks nobody.
+  services: func() -> list<service>;
+  /// Asks the app again which services it provides (0.4): the user may have turned one on or off there. An error in words where it cannot.
+  refresh: func() -> result<_, string>;
 }
 
 /// How busy the user's whole computer is, as OSSys Helper's job Usage tells it (0.3, ADR 0204): the Net module's. Privileged: granted to
@@ -71,4 +81,10 @@ interface usage {
   /// The latest sample, at once. Called once a second for as long as they are wanted: the first call opens the connection to the app,
   /// and ten seconds without one close it. `cards`: whether the graphics cards are wanted, which the app measures only then.
   latest: func(cards: bool) -> result<sample, absence>;
+}
+
+/// Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks and /apps/!Configure alone.
+interface about {
+  /// The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody.
+  version: func() -> string;
 }

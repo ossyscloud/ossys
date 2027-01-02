@@ -332,7 +332,7 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:helper/pairing@0.3.0": {
+    "ossys:helper/pairing@0.4.0": {
         "funcs": {
             "status": ("status", [], ("record", [("paired", "bool"), ("connected", "bool"), ("number", "string"), ("message", "string")])),
             "pair": ("pair", [], ("result", "string", "string")),
@@ -341,13 +341,22 @@ INTERFACES = {
             "forget": ("forget", [], ("result", None, "string")),
             "pair_for": ("pair-for", ["string"], ("result", "string", "string")),
             "status_for": ("status-for", ["string"], ("record", [("paired", "bool"), ("connected", "bool"), ("number", "string"), ("message", "string")])),
+            "services": ("services", [], ("list", ("record", [("name", "string"), ("title", "string"), ("on", "bool")]))),
+            "refresh": ("refresh", [], ("result", None, "string")),
         },
         "resources": {
         },
     },
-    "ossys:helper/usage@0.3.0": {
+    "ossys:helper/usage@0.4.0": {
         "funcs": {
             "latest": ("latest", ["bool"], ("result", ("record", [("processor", "u8"), ("threads", "u32"), ("memory", "u64"), ("used", "u64"), ("cards", ("list", ("record", [("name", "string"), ("busy", "u8"), ("memory", "u64"), ("used", "u64")])))]), ("enum", ["not-paired", "not-allowed", "off", "away", "waiting"]))),
+        },
+        "resources": {
+        },
+    },
+    "ossys:helper/about@0.4.0": {
+        "funcs": {
+            "version": ("version", [], "string"),
         },
         "resources": {
         },

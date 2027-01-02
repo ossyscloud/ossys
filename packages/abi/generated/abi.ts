@@ -1879,7 +1879,7 @@ export interface FsFilesystemImpl {
   root(caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, FsErrno>>;
 }
 
-// ---- ossys:helper/pairing@0.3.0 ------------------------------------------------------
+// ---- ossys:helper/pairing@0.4.0 ------------------------------------------------------
 
 export interface HelperState {
   paired: boolean;
@@ -1888,6 +1888,14 @@ export interface HelperState {
   message: string;
 }
 const T_helper_pairing_state: TypeDesc = { k: "record", fields: [["paired", "bool"], ["connected", "bool"], ["number", "string"], ["message", "string"]], name: "state" };
+
+/** One of the things the app can do for OSSys, and whether the user lets this browser have it now. */
+export interface HelperService {
+  name: string;
+  title: string;
+  on: boolean;
+}
+const T_helper_pairing_service: TypeDesc = { k: "record", fields: [["name", "string"], ["title", "string"], ["on", "bool"]], name: "service" };
 
 /** OSSys Helper, the app on the user's own computer, as this browser is paired with it (ADR 0199): the Net module's. Privileged: granted to /apps/!Configure alone, so that only what the user presses there starts a pairing. The token the app gives is never given back here: it is kept sealed in this browser alone (Log out forgets it). */
 export interface HelperPairing extends Handle {
@@ -1905,12 +1913,18 @@ export interface HelperPairing extends Handle {
   /** Forgets the pairing here, and has the app forget it if it is running. */
   forget(): Result<void, string>;
   forgetAsync(): Promise<Result<void, string>>;
-  /** `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage", how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is added to the pairing there is. */
+  /** The same as `pair` since 0.4 (ADR 0211): one pairing is for all the app provides. */
   pairFor(job: string): Result<string, string>;
   pairForAsync(job: string): Promise<Result<string, string>>;
-  /** `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the last use of it went. */
+  /** `status` for one of the app's jobs (0.2): "network" (as `status`), "models", its language models (ADR 0201), or "usage", how busy the computer is (ADR 0204). `paired`: whether the app provides it here, as it last said. For "models" and "usage" `connected` and `message` are how the last use of it went. */
   statusFor(job: string): HelperState;
   statusForAsync(job: string): Promise<HelperState>;
+  /** The app's services as it last said, none where there is no pairing (0.4). Asks nobody. */
+  services(): HelperService[];
+  servicesAsync(): Promise<HelperService[]>;
+  /** Asks the app again which services it provides (0.4): the user may have turned one on or off there. An error in words where it cannot. */
+  refresh(): Result<void, string>;
+  refreshAsync(): Promise<Result<void, string>>;
 }
 export interface HelperPairingImpl {
   status(caller: Caller): MaybePromise<HelperState>;
@@ -1922,13 +1936,17 @@ export interface HelperPairingImpl {
   cancel(caller: Caller): MaybePromise<void>;
   /** Forgets the pairing here, and has the app forget it if it is running. */
   forget(caller: Caller): MaybePromise<Result<void, string>>;
-  /** `pair` for one of the app's jobs: "network" (as `pair`), "models", its language models (0.2, ADR 0201), or "usage", how busy the computer is (0.3, ADR 0204). Each is granted by itself in the app: a yes to one is no yes to another, and a second is added to the pairing there is. */
+  /** The same as `pair` since 0.4 (ADR 0211): one pairing is for all the app provides. */
   pairFor(job: string, caller: Caller): MaybePromise<Result<string, string>>;
-  /** `status` for one of the jobs (0.2). `paired`: whether the pairing covers it. For "models" and "usage" `connected` and `message` are how the last use of it went. */
+  /** `status` for one of the app's jobs (0.2): "network" (as `status`), "models", its language models (ADR 0201), or "usage", how busy the computer is (ADR 0204). `paired`: whether the app provides it here, as it last said. For "models" and "usage" `connected` and `message` are how the last use of it went. */
   statusFor(job: string, caller: Caller): MaybePromise<HelperState>;
+  /** The app's services as it last said, none where there is no pairing (0.4). Asks nobody. */
+  services(caller: Caller): MaybePromise<HelperService[]>;
+  /** Asks the app again which services it provides (0.4): the user may have turned one on or off there. An error in words where it cannot. */
+  refresh(caller: Caller): MaybePromise<Result<void, string>>;
 }
 
-// ---- ossys:helper/usage@0.3.0 --------------------------------------------------------
+// ---- ossys:helper/usage@0.4.0 --------------------------------------------------------
 
 /** A graphics card: how busy, in a hundred, and its memory in bytes. */
 export interface HelperCard {
@@ -1962,6 +1980,19 @@ export interface HelperUsage extends Handle {
 export interface HelperUsageImpl {
   /** The latest sample, at once. Called once a second for as long as they are wanted: the first call opens the connection to the app, and ten seconds without one close it. `cards`: whether the graphics cards are wanted, which the app measures only then. */
   latest(cards: boolean, caller: Caller): MaybePromise<Result<HelperSample, HelperAbsence>>;
+}
+
+// ---- ossys:helper/about@0.4.0 --------------------------------------------------------
+
+/** Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks alone. */
+export interface HelperAbout extends Handle {
+  /** The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody. */
+  version(): string;
+  versionAsync(): Promise<string>;
+}
+export interface HelperAboutImpl {
+  /** The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody. */
+  version(caller: Caller): MaybePromise<string>;
 }
 
 // ---- ossys:fs/host@0.1.0 -------------------------------------------------------------
@@ -4308,8 +4339,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:helper/pairing@0.3.0": {
-    id: "ossys:helper/pairing@0.3.0",
+  "ossys:helper/pairing@0.4.0": {
+    id: "ossys:helper/pairing@0.4.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_helper_pairing_state, names: [] },
       { name: "pair", js: "pair", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
@@ -4318,14 +4349,24 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "forget", js: "forget", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
       { name: "pair-for", js: "pairFor", params: ["string"], result: { k: "result", ok: "string", err: "string" }, names: ["job"] },
       { name: "status-for", js: "statusFor", params: ["string"], result: T_helper_pairing_state, names: ["job"] },
+      { name: "services", js: "services", params: [], result: { k: "list", t: T_helper_pairing_service }, names: [] },
+      { name: "refresh", js: "refresh", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:helper/usage@0.3.0": {
-    id: "ossys:helper/usage@0.3.0",
+  "ossys:helper/usage@0.4.0": {
+    id: "ossys:helper/usage@0.4.0",
     funcs: [
       { name: "latest", js: "latest", params: ["bool"], result: { k: "result", ok: T_helper_usage_sample, err: T_helper_usage_absence }, names: ["cards"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:helper/about@0.4.0": {
+    id: "ossys:helper/about@0.4.0",
+    funcs: [
+      { name: "version", js: "version", params: [], result: "string", names: [] },
     ],
     resources: {
     },
@@ -4897,16 +4938,24 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
   "ossys:fs/filesystem@0.11": FsFilesystem;
-  "ossys:helper/pairing@0.3.0": HelperPairing;
+  "ossys:helper/pairing@0.4.0": HelperPairing;
   "ossys:helper/pairing@0.0": HelperPairing;
   "ossys:helper/pairing@0.1": HelperPairing;
   "ossys:helper/pairing@0.2": HelperPairing;
   "ossys:helper/pairing@0.3": HelperPairing;
-  "ossys:helper/usage@0.3.0": HelperUsage;
+  "ossys:helper/pairing@0.4": HelperPairing;
+  "ossys:helper/usage@0.4.0": HelperUsage;
   "ossys:helper/usage@0.0": HelperUsage;
   "ossys:helper/usage@0.1": HelperUsage;
   "ossys:helper/usage@0.2": HelperUsage;
   "ossys:helper/usage@0.3": HelperUsage;
+  "ossys:helper/usage@0.4": HelperUsage;
+  "ossys:helper/about@0.4.0": HelperAbout;
+  "ossys:helper/about@0.0": HelperAbout;
+  "ossys:helper/about@0.1": HelperAbout;
+  "ossys:helper/about@0.2": HelperAbout;
+  "ossys:helper/about@0.3": HelperAbout;
+  "ossys:helper/about@0.4": HelperAbout;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -5098,8 +5147,9 @@ export interface ImplMap {
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
   "ossys:fs/locks@0.11.0": FsLocksImpl;
   "ossys:fs/filesystem@0.11.0": FsFilesystemImpl;
-  "ossys:helper/pairing@0.3.0": HelperPairingImpl;
-  "ossys:helper/usage@0.3.0": HelperUsageImpl;
+  "ossys:helper/pairing@0.4.0": HelperPairingImpl;
+  "ossys:helper/usage@0.4.0": HelperUsageImpl;
+  "ossys:helper/about@0.4.0": HelperAboutImpl;
   "ossys:fs/host@0.1.0": FsHostImpl;
   "ossys:io/console@0.2.0": IoConsoleImpl;
   "ossys:io/terminals@0.2.0": IoTerminalsImpl;

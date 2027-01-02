@@ -62,7 +62,7 @@ export function usage(port: NetPort | undefined, needs: HelperNeeds) {
     /** The latest sample, or why there is none: at once. */
     latest(wanted: boolean): Result<HelperSample, HelperAbsence> {
       const p = needs.pairing();
-      if (!port || !p?.token || !p.jobs.includes("usage")) return err("not-paired");
+      if (!port || !p?.token) return err("not-paired");
       asked = Date.now();
       if (cards !== wanted) { cards = wanted; if (now && ready) want(now); }
       if (!now && asked >= again) {

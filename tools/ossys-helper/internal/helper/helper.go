@@ -27,7 +27,7 @@ const DefaultPort = 7678
 type Job interface {
 	Name() string               // in the settings, and in a pairing's list
 	Title() string              // its tab
-	Asks() string               // what a yes lets a site do: "... may <this>"
+	Asks() string               // what it lets a site do: "... may <this>"
 	Path() string               // where its connections come, the version of its protocol last
 	Protocols() []int           // the versions of its protocol it speaks
 	Ticks() []Tick              // its own choices, each off as shipped
@@ -43,11 +43,6 @@ type Job interface {
 type Lister interface {
 	SetList(only bool, entries []string)    // as kept or as the user changed it
 	ReadEntry(typed string) (string, error) // an entry as it is kept, or why it is none
-}
-
-// Sizer is a job with things whose size the user chooses.
-type Sizer interface {
-	SetSize(name string, size int) error // as kept or as the user changed it; an error: there is no such thing, or size
 }
 
 // Tick is a choice of a job's, for its tab.
@@ -127,11 +122,6 @@ func New(version string, port, most int, system System, jobs ...Job) (*App, erro
 		}
 		if l, ok := j.(Lister); ok {
 			l.SetList(a.kept.job(j.Name()).Only, a.kept.job(j.Name()).List)
-		}
-		if z, ok := j.(Sizer); ok {
-			for name, size := range a.kept.job(j.Name()).Sizes {
-				z.SetSize(name, size) // (one that is not offered any more is passed over)
-			}
 		}
 		a.set(j)
 	}
@@ -213,26 +203,6 @@ func (a *App) Tick(name, tick string, on bool) error {
 	a.mu.Unlock()
 	j.SetTick(tick, on)
 	return err
-}
-
-// Size sets the size of one of a job's things, and keeps it.
-func (a *App) Size(name, what string, size int) error {
-	z, ok := a.job(name).(Sizer)
-	if !ok {
-		return errors.New("there is no such choice")
-	}
-	if err := z.SetSize(what, size); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	k := a.kept.job(name)
-	if k.Sizes == nil {
-		k.Sizes = map[string]int{}
-	}
-	k.Sizes[what] = size
-	a.kept.Jobs[name] = k
-	return a.keep()
 }
 
 const listMost = 1000
@@ -318,18 +288,11 @@ func (a *App) Allow(id, job string, on bool) error {
 	if s == nil || a.job(job) == nil {
 		return errors.New("there is no such site")
 	}
-	jobs := []string{}
-	for _, j := range s.Jobs {
-		if j != job {
-			jobs = append(jobs, j)
-		}
-	}
-	if on {
-		jobs = append(jobs, job)
-	} else {
+	s.Denied = slices.DeleteFunc(slices.Clone(s.Denied), func(j string) bool { return j == job })
+	if !on {
+		s.Denied = append(s.Denied, job)
 		a.cut(codeDenied, "this site may no longer use "+a.job(job).Title(), func(l *live) bool { return l.site == id && l.job == job })
 	}
-	s.Jobs = jobs
 	return a.keep()
 }
 

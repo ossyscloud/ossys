@@ -34,6 +34,7 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
     const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "ask.py", "quick.py", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "documents.py", "meant.py", "pages.py", "plan.py", "record.py", "results.py", "within.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    for (const n of ["angus", "helper", "helppage", "wrapped"]) files[`apps/!Configure/${n}.py`] = new URL(`../../apps/!Configure/${n}.py`, import.meta.url);
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
@@ -192,20 +193,19 @@ print(seen > 5)`)).toBe("True\n");
   it("asks OSSys Helper's model on this computer, as ask does; and with the app away says so, and asks nobody else (ADR 0201)", async () => {
     const configure = (then = "") => python("/apps/!Configure", `
 import traceback
-k, h = ossys.lookup("ossys:model/keeper@0.6"), ossys.lookup("ossys:helper/pairing@0.2")
+k, h = ossys.lookup("ossys:model/keeper@0.6"), ossys.lookup("ossys:helper/pairing@0.4")
 def tried(f):
     try: r = f(); return r and [r["status"], json.loads(bytes(r["body"].read(65536)))]
     except ossys.Error as e: return e.code
 ${then}`);
     const before = asked.length;
-    // Its models are not asked by a pairing for its network: a yes to one is none to the other.
+    // One pairing is for all it provides, which it says itself: its models, and no networking here.
     app.running = true;
     expect(await configure(`
 h.forget(); k.set("helper", "", "small:4b", 100, b"")
-print(tried(k.models)); h.pair(); h.outcome(); print(tried(k.models), h.status()["paired"], h.status_for("models")["paired"])
-print(h.pair_for("models")); h.outcome(); print(h.status()["paired"], h.status_for("models")["paired"], [m["id"] for m in tried(k.models)[1]["data"]], h.status_for("models")["message"])
-k.set("helper", "", "small:4b", 100, b"")`)).toBe("not-paired\nnot-paired True False\n123 456\nTrue True ['small:4b'] It answered: stand-in.\n");
-    expect(app.jobs).toEqual(["network", "models"]);
+print(tried(k.models)); print(h.pair()); h.outcome()
+print(h.status()["paired"], h.status_for("models")["paired"], [m["id"] for m in tried(k.models)[1]["data"]], h.status_for("models")["message"], [s["name"] for s in h.services() if s["on"]])
+k.set("helper", "", "small:4b", 100, b"")`)).toBe("not-paired\n123 456\nFalse True ['small:4b'] It answered: stand-in. ['models']\n");
     app.answer = (q) => ((q.messages as { text: string }[]).at(-1)!.text.includes("too much") ? [[0x93, "\x03\0too long"]]
       : (q.messages as { role: string }[]).at(-1)!.role === "user" && q.tools ? [[0x91, { text: "Let me look." }], [0x91, { calls: [{ id: "c1", name: "look", arguments: { at: "x" } }] }], [0x92, { end: "calls", read: 7, wrote: 5 }]]
       : [[0x91, { doing: "loading" }], [0x91, { thought: "A cat. " }], [0x91, { text: "It is " }], [0x91, { text: "blue." }], [0x92, { end: "stop", read: 7, wrote: 5 }]]);
@@ -234,6 +234,47 @@ ask("too much")`)).toBe(["The model runs in OSSys Helper on this computer (small
 p = a.Provider(asker, asker.status()); p.think = True
 print(a.converse(p, [{"role": "user", "text": "Hard"}], lambda t: None, stop)["text"], a.Provider.HERE)`)).toBe("It is blue. [('small:4b', 'Small', True, True)]\n");
     expect([app.asked.at(-2)!.think, app.asked.at(-1)!.think]).toEqual([undefined, true]);
+    // Its settings, as the app lists them: what the user chose, and nothing that is not listed. (The option is kept here in the test's own way.)
+    expect(await python(ANGUS, `${ask}
+kept = []
+from ossys import wimp
+wimp.get_option, wimp.set_option = (lambda n, d="": kept[-1] if kept else d), (lambda n, v: kept.append(v))
+a.choose("small:4b", "context", "8192"); a.choose("small:4b", "other", "1")
+p = a.Provider(asker, asker.status())
+a.converse(p, [{"role": "user", "text": "Hard"}], lambda t: None, stop); print(p.size(), kept[-1])
+a.choose("small:4b", "context", ""); a.choose("small:4b", "other", ""); p = a.Provider(asker, asker.status())
+a.converse(p, [{"role": "user", "text": "Hard"}], lambda t: None, stop); print(p.size(), kept[-1])`)).toBe('8192 {"small:4b": {"context": "8192", "other": "1"}}\n4096 {}\n');
+    expect(app.asked.slice(-2).map((q) => q.set)).toEqual([{ context: "8192" }, undefined]);
+    // How long it thinks: as Configure has it in a new conversation, as the user chose in this one, and for once when it is asked again.
+    expect(await python(ANGUS, `${ask}
+import talking
+a.chosen = lambda: {"small:4b": {"thinking": "low"}}
+t = talking.Talker(); t.look()
+a.Provider(asker, t.settings).size(); print(t.level(), t.may_think())
+a.Provider.OPTIONS["small:4b"].append({"name": "thinking", "title": "", "about": "", "values": [("low", "Briefly"), ("high", "Longest")], "value": "low"})
+def last(**more): t.talk.messages.append({"role": "assistant", "text": "x", "model": "small:4b", **more})
+print(t.level()[1]); t.levels[t.talk.name] = "high"; print(t.level()[1])
+t.talk.messages.append({"role": "user", "text": "Hard"}); last(level="high"); print([(w, v) for _, w, v in t.others()], t.may_think())
+t.levels.clear(); print(t.level()[1]); t.talk.messages.clear(); last(level="high", again=True); print(t.level()[1])
+p = a.Provider(asker, t.settings); p.set = {**p.set, "thinking": "high"}; print(p.settled())`)).toBe(
+      "None True\nlow\nhigh\n[('Small, thinking briefly', 'low')] False\nhigh\nlow\n{'thinking': 'high'}\n");
+    // Configure's own pane offers them, and keeps one; as the app has it is kept as no choice.
+    expect(await configure(`
+import base64, sys, types
+from ossys import wimp
+sys.path.insert(0, "/apps/!Configure")
+import angus, anguslib
+kept = []
+wimp.get_option, wimp.set_option = (lambda n, d="": next((v for m, v in reversed(kept) if m == n), d)), (lambda n, v: kept.append((n, v)))
+wimp.claim_files = lambda c: types.SimpleNamespace(close=lambda: None)
+angus.Form.list_helpers = lambda self: None
+f = angus.Form(); anguslib.Provider.OPTIONS = {"small:4b": anguslib.settings_of(tried(k.models)[1]["data"][0]["options"])}
+c = lambda: next(c for c in f.controls() if c.get("name", "").startswith("set:"))
+print(c())
+f.pane = types.SimpleNamespace(get_values=lambda: [("found", "small:4b"), ("set:context:small:4b", shown)])
+for shown in ("8,192", "4,096"): print(f.save(), c()["value"], anguslib.chosen())`)).toBe(
+      `{'kind': 'choice', 'name': 'set:context:small:4b', 'label': 'How much it can hold', 'value': '4,096', 'options': ['4,096', '8,192']}\n` +
+      "True 8,192 {'small:4b': {'context': '8192'}}\nTrue 4,096 {}\n");
     // Not again once the file is written.
     const before2 = app.answer;
     app.answer = (q) => ((q.messages as { role: string }[]).at(-1)!.role === "user" ? [[0x91, { calls: [{ id: "c1", name: "write_file", arguments: {} }] }], [0x92, { end: "calls", read: 7, wrote: 5 }]] : before2(q));

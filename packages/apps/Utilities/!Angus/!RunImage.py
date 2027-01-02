@@ -135,7 +135,8 @@ class Main(Window):
             {"kind": "button", "name": "window", "label": "Show a window..."},
             {"kind": "button", "name": "new", "label": "New"},
             {"kind": "button", "name": "talks", "label": "Conversations"},
-            *([{"kind": "tick", "name": "think", "label": "Think first", "value": "on" if self.app.think_first() else "off"}] if self.app.may_think() else [])])
+            *([{"kind": "tick", "name": "think", "label": "Think first", "value": "on" if self.app.think_first() else "off"}] if self.app.may_think() else []),
+            *([{"kind": "choice", "name": "level", "label": "Thinks", "value": dict(level[0]).get(level[1], ""), "options": [t for _, t in level[0]]}] if (level := self.app.level()) else [])])
 
     def web_link(self, url, label):
         return self.href(label, lambda: self.app.open_web(url))
@@ -275,7 +276,7 @@ class Main(Window):
             return (f"{'' if m is self.app.talk.messages[0] else '<hr>'}<p><b>You</b> <small>{esc(when)}</small></p><p>{esc(m['text']).replace(chr(10), '<br>')}</p>"
                     + (f"<ul>{''.join(shown)}</ul>" if shown else ""))
         uses = self.uses(m["text"], back) if m["text"].strip() else ""
-        by = esc(a.one_line(m.get('model', ''), 80)) + (", for code" if m.get("code") is True else "") + (", thinking first" if m.get("think") is True else "") + (", asked again" if m.get("again") is True else "")
+        by = esc(a.one_line(m.get('model', ''), 80)) + (", for code" if m.get("code") is True else "") + (", thinking first" if m.get("think") is True else "") + esc(self.thought(m)) + (", asked again" if m.get("again") is True else "")
         out = [f"<p><b>Angus</b> <small>{by} &nbsp; {uses}</small></p>",
                self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()),
                f"<p><small>{within.NO_FILE if m['nothing'] == 'files' else within.NOTHING}</small></p>" if m.get("nothing") else "",
@@ -296,6 +297,11 @@ class Main(Window):
         if m is self.app.talk.messages[-1] and m["role"] == "assistant" and not self.app.work:
             out.append(self.again_with())
         return "".join(out)
+
+    def thought(self, m):
+        """How long the model was told to think, in words."""
+        o = a.levels(m.get("model")) if isinstance(m.get("model"), str) and m.get("level") else None
+        return f", thinking {dict(o['values']).get(m['level'], m['level']).lower()}" if o else ""
 
     def again_with(self):
         """The models the last question may be asked again with, each to be pressed."""
@@ -378,6 +384,7 @@ class Angus(talking.Talker):
         super().__init__()
         self.tb = toolbox.load(os.path.join(APP, "Res"))
         self.claim, self.receiving = wimp.claim_files([CLAIM]), wimp.receive_handed(["angus"])
+        self.learnt = False
         self.main = self.talks = self.recorded = self.changed = self.choosing = self.busy = self.bar = None
         self.doer = Doer(self)
         self.boxes, self.sheets, self.undos, self.windows = {}, {}, {}, queue.SimpleQueue()
@@ -832,6 +839,7 @@ class Angus(talking.Talker):
         self.give_up()
         self.show()
         self.talk, self.showing, self.unread = self.history.new(), [], ""
+        self.main.bar()
         self.main.follow = True
         self.main.render("#end")
 
@@ -844,6 +852,7 @@ class Angus(talking.Talker):
         except (OSError, ValueError):
             return self.box("That conversation is no longer there.")
         self.show()
+        self.main.bar()
         self.main.follow = True
         self.main.render("#end")
 
@@ -889,9 +898,19 @@ class Angus(talking.Talker):
 
     # -- Windows --
 
+    def learn(self):
+        """What OSSys Helper says may be set of its models, for the choice beside the field. (By a thread: the browser may be asking whether the site may reach this computer.)"""
+        if self.settings["provider"] == "helper" and not a.Provider.OPTIONS:
+            def work(p=a.Provider(self.asker, self.settings)):
+                p.size()
+                self.learnt = True
+                wimp.offer_file(WAKE, CLAIM)
+            threading.Thread(target=work, daemon=True).start()
+
     def show(self):
         if self.main is None:
             self.look()
+            self.learn()
             self.main = Main(self)
             self.main.bar()
             self.main.render("#end")
@@ -985,6 +1004,9 @@ class Angus(talking.Talker):
             # (Any program may offer anything here: what is offered so is never taken for a file the user shows.)
             if event["text"] == WAKE:
                 self.woken = False
+                if self.learnt:
+                    self.learnt = False
+                    self.reads()
             elif event["text"] == TEST:
                 self.test()
             elif event["text"] == ASK:
@@ -1015,6 +1037,10 @@ class Angus(talking.Talker):
                 win.chosen()
         elif kind == "form-changed" and event["text"] == "think" and win is self.main and win:
             wimp.set_option(talking.THINK, dict(win.window.get_values()).get("think", "off"))
+        elif kind == "form-changed" and event["text"] == "level" and win is self.main and win:
+            if level := self.level():
+                chosen = dict(win.window.get_values()).get("level")
+                self.levels[self.talk.name] = next((v for v, t in level[0] if t == chosen), level[1])
         elif kind == "form-button" and win is self.main and win:
             self.button(event["text"])
         elif kind == "key-press" and event["text"] == "Escape" and win is self.main and win:
@@ -1028,6 +1054,8 @@ class Angus(talking.Talker):
             had = self.settings
             self.look()
             if had != self.settings:
+                self.learn()
+                win.bar()
                 win.render()
         elif kind in ("close-request", "window-closed") and target in self.sheets:
             self.sheets.pop(target).close()

@@ -878,7 +878,7 @@ static void icon_menu(void) {
   ossys_kernel_system_stats_t stats = { 0 };
   ossys_string_option_t zone = { false, NULL };
   ossys_handle env;
-  const char *browser = "", *graphics = "";
+  const char *browser = "", *graphics = "", *helper = "";
   ossys_kernel_process_list(procs, &tasks);
   ossys_kernel_modules_areas(modules, &areas);
   ossys_kernel_modules_enumerate(modules, &loaded);
@@ -887,6 +887,8 @@ static void icon_menu(void) {
   ossys_desktop_wimp_get_option(ossys_wimp(), "system.browser", &browser);
   /* (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.) */
   ossys_desktop_wimp_get_option(ossys_wimp(), "system.graphics", &graphics);
+  /* (Which OSSys Helper this browser is paired with, as it last said: nobody is asked.) */
+  if (ossys_lookup(OSSYS_HELPER_ABOUT, &env) == 0) { ossys_helper_about_version(env, &helper); ossys_drop(env); }
   uint64_t held = 0;
   for (uint32_t i = 0; i < tasks.len; i++) held += tasks.items[i].memory;
   for (uint32_t i = 0; i < areas.len; i++) held += areas.items[i].bytes;
@@ -906,6 +908,8 @@ static void icon_menu(void) {
     text("Memory in use: %s", size(held)), text("Time zone: %s", zone.some && *zone.value ? zone.value : "UTC0"),
     /* (The commits the image was built from, the base's and each component's.) */
     "Components: see /sys/components",
+    /* (The last, as it is left out where there is no pairing.) */
+    text("OSSys Helper: %s, paired with this browser", helper ? helper : ""),
   };
   /* (A new version of OSSys waiting for the next start: the page says so, and Restart takes it.) */
   const char *update = "";
@@ -916,7 +920,7 @@ static void icon_menu(void) {
   e[0] = ossys_menu_entry("Info");
   e[0].info = (ossys_string_list_t){ about, COUNT(about) };
   e[1] = ossys_menu_entry("System info");
-  e[1].info = (ossys_string_list_t){ system, COUNT(system) };
+  e[1].info = (ossys_string_list_t){ system, COUNT(system) - !(helper && *helper) };
   /* (The release notes, in a new tab of the browser: the page's changelog.html, at this version's release.) */
   e[2] = ossys_menu_entry("What's new...");
   e[3] = ossys_menu_entry("Check for updates");

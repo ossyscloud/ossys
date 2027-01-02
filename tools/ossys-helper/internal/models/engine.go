@@ -220,7 +220,7 @@ type loaded struct {
 	OnCard int64  `json:"card"`
 	Until  int64  `json:"until"`
 	as     string // the name it is loaded by
-	holds  int    // the context it is loaded with; 0: not said
+	Holds  int    `json:"holds"` // the context it is loaded with; 0: not said
 }
 
 func (e *engine) loaded(ctx context.Context) *loaded {

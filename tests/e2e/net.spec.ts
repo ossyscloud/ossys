@@ -304,7 +304,7 @@ test("Configure has a Network pane: mode, relay, token, and what carries traffic
   expect(await page.evaluate(() => localStorage.getItem("ossys-options"))).toContain('["network.mode","Off"]');
 });
 
-test("OSSys Helper is paired from Configure's Network section at the user's word in the app, carries programs' connections after a reload too, and is forgotten", async ({ page }) => {
+test("OSSys Helper is paired from its own section of Configure at the user's word in the app, carries programs' connections after a reload too, and is forgotten", async ({ page }) => {
   const program = new URL("../../.cache/helper/ossys-helper", import.meta.url).pathname;
   const HELPER_VERSION = readFileSync(new URL("../../tools/ossys-helper/version", import.meta.url), "utf8").trim();
   test.skip(!existsSync(program), "tools/ossys-helper/build.sh has not been run");
@@ -329,18 +329,25 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
       return async (line: string, timeout = 30_000) => { await toFront(term); return typeCommand(page, term.locator(".window-text"), line, timeout); };
     };
     let run = await desk();
-    await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
-    const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Network configuration" }) });
-    await pane.locator('button[data-name="helper-pair"]').click({ timeout: 60_000 });
+    await run("/apps/!Configure/!Run 'OSSys Helper' >/dev/null 2>&1 &");
+    const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "OSSys Helper configuration" }) });
+    await pane.locator('button[data-name="pair"]').click({ timeout: 60_000 });
     await expect(pane).toContainText(/shows the number \d{3} \d{3}\./, { timeout: 20_000 });
     const number = /shows the number (\d{3} \d{3})/.exec(await pane.innerText())![1]!;
     expect(said).toContain(`${new URL(page.url()).origin}, in `);
     expect(said).toContain(`It shows the number ${number}.`);
     await page.waitForTimeout(1600);
     app!.stdin!.write("yes\n");
-    await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
-    await pane.locator('button[data-name="test"]').click();
-    await expect(pane).toContainText(`Now: Using OSSys Helper ${HELPER_VERSION} on this computer.`, { timeout: 20_000 });
+    // Nothing is on in the app yet: turned on there, and found out at Refresh.
+    await expect(pane).toContainText("Nothing is on.", { timeout: 20_000 });
+    app!.stdin!.write('{"do":"turn","job":"network","on":true}\n');
+    await pane.locator('button[data-name="refresh"]').click();
+    await expect(pane).toContainText("Network: on (", { timeout: 20_000 });
+    await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+    const network = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Network configuration" }) });
+    await expect(network).toContainText("OSSys Helper provides this.", { timeout: 60_000 });
+    await network.locator('button[data-name="test"]').click();
+    await expect(network).toContainText(`Now: Using OSSys Helper ${HELPER_VERSION} on this computer.`, { timeout: 20_000 });
     // (What this browser keeps has no token to be read in it.)
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/helper.{0,40}[\w-]{43}/i);
     run = await desk();
@@ -351,15 +358,16 @@ test("OSSys Helper is paired from Configure's Network section at the user's word
     await expect.poll(() => said).toContain('"refused":[{"to":"127.0.0.1:9"');
     // Its list of allowed addresses is on, and the app is closed: still nothing goes another way, after a reload too, until it is forgotten.
     app!.stdin!.write('{"do":"only","job":"network","on":true}\n');
-    await expect.poll(async () => run("netstatus")).toContain("It allows only the addresses on its list.");
+    // (It may be folded at the Terminal's edge.)
+    await expect.poll(async () => (await run("netstatus")).replace(/\s/g, "")).toContain("Itallowsonlytheaddressesonitslist.");
     app!.kill();
     run = await desk();
     expect(await run("netstatus")).toContain("OSSys Helper allows only the addresses on its list, and is not there");
     expect(await run("host example.com; echo status=$?")).toMatch(/status=[1-9]/);
     await start();
-    await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+    await run("/apps/!Configure/!Run 'OSSys Helper' >/dev/null 2>&1 &");
     await expect(pane).toContainText("Forget lifts that", { timeout: 60_000 });
-    await pane.locator('button[data-name="helper-forget"]').click({ timeout: 60_000 });
+    await pane.locator('button[data-name="forget"]').click({ timeout: 60_000 });
     await expect(pane).toContainText("Forgotten, here and in OSSys Helper", { timeout: 20_000 });
     await expect.poll(() => { app!.stdin!.write('{"do":"state"}\n'); return said; }, { timeout: 10_000 }).toContain('"sites":[]');
   } finally {

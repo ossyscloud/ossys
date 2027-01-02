@@ -177,16 +177,13 @@ func TestAnswers(t *testing.T) {
 	}
 	hear(opPiece, 2, `{"calls":[{"id":"c","name":"look","arguments":{"at":"x"}}]}`)
 	hear(opDone, 2, `{"end":"calls","read":7,"wrote":5,"kept":3,"read_ms":20,"wrote_ms":1000}`)
-	// The context the user chose is what the model is loaded with, and half of it the most of an answer; the page is told of it.
-	if j.SetSize("qwen3.5:4b", 5) == nil || j.SetSize("none", 65536) == nil || j.SetSize("qwen3.5:4b", 65536) != nil {
-		t.Error("a size that is none was taken, or one that is was not")
-	}
+	// The context OSSys sets is what the model is loaded with, and half of it the most of an answer.
 	p.send(opModels, 30, "")
-	hear(opListed, 30, `"context":65536`)
-	p.send(opAsk, 31, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"hello"}]}`)
+	hear(opListed, 30, `"context":16384`)
+	p.send(opAsk, 31, "\x00"+`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"hello"}],"set":{"context":"65536"}}`)
 	load(31)
 	if _, _, text := p.recv(); !strings.Contains(text, `num_ctx\":65536`) || !strings.Contains(text, `num_predict\":32768`) {
-		t.Errorf("the chosen context is not asked: %s", text)
+		t.Errorf("the context that was set is not asked: %s", text)
 	}
 	p.recv()
 	p.recv()
@@ -263,9 +260,19 @@ func TestAnswers(t *testing.T) {
 }
 
 func TestRefused(t *testing.T) {
-	ask := func(q string) error { _, _, err := sayable([]byte(q), New("", "").context); return err }
+	ask := func(q string) error { _, _, err := sayable([]byte(q)); return err }
 	if err := ask(`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"x","pictures":["/9j/"]}]}`); err != nil {
 		t.Error(err)
+	}
+	// (Its settings, as listed: a context and how long to think; nothing that is not.)
+	_, set, err := sayable([]byte(`{"model":"gpt-oss:120b","messages":[{"role":"user","text":"x"}],"set":{"context":"65536","thinking":"high"}}`))
+	if err != nil || set["think"] != "high" || set["options"].(map[string]any)["num_ctx"] != 65536 || set["options"].(map[string]any)["num_predict"] != 32768 {
+		t.Error(set, err)
+	}
+	for _, q := range []string{`{"context":"1"}`, `{"context":"999999999"}`, `{"thinking":"high"}`, `{"num_gpu":"1"}`, `{"context":65536}`} {
+		if ask(`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"x"}],"set":`+q+`}`) == nil {
+			t.Errorf("set: %s", q)
+		}
 	}
 	for _, q := range []string{``, `[]`, `{"model":"other","messages":[{"role":"user","text":"x"}]}`, `{"model":"qwen3.5:4b","messages":[]}`,
 		`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"x"}],"keep_alive":-1}`, `{"model":"qwen3.5:4b","messages":[{"role":"user","text":"x"}],"options":{}}`,
@@ -277,12 +284,12 @@ func TestRefused(t *testing.T) {
 		}
 	}
 	// One that cannot but think is told to do so as little as it can, with room for it beside the length asked for; its thoughts go back.
-	_, asked, err := sayable([]byte(`{"model":"gpt-oss:120b","most":100,"messages":[{"role":"user","text":"x"},{"role":"assistant","thought":"hm","calls":[{"id":"1","name":"a","arguments":{}}]}]}`), New("", "").context)
+	_, asked, err := sayable([]byte(`{"model":"gpt-oss:120b","most":100,"messages":[{"role":"user","text":"x"},{"role":"assistant","thought":"hm","calls":[{"id":"1","name":"a","arguments":{}}]}]}`))
 	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":"low"`) || !strings.Contains(string(text), `"num_predict":4196`) || !strings.Contains(string(text), `"thinking":"hm"`) {
 		t.Errorf("%v %s", err, text)
 	}
 	// One that can is told to think when the question asks for it, with room for that; one that cannot is not asked.
-	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`), New("", "").context)
+	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`))
 	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) || !strings.Contains(string(text), `"draft_num_predict":2`) || !strings.Contains(string(text), `"num_batch":2048`) {
 		t.Errorf("%v %s", err, text)
 	}

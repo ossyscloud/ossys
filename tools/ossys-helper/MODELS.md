@@ -4,7 +4,7 @@ What OSSys and OSSys Helper say to each other about language models (ADR 0201). 
 loaded, and questions with their answers. There is no word in it for fetching, deleting, making or copying a model, nor for anything else Ollama can do.
 
 The connection is a WebSocket to `ws://127.0.0.1:7678/ossys-models/1`, begun as every job's is (`../ossys-netd/PROTOCOL.md`, "Proof: OSSys Helper"): CHALLENGE,
-PROOF, HELLO with the token of a pairing that has a yes for `models`, then WELCOME. Frames are the relay's: an operation (1 byte), a number the page chooses for each
+PROOF, HELLO with the token of a pairing, then WELCOME. Frames are the relay's: an operation (1 byte), a number the page chooses for each
 question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a payload is words, they are JSON.
 
 | From the page | | From the app | |
@@ -16,9 +16,10 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
 | | | `0x93` FAILED | in place of an answer, or in the middle of one: a code (2 bytes, little-endian), then why, in words |
 | | | `0x8f` ERROR | the connection is over: a code, then why |
 
-- **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures","thinks"}],"loaded":null or {"name","size","card","until"}}`. Only models that are here whole. `thinks` (since 0.2.3): it can think before it answers, if the question asks for that.
-- `context` is the tokens the model is loaded to hold: since 0.2.4 the user may choose it in the app, so it can differ from one LISTED to the next. The page cannot set it.
-- **ASK**: `{"model","most","messages","tools","think"}`. `think` (since 0.2.3, and only for a model whose `thinks` is true): it is to think first. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
+- **LISTED**: `{"ollama":true,"models":[{"name","title","maker","size","context","tools","pictures","thinks","options"}],"loaded":null or {"name","size","card","until","holds"}}`. Only models that are here whole. `thinks` (since 0.2.3): it can think before it answers, if the question asks for that.
+- `context` is the tokens the model is loaded to hold where a question does not say (from 0.2.4 to 0.2.9 the user could choose it in the app's window).
+- `options` (since 0.2.10) are what OSSys may set for a question, for its user to choose there: `[{"name","title","about","values":[{"value","title"}],"value"}]`, `value` being what it is when the question does not say. Every model has `context`; `thinking` is for a model made to be told how long to think. OSSys shows them as they come, so that a new one needs no change there. An option of another `context` than the model is loaded with loads it again.
+- **ASK**: `{"model","most","messages","tools","think","set"}`. `set` (since 0.2.10): options by name, each one of its values as listed; another name or value is refused. `think` (since 0.2.3, and only for a model whose `thinks` is true): it is to think first. A message: `{"role","text","thought","pictures","calls","call","tool"}`; `role` is `system`, `user`, `assistant` or `tool`;
   `pictures` are JPEGs or PNGs in base64; `calls` are what the assistant asked for, `{"id","name","arguments"}`; `call` and `tool` say which of them a `tool` message
   answers; `thought` is what an assistant message came with, sent back only if the app gave it. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.
 - **PIECE**: `{"text"}` or `{"calls"}`; since 0.2.1 also `{"thought"}`, what the model thinks before it answers, never part of the answer, and `{"doing"}`, what is

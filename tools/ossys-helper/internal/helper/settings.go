@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // settings are what is kept, in one file only the user can read. No token is among them, only each one's hash; nor
@@ -22,7 +23,6 @@ type jobKept struct {
 	Ticks map[string]bool `json:"ticks"`
 	Only  bool            `json:"only,omitempty"` // a Lister's: nothing but what is on its list
 	List  []string        `json:"list,omitempty"`
-	Sizes map[string]int  `json:"sizes,omitempty"` // a Sizer's, by name: those the user chose
 }
 
 // site is a site in one browser that the user said yes to.
@@ -30,8 +30,9 @@ type site struct {
 	ID      string   `json:"id"`
 	Origin  string   `json:"origin"`
 	Browser string   `json:"browser"`
-	Hash    string   `json:"hash"` // SHA-256 of its token, base64
-	Jobs    []string `json:"jobs"` // what it may use: those it was given a yes for, and no other
+	Hash    string   `json:"hash"`             // SHA-256 of its token, base64
+	Denied  []string `json:"denied,omitempty"` // the jobs it may not use, though they are on
+	Jobs    []string `json:"jobs,omitempty"`   // (until 0.2.9 each job was asked for by itself, and these it was given: `load` makes the rest Denied)
 	Added   int64    `json:"added"`
 }
 
@@ -53,12 +54,7 @@ func (s *settings) site(id string) *site {
 }
 
 func (s *site) may(job string) bool {
-	for _, j := range s.Jobs {
-		if j == job {
-			return true
-		}
-	}
-	return false
+	return !slices.Contains(s.Denied, job)
 }
 
 // TokenHash is what is kept of a token. (A token is 256 random bits, so a plain hash cannot be guessed back.)
@@ -94,6 +90,16 @@ func (a *App) load() error {
 	}
 	if k.Jobs == nil {
 		k.Jobs = map[string]jobKept{}
+	}
+	for i := range k.Sites {
+		if s := &k.Sites[i]; s.Jobs != nil {
+			for _, j := range a.jobs {
+				if !slices.Contains(s.Jobs, j.Name()) {
+					s.Denied = append(s.Denied, j.Name())
+				}
+			}
+			s.Jobs = nil
+		}
 	}
 	a.kept = k
 	return nil

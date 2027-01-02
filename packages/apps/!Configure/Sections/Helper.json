@@ -1,0 +1,9 @@
+{
+  "title": "OSSys Helper",
+  "sprite": "helper",
+  "order": 99,
+  "style": "both",
+  "live": false,
+  "form": "helper",
+  "controls": []
+}

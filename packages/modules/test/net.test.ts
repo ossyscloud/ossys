@@ -481,12 +481,14 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     } }));
     let helper!: HelperPairing, usage!: HelperUsage;
     await kernel!.install({
-      manifest: { title: "Pairer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:helper/pairing@0.3", "ossys:helper/usage@0.3"] },
-      init: async (ctx) => { helper = await ctx.lookup("ossys:helper/pairing@0.3") as never; usage = await ctx.lookup("ossys:helper/usage@0.3") as never; return {}; },
+      manifest: { title: "Pairer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:helper/pairing@0.4", "ossys:helper/usage@0.3"] },
+      init: async (ctx) => { helper = await ctx.lookup("ossys:helper/pairing@0.4") as never; usage = await ctx.lookup("ossys:helper/usage@0.3") as never; return {}; },
     });
     const why = () => usage.latestAsync(true).then((r) => (r.ok ? "a sample" : r.error));
-    const pair = async (job: string) => {
-      expect(await helper.pairForAsync(job)).toMatchObject({ ok: true });
+    const turn = (job: string, on: boolean) => type(JSON.stringify({ do: "turn", job, on }));
+    const provided = async () => (await helper.servicesAsync()).filter((s) => s.on).map((s) => s.title).join();
+    const pair = async () => {
+      expect(await helper.pairAsync()).toMatchObject({ ok: true });
       const outcome = helper.outcomeAsync();
       await new Promise((r) => setTimeout(r, 1600));
       type("yes");
@@ -494,10 +496,13 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     };
     await start(port, third);
     expect(await why()).toBe("not-paired");
-    // A yes to another job is none to this one.
-    await pair("network");
-    expect(await why()).toBe("not-paired");
-    await pair("usage");
+    // One pairing is for all that is on in the app, which is asked again at Refresh.
+    turn("network", true);
+    await pair();
+    expect(await provided()).toBe("Network");
+    expect(await helper.statusForAsync("usage")).toMatchObject({ paired: false });
+    turn("usage", true);
+    await expect.poll(async () => { await helper.refreshAsync(); return provided(); }).toBe("Network,Usage");
     // At once, whether or not there is a sample yet.
     expect(await why()).toBe("waiting");
     await expect.poll(why, { timeout: 5000 }).toBe("a sample");
@@ -540,6 +545,7 @@ describe.skipIf(!existsSync(HELPER))("OSSys Helper (the program itself, tools/os
     });
     expect(await helper.pairAsync()).toMatchObject({ ok: false, error: expect.stringContaining("did not answer") });
     await start(port);
+    type('{"do":"turn","job":"network","on":true}');
     const number = await helper.pairAsync();
     expect(number).toMatchObject({ ok: true });
     await expect.poll(() => said).toContain(`https://ossys.test, in a browser, asks to use this computer. It shows the number ${(number as { value: string }).value}`);

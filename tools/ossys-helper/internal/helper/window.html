@@ -39,7 +39,8 @@ pre { font-size: 11px; white-space: pre-wrap; user-select: text; }
 <section id="question" hidden role="alertdialog" aria-labelledby="origin">
 <h2>A site asks to use this computer</h2>
 <p id="origin"></p><p class="dim" id="browser"></p>
-<p id="asks"></p>
+<p>If you say yes, it may use what is ticked here. You can change this at any time, in each one's tab.</p>
+<div id="offers"></div>
 <p>It shows this number. If the page you are looking at shows another, or you did not ask for this, answer No.</p>
 <p id="number"></p>
 <div class="row"><button id="no">No</button><button id="yes">Yes, let it</button></div>
@@ -102,14 +103,6 @@ function modelsPage(j) {
   const tight = (m) => (!m.tight ? [] : [el("p", { className: "bad", textContent: `This computer has ${Math.round(s.memory / 2 ** 30)} GB of main memory, and this model needs ${m.main} GB${m.alone ? ", unless the graphics card holds it" : ": it may be very slow, slow the whole computer down, or not start"}.` })]);
   const DOING = { starting: "Starting Ollama...", loading: "Being read from the disc into memory. For a large model this can take some minutes...", reading: "Processing the conversation (prefill)...", thinking: "Thinking (decode)...", answering: "Writing the answer (decode)..." };
   const words = (n) => Math.max(1, Math.round(n * 0.75));
-  // (For a model that is here. What it costs cannot be said beforehand: it depends on the card, and on what else uses it.)
-  const holds = (m) => {
-    const pick = el("select", { key: `holds ${m.name}` }, ...s.sizes.map((n) => el("option", { key: n, value: String(n), textContent: `${n.toLocaleString("en-GB")} tokens${n === m.context ? " (as shipped)" : ""}` })));
-    pick.value = String(m.holds);
-    pick.onchange = (e) => send({ do: "size", job: j.name, name: m.name, size: Number(e.target.value) });
-    return [el("label", { className: "row" }, el("span", { textContent: "Context size" }), pick),
-      dim(`How much it can hold at once: the conversation, files and its thinking, about ${(Math.round(m.holds * 0.75 / 1000) * 1000).toLocaleString("en-GB")} words. One answer may take half. More needs more of the card's memory, and can make it slower. A change counts from the next question, which loads the model again.`)];
-  };
   const out = [el("section", {}, tick("Models is on", j.on, (on) => send({ do: "turn", job: j.name, on })),
     dim(!j.on ? "Off: nothing of it is running, and connections are refused." : last.paused ? "Paused: connections are refused." : "OSSys may ask the models here. What is asked and answered stays on this computer, and is not shown, kept or logged by this app."),
     ...(s.problem ? [el("p", { className: "bad", textContent: s.problem })] : []))];
@@ -128,9 +121,9 @@ function modelsPage(j) {
     return [el("p", { className: "named" }, el("span", {}, el("b", { textContent: m.title }), ` ${size(m.size)}${m.here ? ", here" : ""}`), ...(m.suits ? [el("span", { className: `tag ${m.suits === "yes" ? "good" : "bad"}`, textContent: m.suits === "yes" ? "Suitable" : "Unsuitable" })] : [])),
       ...(m.suits ? [el("p", { className: m.suits === "yes" ? "" : "bad", textContent: m.why })] : []),
       dim(`${m.good} By ${m.maker}. It needs ${m.needs}. Licence: ${m.licence}.${i === 0 ? " Suggested for a card of 8 GB." : ""}`),
-      ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.card ? "" : " It runs by the processor alone."}` }),
+      ...(l ? [el("p", { textContent: `Loaded: ${size(l.card)} on the graphics card, ${size(Math.max(0, l.size - l.card))} in main memory.${l.holds ? ` It holds ${l.holds.toLocaleString("en-GB")} tokens: choose how many in OSSys, in Configure, under Angus.` : ""}${l.card ? "" : " It runs by the processor alone."}` }),
         ...(l.card && !m.sparse && l.size - l.card > 1e8 ? [el("p", { className: "bad", textContent: `The graphics card had no room for ${size(l.size - l.card)} of it. The processor does that part, which makes the model slow. Close programs that use the card (browsers and games do), press Free the memory and ask again; or take ${m.holds > m.context ? "a smaller context size" : "a smaller model"}.` })] : [])] : []),
-      ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...(m.suits ? [] : tight(m)), ...(m.here ? holds(m) : []),
+      ...(s.doing?.model === m.name ? [el("p", { textContent: DOING[s.doing.what] })] : []), ...(m.suits ? [] : tight(m)),
       ...doing(m.name), ...(s.task?.what === m.name ? [] : [...(m.here ? [] : lacks(m.room)), el("div", { className: "row" }, ...(m.here ? [button("Delete", "delete", m.name, !j.on || busy), ...(l ? [button("Free the memory", "free", m.name, !!s.doing)] : [])]
         : [button(m.part > 1e6 ? "Go on fetching" : "Get", "get", m.name, !j.on || busy || s.free < m.room), ...(m.part > 1e6 ? [button("Delete what has come", "delete", m.name, !j.on || busy)] : [])]))])];
   })));
@@ -147,7 +140,7 @@ function usagePage(j) {
     dim("The card is asked only while OSSys shows it. Asking can keep a laptop's card awake: if so, untick the graphics card in OSSys, in Configure, under Usage."))];
 }
 const atWork = (s) => !!(s.loaded || s.doing);
-const NEXT = "In OSSys, open Configure, then Network (or Angus for the models, or Usage), and press Pair under OSSys Helper.";
+const NEXT = "In OSSys, open Configure, then OSSys Helper, and press Pair.";
 function sitesPage(s) {
   const list = s.sites.map((x) => el("section", { key: x.id }, el("h2", { textContent: x.origin }), el("p", { className: "dim", textContent: `In ${x.browser}, since ${new Date(x.added * 1000).toLocaleDateString()}. ${x.connected ? "Connected now." : "Not connected."}` }),
     ...s.jobs.map((j) => tick(`May use ${j.title}`, x.jobs.includes(j.name), (on) => send({ do: "allow", site: x.id, job: j.name, on }))),
@@ -177,7 +170,7 @@ function got(s) {
   $("question").hidden = !q;
   if (q) {
     $("origin").textContent = q.origin; $("browser").textContent = `In ${q.browser}`; $("number").textContent = q.number;
-    $("asks").textContent = `If you say yes, its programs may ${q.asks.join(", and ")}. This turns ${q.jobs.join(" and ")} on.`;
+    fit($("offers"), s.jobs.flatMap((j) => [tick(j.title, j.on, (on) => send({ do: "turn", job: j.name, on })), el("p", { className: "dim", textContent: `Its programs may ${j.asks}.` })]));
     for (const b of ["yes", "no"]) { $(b).disabled = !q.ready; $(b).onclick = () => send({ do: "answer", id: q.id, on: b === "yes" }); }
     if (!q.ready) setTimeout(() => send({ do: "state" }), 500);
   }

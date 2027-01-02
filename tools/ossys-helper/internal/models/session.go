@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,8 @@ type question struct {
 	Messages []message `json:"messages"`
 	Tools    []tool    `json:"tools"`
 	Think    bool      `json:"think"` // first, where the model can: a better answer, and a later one
+	// (of the model's options, by name; what is not here is as the app has it)
+	Set map[string]string `json:"set"`
 }
 
 type message struct {
@@ -177,11 +180,13 @@ func (j *Job) listed(ctx context.Context) any {
 		Tools    bool   `json:"tools"`
 		Pictures bool   `json:"pictures"`
 		Thinks   bool   `json:"thinks"`
+
+		Options []option `json:"options"`
 	}
 	list, ollama := []one{}, j.hasOllama()
 	for i := range offered {
 		if m := &offered[i]; ollama && j.has(m) {
-			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, j.context(m), m.Tools, m.Pictures, m.Thinks})
+			list = append(list, one{m.Name, m.Title, m.Maker, m.Size, m.Context, m.Tools, m.Pictures, m.Thinks, m.options()})
 		}
 	}
 	return map[string]any{"ollama": ollama, "models": list, "loaded": j.engine.loaded(ctx)}
@@ -265,8 +270,8 @@ type ending struct {
 	WroteMs int64 `json:"wrote_ms"`
 }
 
-// sayable makes of a question what Ollama is asked: every field of it is made here. `context` is how much a model is to hold.
-func sayable(body []byte, context func(*model) int) (*model, map[string]any, error) {
+// sayable makes of a question what Ollama is asked: every field of it is made here.
+func sayable(body []byte) (*model, map[string]any, error) {
 	bad := func(why string) (*model, map[string]any, error) { return nil, nil, refusal{invalid, why} }
 	var q question
 	d := json.NewDecoder(bytes.NewReader(body))
@@ -329,18 +334,31 @@ func sayable(body []byte, context func(*model) int) (*model, map[string]any, err
 		}
 		messages = append(messages, one)
 	}
-	holds := context(m)
+	holds, think := m.Context, m.think
+	options := m.options()
+	for name, to := range q.Set {
+		i := slices.IndexFunc(options, func(o option) bool { return o.Name == name })
+		if i < 0 || !slices.ContainsFunc(options[i].Values, func(v value) bool { return v.Value == to }) {
+			return bad("this model has no such setting")
+		}
+		if name == "context" {
+			holds, _ = strconv.Atoi(to)
+		} else {
+			think = to
+		}
+	}
 	most := holds / 2
 	if q.Most > 0 {
 		most = min(most, q.Most)
 	}
 	// (What does not fit is an error, never a conversation cut without a word; and it does not think first, so that it begins to answer at
 	// once. One that cannot help it thinks as little as it can, and what it thinks is not counted in the length asked for.)
-	think := m.think
 	if q.Think && m.Thinks {
 		think, most = true, holds/2
 	} else if think == nil {
 		think = false
+	} else if think != m.think {
+		most = holds / 2
 	} else {
 		most = min(most+thinkMost, holds/2)
 	}
@@ -370,7 +388,7 @@ func pictures(ask map[string]any) bool {
 }
 
 func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*ending, error) {
-	m, ask, err := sayable(body, j.context)
+	m, ask, err := sayable(body)
 	if err != nil {
 		return nil, err
 	}
@@ -511,7 +529,7 @@ func (j *Job) now(m *model, doing string) {
 // question is read. What it gives ends that, and is called before anything else is said.
 func (j *Job) begins(ctx context.Context, m *model, as string, holds int, piece func(any) bool) func() {
 	before, l := j.engine.loadings(), j.engine.loaded(ctx)
-	if l != nil && l.as == as && (l.holds == 0 || l.holds == holds) { // (with another context it is loaded again)
+	if l != nil && l.as == as && (l.Holds == 0 || l.Holds == holds) { // (with another context it is loaded again)
 		before--
 	}
 	ctx, stop := context.WithCancel(ctx)

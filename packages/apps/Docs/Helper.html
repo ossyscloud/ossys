@@ -13,11 +13,14 @@ for Angus and <code>ask</code>, on your own graphics card, and <a href="#usage">
 <h2>Pair it with OSSys</h2>
 <ol>
 <li>Start OSSys Helper on this computer. Its icon appears by the clock.</li>
-<li>In OSSys, open <b>Configure &#9656; Network</b> and press <b>Pair</b>, under <b>OSSys Helper on this computer</b>.</li>
+<li>In OSSys, open <b>Configure &#9656; OSSys Helper</b> and press <b>Pair</b>.</li>
 <li>The browser may ask whether this site may reach this computer, or other apps on this device. Allow it.</li>
-<li>OSSys Helper shows this site's address and a number. If Configure shows the same number, press <b>Yes, let it</b>. If
-not, or if you did not ask, press <b>No</b>.</li>
+<li>OSSys Helper shows this site's address and a number, and what it can provide: <b>Network</b>, <b>Models</b> and <b>Usage</b>. Tick what you
+want. If Configure shows the same number, press <b>Yes, let it</b>. If not, or if you did not ask, press <b>No</b>.</li>
 </ol>
+<p>You pair once, for all of it. Configure &#9656; OSSys Helper lists what the app provides, and you use each in its own section: Network, Angus and
+Usage. If you turn something on or off in the app later, press <b>Refresh</b> there. To keep one thing from one site, untick it in the app's <b>Sites</b> tab.
+<b>System info</b>, in the menu of the OSSys icon at the right of the icon bar, says which version you are paired with.</p>
 <p>Each browser is paired by itself. Logging out of OSSys forgets the pairing.</p>
 
 <h2>Which connection is used</h2>
@@ -49,7 +52,7 @@ Angus is to use. Such programs often trust whatever connects from this computer.
 <code>*</code> at the end: <code>www.google*</code> also allows <code>www.google.example.com</code>, which could be anyone's.</p>
 <p>What was refused is listed below, with a button to allow it. Your home network and this computer stay closed unless you tick them, whatever is on the list.</p>
 <p><b>While the list is on</b>, OSSys's programs in this browser use no other way out, even if the app is closed: not the site's relay, and not the
-browser. To lift that, turn the list off in the app, or press <b>Forget</b> in Configure &#9656; Network. Logging out of OSSys lifts it too.</p>
+browser. To lift that, turn the list off in the app, or press <b>Forget</b> in Configure &#9656; OSSys Helper. Logging out of OSSys lifts it too.</p>
 <p><b>What the list does not hold:</b></p>
 <ul>
 <li>What the browser fetches itself: pages in Browse (those in WebDog are held), npm's downloads, Mail and Chat, Angus's model on the internet, and
@@ -66,9 +69,9 @@ OSSys's own files and storage.</li>
 it in a folder of its own and installs nothing. If you have Ollama already, yours is left alone and not used.</li>
 <li>Press <b>Get</b> beside a model. Each is marked <b>Suitable</b> or <b>Unsuitable</b> for this computer, by its main memory and its graphics card, with the reason. You can still get one that is not. The app can see NVIDIA cards only. For a card of 4 GB take Qwen3.5 2B, which fits whole.
 The app also says if this computer has too little memory, or too little room on the disc.</li>
-<li>In OSSys, open <b>Configure &#9656; Angus</b>, choose <b>OSSys Helper on this computer</b> and press <b>Pair</b>. The app asks
-you, even if it is paired for the network already.</li>
-<li>Choose the model, press <b>Test</b>, then <b>Save</b>.</li>
+<li>In OSSys, open <b>Configure &#9656; Angus</b>, and choose <b>OSSys Helper on this computer</b>. If it says that Models is off, press
+<b>Refresh</b> in Configure &#9656; OSSys Helper.</li>
+<li>Press <b>Save</b>, choose the model, press <b>Test</b>, then <b>Save</b>.</li>
 </ol>
 <p>The first answer takes longer, as the model is read from the disc: up to some minutes for the largest. Angus says what is
 being done meanwhile. The model then stays in memory for fifteen minutes after the last question; <b>Free the memory</b> ends that at once. The tab shows how much of it is on the graphics card and how fast it wrote.</p>
@@ -76,9 +79,9 @@ being done meanwhile. The model then stays in memory for fifteen minutes after t
 so at a time: its thinking first, if it thinks, and then the answer. Where part of the model is in main memory the processor does much of that, and the card is less busy.</p>
 <p>If the tab says that the graphics card had no room for part of a model, answers are slow. Close programs that use the card, such as games
 and other browsers, press <b>Free the memory</b> and ask again, or choose a smaller model. The two largest are made to lie mostly in main memory, and do not say this.</p>
-<p><b>Context size</b>, under each model you have, is how much it can hold at once: the conversation, the files you show it and its thinking. One answer may take half of it, so if a
+<p><b>How much it can hold</b>, for each model you chose in Configure &#9656; Angus, is its context size: the conversation, the files you show it and its thinking, all at once. One answer may take half of it, so if a
 long program is cut off before its end, choose a larger one. A larger one needs more of the graphics card's memory and can make the model slower; if it does, go back. The change counts from the
-next question. Angus shows how full it is at the bottom of its window.</p>
+next question, for which the model is loaded again: some minutes, for the largest. gpt-oss also has <b>How long it thinks</b>. Angus shows how full it is at the bottom of its window.</p>
 <p>You can stop a download and go on with it later. <b>Delete</b> removes a model or Ollama from the disc.</p>
 <p>If the app is not running, Angus and <code>ask</code> say so. They never ask a model on the internet instead.</p>
 <p>While Ollama runs, other programs on this computer can use it too, or delete its models: it has no password. Websites cannot.</p>
@@ -88,8 +91,8 @@ next question. Angus shows how full it is at the bottom of its window.</p>
 Helper it shows your whole computer: the processor, an NVIDIA graphics card and the memory.</p>
 <ol>
 <li>Put Usage on the icon bar: open <b>Configure &#9656; Icon bar</b> and drag it there from Apps &#9656; Utilities.</li>
-<li>Press the right mouse button on the graph, choose <b>Configure...</b>, and press <b>Pair</b>. The app asks you, even if it is paired for something else
-already. Your yes turns its <b>Usage</b> on.</li>
+<li>Press the right mouse button on the graph, and choose <b>Configure...</b>. It says whether OSSys Helper
+provides the figures: for that, <b>Usage</b> has to be on in the app.</li>
 <li>In the same place, tick what to show and choose the colours. The lines are drawn one over the other, and you can see each through the others.</li>
 </ol>
 <p>Click the graph for a larger one with the figures. If the app is closed, paused or has Usage turned off, the graph goes back to OSSys's own use, and the
@@ -105,7 +108,7 @@ updates.</p>
 <h2>Stop it</h2>
 <ul>
 <li>To pause it or quit, press the right mouse button on its icon by the clock. Closing its window leaves it running.</li>
-<li>To forget it, press <b>Forget</b> in Configure &#9656; Network, or <b>Remove</b> in the app's Sites tab.</li>
+<li>To forget it, press <b>Forget</b> in Configure &#9656; OSSys Helper, or <b>Remove</b> in the app's Sites tab.</li>
 </ul>
 
 <h2>If it does not work</h2>
@@ -117,7 +120,7 @@ settings with the button at the left of the address, allow it, and pair again.</
 <dd>After an answer of No, or three questions left unanswered, the app stops listening to questions. In its Sites tab,
 press <b>Let a site ask</b>.</dd>
 <dt>Network, Models or Usage is off in OSSys Helper, or OSSys Helper is paused</dt>
-<dd>Turn it on in the app.</dd>
+<dd>Turn it on in the app, and press <b>Refresh</b> in Configure &#9656; OSSys Helper.</dd>
 <dt>OSSys Helper allows only the addresses on its list, and is not there</dt>
 <dd>Start the app and turn its Network on, or lift the list (see <a href="#list">Allow only some addresses</a>).</dd>
 </dl>

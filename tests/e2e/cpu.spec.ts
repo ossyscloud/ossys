@@ -177,7 +177,8 @@ async function standIn(asked: string[]): Promise<{ stop(): Promise<void>; start(
     const heard = (m: Buffer) => {
       if (path === "/ossys-helper") {
         const said = JSON.parse(m.toString()) as { type: string };
-        if (said.type === "hello") say({ type: "hello", name: "OSSys Helper", version: "0.2.3", protocols: [1], jobs: { usage: { path: "/ossys-usage/1", protocols: [1] } }, nonce: "AAAA" });
+        if (said.type === "hello") say({ type: "hello", name: "OSSys Helper", version: "0.2.10", protocols: [1], jobs: { usage: { path: "/ossys-usage/1", protocols: [1] } }, nonce: "AAAA" });
+        else if (said.type === "services") say({ type: "services", services: [{ name: "network", title: "Network", on: false }, { name: "usage", title: "Usage", on: true }] });
         else if (said.type === "pair") { say({ type: "number", number: "123 456", seconds: 120 }); setTimeout(() => say({ type: "paired", id, token }), 2500); }
       } else if (m[0] === 0x0c) op(0x8c, createHmac("sha256", key).update("OSSys Helper proof 1\0").update(m.subarray(5, 37)).digest());
       else if (m[0] === 0x01) op(m.subarray(6).toString() === token ? 0x81 : 0x8f, { version: 1, name: "OSSys Helper 0.2.3" });
@@ -234,9 +235,24 @@ test("Usage shows the whole computer while OSSys Helper tells it, the card over 
     await graph.click({ button: "right" });
     await page.locator('.menu .entry[data-text="Configure..."]').click();
     const pane = titled(/^Usage configuration$/);
-    await pane.locator('button[data-name="usage-pair"]').click({ timeout: 60_000 });
-    await expect(pane).toContainText("shows the number 123 456.", { timeout: 20_000 });
-    await expect(pane).toContainText("Paired with this browser.", { timeout: 20_000 });
+    // Paired in its own section, where what it provides is listed; the Usage section then has it, and System info its version.
+    await pane.locator('button[data-name="usage-helper"]').click({ timeout: 60_000 });
+    const own = titled(/^OSSys Helper configuration$/);
+    await own.locator('button[data-name="pair"]').click({ timeout: 60_000 });
+    await expect(own).toContainText("shows the number 123 456.", { timeout: 20_000 });
+    await expect(own).toContainText("Usage: on (", { timeout: 20_000 });
+    await expect(own).toContainText("Network: off (");
+    await own.screenshot({ path: "test-results/helper-configure.png" });
+    await expect(own).toContainText("paired with OSSys Helper 0.2.10.");
+    await expect(pane).toContainText("OSSys Helper provides this.", { timeout: 20_000 });
+    // (System info names it as the menu is next made: once a second, or as it is opened.)
+    await expect(async () => {
+      await page.locator("#iconbar-system .icon").click({ button: "right" });
+      const entry = page.locator('.menu .entry[data-text="System info"]');
+      await entry.hover();
+      await expect(entry.locator(".menu-info")).toContainText("OSSys Helper: 0.2.10, paired with this browser", { timeout: 1000 });
+    }).toPass({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
     await expect(said).toHaveText(/^Processor \d+%, Graphics card \d+%$/, { timeout: 20_000 });
     expect(asked).toEqual(['{"cards":true}']);
     await pane.screenshot({ path: "test-results/usage-configure.png" });

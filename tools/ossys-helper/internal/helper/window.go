@@ -15,6 +15,7 @@ import (
 type jobState struct {
 	Name  string          `json:"name"`
 	Title string          `json:"title"`
+	Asks  string          `json:"asks"`
 	On    bool            `json:"on"`
 	Ticks []Tick          `json:"ticks"`
 	Set   map[string]bool `json:"set"`
@@ -31,13 +32,11 @@ type siteState struct {
 }
 
 type questionState struct {
-	ID      string   `json:"id"`
-	Origin  string   `json:"origin"`
-	Browser string   `json:"browser"`
-	Number  string   `json:"number"`
-	Asks    []string `json:"asks"`
-	Jobs    []string `json:"jobs"`
-	Ready   bool     `json:"ready"`
+	ID      string `json:"id"`
+	Origin  string `json:"origin"`
+	Browser string `json:"browser"`
+	Number  string `json:"number"`
+	Ready   bool   `json:"ready"`
 }
 
 type state struct {
@@ -64,7 +63,12 @@ func (a *App) state() state {
 		}
 	}
 	for _, k := range a.kept.Sites {
-		one := siteState{ID: k.ID, Origin: k.Origin, Browser: k.Browser, Jobs: k.Jobs, Added: k.Added}
+		one := siteState{ID: k.ID, Origin: k.Origin, Browser: k.Browser, Jobs: []string{}, Added: k.Added}
+		for _, j := range a.jobs {
+			if k.may(j.Name()) {
+				one.Jobs = append(one.Jobs, j.Name())
+			}
+		}
 		for l := range a.live {
 			one.Connected = one.Connected || l.site == k.ID
 		}
@@ -72,10 +76,6 @@ func (a *App) state() state {
 	}
 	if q := a.asking.now; q != nil {
 		s.Question = &questionState{ID: q.id, Origin: q.origin, Browser: q.browser, Number: q.number, Ready: time.Since(q.at) >= settle}
-		for _, j := range q.jobs {
-			s.Question.Asks = append(s.Question.Asks, a.job(j).Asks())
-			s.Question.Jobs = append(s.Question.Jobs, a.job(j).Title())
-		}
 	}
 	for _, j := range a.jobs {
 		k := a.kept.job(j.Name())
@@ -83,7 +83,7 @@ func (a *App) state() state {
 		for _, t := range j.Ticks() {
 			set[t.Name] = k.Ticks[t.Name]
 		}
-		s.Jobs = append(s.Jobs, jobState{Name: j.Name(), Title: j.Title(), On: k.On, Ticks: j.Ticks(), Set: set})
+		s.Jobs = append(s.Jobs, jobState{Name: j.Name(), Title: j.Title(), Asks: j.Asks(), On: k.On, Ticks: j.Ticks(), Set: set})
 	}
 	a.mu.Unlock()
 	for i, j := range a.jobs { // (a job has a lock of its own)
@@ -101,7 +101,6 @@ func (a *App) Do(message string) string {
 		Name string `json:"name"`
 		ID   string `json:"id"`
 		On   bool   `json:"on"`
-		Size int    `json:"size"`
 	}
 	err := json.Unmarshal([]byte(message), &m)
 	var usage *Usage
@@ -115,8 +114,6 @@ func (a *App) Do(message string) string {
 			err = a.Turn(m.Job, m.On)
 		case "tick":
 			err = a.Tick(m.Job, m.Name, m.On)
-		case "size":
-			err = a.Size(m.Job, m.Name, m.Size)
 		case "only":
 			err = a.List(m.Job, &m.On, "", "")
 		case "list-add":

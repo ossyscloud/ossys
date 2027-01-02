@@ -20,6 +20,9 @@ import (
 // Pairing: a site asks, on a connection of its own to pairPath; the window shows which site and a number that the site
 // shows too; the user says yes there, and nowhere else; the site is given a token of its own. The words are JSON.
 //
+// A pairing is for the app as a whole (ADR 0211): the site may use what the user has turned on, as the jobs' switches are from one
+// moment to the next, and is told which those are when it asks ("services"). The Sites tab can take one away from a site.
+//
 // A page may ask as often as it likes, and must gain nothing by it. So one question at a time stands, never replaced by
 // another; its buttons do nothing for its first second and a half; a site told No is not heard again for ten minutes;
 // and after three questions in a row that were not answered with a yes, none is heard until the user says so in the
@@ -44,7 +47,6 @@ type asking struct {
 type question struct {
 	id, origin, browser, number string
 	site                        string // the one that asks for more, if it has shown that it is known here; else a new one
-	jobs                        []string
 	at                          time.Time
 	answer                      chan *granted // nil: no
 }
@@ -89,6 +91,14 @@ type told struct {
 	Nonce     string             `json:"nonce,omitempty"`
 	Code      string             `json:"code,omitempty"`
 	Message   string             `json:"message,omitempty"`
+	Services  []service          `json:"services,omitempty"`
+}
+
+// service is a job as a site is told of it: whether it may use it now.
+type service struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	On    bool   `json:"on"`
 }
 
 type jobTold struct {
@@ -105,11 +115,10 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 	}
 	refuse := func(code, why string) { say(told{Type: "refused", Code: code, Message: why}) }
 	var ask struct {
-		Type      string   `json:"type"`
-		Protocols []int    `json:"protocols"`
-		Jobs      []string `json:"jobs"`
-		ID        string   `json:"id"`
-		Proof     string   `json:"proof"`
+		Type      string `json:"type"`
+		Protocols []int  `json:"protocols"`
+		ID        string `json:"id"`
+		Proof     string `json:"proof"`
 	}
 	hear := func(want string) bool {
 		m, text, err := c.Read(time.Now().Add(helloWait))
@@ -157,12 +166,18 @@ func (a *App) pairing(c *ws.Conn, origin, agent string) {
 			a.Remove(ask.ID)
 		}
 		say(told{Type: "forgotten"})
+	case "services":
+		if !mine {
+			refuse("unknown", Name+" does not know this browser: pair again")
+			return
+		}
+		say(told{Type: "services", Services: a.services(ask.ID)})
 	case "pair":
 		site := ""
 		if mine {
 			site = ask.ID
 		}
-		q, code, why := a.ask(origin, browserOf(agent), site, ask.Jobs)
+		q, code, why := a.ask(origin, browserOf(agent), site)
 		if q == nil {
 			refuse(code, why)
 			return
@@ -201,18 +216,19 @@ func siteProof(hash, nonce string) string {
 	return base64.StdEncoding.EncodeToString(m.Sum(nil))
 }
 
+// services are the jobs, and which of them a site may use now.
+func (a *App) services(id string) []service {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	list, s := []service{}, a.kept.site(id)
+	for _, j := range a.jobs {
+		list = append(list, service{j.Name(), j.Title(), s != nil && s.may(j.Name()) && a.running[j.Name()]})
+	}
+	return list
+}
+
 // ask puts a question up, if one may be.
-func (a *App) ask(origin, browser, site string, jobs []string) (*question, string, string) {
-	seen := map[string]bool{}
-	for _, j := range jobs {
-		if a.job(j) == nil || seen[j] {
-			return nil, "job", Name + " " + a.Version + " does not have what this OSSys asks for: get the newer one"
-		}
-		seen[j] = true
-	}
-	if len(jobs) == 0 {
-		return nil, "job", "nothing was asked for"
-	}
+func (a *App) ask(origin, browser, site string) (*question, string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
@@ -227,7 +243,7 @@ func (a *App) ask(origin, browser, site string, jobs []string) (*question, strin
 	if err != nil {
 		return nil, "failed", err.Error()
 	}
-	q := &question{id: hex.EncodeToString(random(8)), origin: origin, browser: browser, site: site, jobs: jobs, at: time.Now(),
+	q := &question{id: hex.EncodeToString(random(8)), origin: origin, browser: browser, site: site, at: time.Now(),
 		number: fmt.Sprintf("%03d %03d", n.Int64()/1000, n.Int64()%1000), answer: make(chan *granted, 1)}
 	a.asking.now = q
 	return q, "", ""
@@ -271,21 +287,10 @@ func (a *App) Answer(id string, yes bool) error {
 	}
 	g := &granted{id: q.site}
 	if s := a.kept.site(q.site); s != nil {
-		for _, j := range q.jobs {
-			if !s.may(j) {
-				s.Jobs = append(s.Jobs, j)
-			}
-		}
+		s.Denied = nil
 	} else {
 		g = &granted{id: hex.EncodeToString(random(8)), token: base64.RawURLEncoding.EncodeToString(random(32))}
-		a.kept.Sites = append(a.kept.Sites, site{ID: g.id, Origin: q.origin, Browser: q.browser, Hash: TokenHash(g.token), Jobs: q.jobs, Added: now()})
-	}
-	// (What the site may now use is turned on with it, as the question says.)
-	for _, name := range q.jobs {
-		k := a.kept.job(name)
-		k.On = true
-		a.kept.Jobs[name] = k
-		a.set(a.job(name))
+		a.kept.Sites = append(a.kept.Sites, site{ID: g.id, Origin: q.origin, Browser: q.browser, Hash: TokenHash(g.token), Added: now()})
 	}
 	a.asking.now, a.asking.noes = nil, 0
 	err := a.keep()

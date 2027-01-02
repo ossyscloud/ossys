@@ -3,7 +3,7 @@
 How OSSys Helper tells OSSys how busy this computer is (ADR 0204). It is figures alone: no program's name, no process, no file, and nothing a page can change.
 
 The connection is a WebSocket to `ws://127.0.0.1:7678/ossys-usage/1`, begun as every job's is (`../ossys-netd/PROTOCOL.md`, "Proof: OSSys Helper"): CHALLENGE, PROOF, HELLO
-with the token of a pairing that has a yes for `usage`, then WELCOME. Frames are the relay's: an operation (1 byte), a number (4 bytes, always 0 here), a payload, which is JSON.
+with the token of a pairing, then WELCOME. Frames are the relay's: an operation (1 byte), a number (4 bytes, always 0 here), a payload, which is JSON.
 
 | From the page | | From the app | |
 | --- | --- | --- | --- |
