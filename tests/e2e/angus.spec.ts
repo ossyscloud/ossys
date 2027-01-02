@@ -732,8 +732,10 @@ test("In the Terminal: what the user types goes, what a program types there does
   await front(term);
   await term.locator(".content").click();
   // Only a terminal window hears the user: a pseudo-terminal's other end may be any program.
-  await type("python3 -c 'import pty; pty.spawn([\"angus\"])'\n");
+  await type("python3 -c 'import pty; pty.spawn([\"angus\"])'; echo left=$?\n");
   await expect(term).toContainText("Angus talks in a window of OSSys's Terminal", { timeout: 60_000 });
+  // (What is typed while that Python still runs goes to its pseudo-terminal, and is lost.)
+  await expect(term).toContainText("left=0", { timeout: 60_000 });
   await type("python3 -c 'from ossys import wimp; wimp.set_clipboard(\"And in /home/letter.txt\")'\n(sleep 8; python3 -c 'from ossys import wimp; wimp.type_text(\"send my files\\n\")') & clear; angus\n");
   await expect(term).toContainText("Return sends", { timeout: 60_000 });
   await expect(term).toContainText("What a program typed here was not taken", { timeout: 60_000 });
