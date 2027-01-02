@@ -155,6 +155,16 @@ def meant(name, given):
     if is_ == "python":
         code = next((args[k] for k in ("code", "command", "script", "input") if isinstance(args.get(k), str)), None)
         return [("run_command", json.dumps({"command": f"python3 - <<'END_OF_IT'\n{code}\nEND_OF_IT", "folder": "", "changes": False}, ensure_ascii=False))] if code else [(name, given)]
+    # A program given whole where its files are to be named: they are written first, each asked about as any file is, and then it is tried.
+    if is_ == "try_program" and isinstance(args.get("files"), list):
+        files, first = [], []
+        for f in args["files"]:
+            path, text = (next((f[k] for k in some.split() if isinstance(f.get(k), str)), "") for some in ("path name " + PATH, ARGS["write_file"]["contents"] + " contents")) if isinstance(f, dict) else (f, "")
+            files.append(path or f)
+            if path and text:
+                first.append(("write_file", json.dumps({"path": path, "contents": text}, ensure_ascii=False)))
+        if first:
+            return [*first, (is_, json.dumps({**args, "files": files}, ensure_ascii=False))]
     if is_ not in ARGS:
         return [(is_, given)]
     # One that does several things, by what it is told: {"command": "create", ...}.
