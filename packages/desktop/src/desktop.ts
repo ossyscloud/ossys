@@ -4,6 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
+import { BarStatus } from "./bar-status.ts";
 import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isProfileOption, isStoredOption, openBlobCache, parseBarLayout, PROFILE_OPTION, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
@@ -550,6 +551,8 @@ export class Desktop {
    * (UNSAVED_KEY): at the next connection the Filer leaves these as they are stored here, newer than the files. */
   readonly #unsaved = new Set<string>();
   #iconiseTo = "Top right";
+  /** The line above an icon the pointer rests on. */
+  readonly #barStatus: BarStatus;
   /** The icon bar's icon size the user chose (iconbar.icon-size), in pixels; 0 for the theme's. */
   #barIcon = 0;
   #beep = false;
@@ -1310,6 +1313,7 @@ export class Desktop {
     this.#appIcons = root.querySelector<HTMLElement>("#iconbar-right")!;
     this.#systemIcons = root.querySelector<HTMLElement>("#iconbar-system")!;
     this.#barEvents(root.querySelector<HTMLElement>("#iconbar")!);
+    this.#barStatus = new BarStatus(root, root.querySelector<HTMLElement>("#iconbar")!, () => this.#scale);
     // An icon whose picture is much wider than tall (a program's own clock) keeps its shape at the bar's icon height.
     root.querySelector<HTMLElement>("#iconbar")!.addEventListener("load", (e) => {
       const img = e.target;
@@ -2069,6 +2073,11 @@ export class Desktop {
         if (label) label.textContent = command.name;
         return;
       }
+      case "icon-status": {
+        const el = this.#root.querySelector<HTMLElement>(`#iconbar [data-icon="${command.id}"]`);
+        if (el) this.#barStatus.said(el, command.text);
+        return;
+      }
       case "text-select": {
         const area = this.#areaOf(command.id);
         if (!area) return;
@@ -2151,6 +2160,7 @@ export class Desktop {
         return;
       }
       case "icon-remove":
+        this.#barStatus.gone(this.#root.querySelector(`#iconbar [data-icon="${command.id}"]`));
         this.#root.querySelector(`#iconbar [data-icon="${command.id}"]`)?.remove();
         this.#arrangeBar();
         this.#applets.delete(command.id);
@@ -2442,6 +2452,7 @@ export class Desktop {
       case "mouse.pointer": root.classList.toggle("system-pointer", value === "system"); return;
       // (Without names the icons take the room the names had: applets hear the new size.)
       case "apps.resident": return this.#arrangeBar();
+      case "iconbar.status": return this.#barStatus.allow(value !== "off");
       case "iconbar.names": root.classList.toggle("no-bar-names", value === "off"); this.#barSize(); this.#themeChanged(); return;
       // The bar's own colour over the theme's (texture and gradient too), its names and edge light following it; "" is the theme's.
       // (A colour of the user's own, "#rrggbb", wins over the one chosen from the list; and how much of the bar is

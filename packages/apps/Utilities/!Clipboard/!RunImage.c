@@ -131,6 +131,9 @@ static void draw(void) {
   if (!strcmp(drawn, pic.text)) return;
   snprintf(drawn, sizeof drawn, "%s", pic.text);
   ossys_desktop_icon_draw(applet, pic.text);
+  char status[64];
+  snprintf(status, sizeof status, "Clipboard history: %d text%s%s", count, count == 1 ? "" : "s", paused ? ", paused" : "");
+  ossys_desktop_icon_set_status(applet, status);
 }
 
 /* ---- The menu --------------------------------------------------------------------------------------- */

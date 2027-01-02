@@ -1,4 +1,4 @@
-package ossys:desktop@0.48.0;
+package ossys:desktop@0.49.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -821,6 +821,10 @@ interface wimp {
     /// For an applet (desktop 0.26.0): whether its owner hears the wheel turned over it, as
     /// `applet-wheel` events (true), or the wheel is left to the page (false, as at first).
     set-wheel: func(on: bool);
+    /// A line about it as it is now ("Volume 60%"), shown above it while the pointer rests on it, and
+    /// kept up to date there as it is set again; "" for none, as at first (desktop 0.49.0). One line,
+    /// at most 200 characters. The user may turn these lines off.
+    set-status: func(text: string);
     /// Takes the icon off the bar. On an icon handed over (take-icons), gives it back instead.
     remove: func();
     /// Hands the icon to process `pid`: from now on its events go to that

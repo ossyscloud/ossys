@@ -194,8 +194,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.65.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.48.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.66.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.49.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -777,6 +777,7 @@ export default {
       constructor(owner: number, number = numberFor(owner)) { this.owner = owner; this.number = number; }
       id() { return this.number; }
       setName(name: string) { if (icons.has(this.number)) display?.send({ type: "icon-name", id: this.number, name }); }
+      setStatus(text: string) { if (icons.has(this.number)) display?.send({ type: "icon-status", id: this.number, text: text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim().slice(0, 200) }); }
       draw(commands: string) { if (this.applet && icons.has(this.number)) display?.send({ type: "applet-draw", id: this.number, commands }); }
       setWidth(width: number) { if (this.applet && icons.has(this.number) && appletWidth(width)) display?.send({ type: "applet-width", id: this.number, width }); }
       setWheel(on: boolean) { if (this.applet && icons.has(this.number)) display?.send({ type: "applet-wheel", id: this.number, on }); }
@@ -818,6 +819,7 @@ export default {
       #mine() { return this.icon.owner === this.owner && this.icon.giver !== null; }
       id() { return this.icon.number; }
       setName(name: string) { if (this.#mine()) this.icon.setName(name); }
+      setStatus(text: string) { if (this.#mine()) this.icon.setStatus(text); }
       draw(commands: string) { if (this.#mine()) this.icon.draw(commands); }
       setWidth(width: number) { if (this.#mine()) this.icon.setWidth(width); }
       setWheel(on: boolean) { if (this.#mine()) this.icon.setWheel(on); }
@@ -2366,7 +2368,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.48.0": {
+        "ossys:desktop/wimp@0.49.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

@@ -353,15 +353,20 @@ static void draw_applet(void) {
   /* (In words nobody sees, for screen readers and tests: the load now.) */
   add("font 9 sans-serif");
   add("colour %s", UNSEEN);
+  char said[128];
   if (whole) {
-    char said[128];
     int len = 0;
     for (int i = 0; i < LINES; i++) if (lines[i].shown && lines[i].now >= 0) len += snprintf(said + len, sizeof said - (size_t)len, "%s%s %.0f%%", len ? ", " : "", lines[i].name, lines[i].now);
-    add("text %d %d %s", gx, gy + 10, len ? said : "No figure");
-  } else add("text %d %d Load %.2f of %d CPU%s", gx, gy + 10, n ? at(total, 0) : 0.0, cpus, cpus == 1 ? "" : "s");
+    if (!len) snprintf(said, sizeof said, "No figure");
+    add("text %d %d %s", gx, gy + 10, said);
+  } else {
+    snprintf(said, sizeof said, "OSSys: %.2f of %d CPU%s", n ? at(total, 0) : 0.0, cpus, cpus == 1 ? "" : "s");
+    add("text %d %d Load %.2f of %d CPU%s", gx, gy + 10, n ? at(total, 0) : 0.0, cpus, cpus == 1 ? "" : "s");
+  }
   if (!strcmp(applet_drawn, pic.text)) return;
   snprintf(applet_drawn, sizeof applet_drawn, "%s", pic.text);
   ossys_desktop_icon_draw(applet, pic.text);
+  ossys_desktop_icon_set_status(applet, said);
 }
 
 /* The tasks' lines (and last the Kernel's): for a light background, and for a dark one. */

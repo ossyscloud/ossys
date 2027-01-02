@@ -365,8 +365,19 @@ test("the Volume applet sits last on the bar; a click on its loudspeaker mutes, 
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.wheel(0, -100);
   await expect(words).toHaveText("Volume 80%");
+  // The line above it while the pointer rests there follows; Configure's tick, and the pointer elsewhere, take it away.
+  const status = page.locator("#bar-status");
+  await expect(status).toHaveText("Volume 80%");
   await page.mouse.wheel(0, 200);
   await expect(words).toHaveText("Volume 70%");
+  await expect(status).toHaveText("Volume 70%");
+  await expect(status).toBeVisible();
+  const line = (await status.boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(box.y + 1);
+  expect(line.x + line.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/bar-status.png` });
+  await page.mouse.move(300, 200);
+  await expect(status).toBeHidden();
 });
 
 test("the Clipboard applet keeps what was copied, newest first; one chosen from its menu is the clipboard again; Clear history empties it; nothing is recorded while paused", async ({ page }) => {

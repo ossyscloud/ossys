@@ -41,6 +41,7 @@ Not yet released. This section is not shown on the public page.
 
 #### Desktop
 
+- Rest the pointer on Usage, Volume, the Clock or Clipboard history on the icon bar for a line about it, such as the volume or how busy the computer is; a tick in Configure ▸ Icon bar turns these off.
 - Profiles: a phone, a tablet and a computer can each have a look of their own (theme, zoom, icon bar, pinboard, windows, sound) over the same home folder. Make and choose them in Configure's Profiles section, or change between them on the OSSys icon's menu (see "Profiles" in Apps ▸ Docs).
 - The Delete key deletes what is selected in a Filer window, after asking.
 - Submenus open on the right of their menu wherever there is room.

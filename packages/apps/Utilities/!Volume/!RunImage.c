@@ -166,6 +166,9 @@ static void draw(void) {
   if (!strcmp(drawn, pic.text)) return;
   snprintf(drawn, sizeof drawn, "%s", pic.text);
   ossys_desktop_icon_draw(applet, pic.text);
+  char status[32];
+  snprintf(status, sizeof status, "Volume %d%%%s", volume, muted ? ", muted" : "");
+  ossys_desktop_icon_set_status(applet, status);
 }
 
 /* A press or drag at height y: on the level, the volume there (a press on the loudspeaker mutes or unmutes). */

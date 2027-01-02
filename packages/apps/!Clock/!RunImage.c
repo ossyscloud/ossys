@@ -196,8 +196,11 @@ static void fit(void) {
 
 static void draw_applet(const struct tm *t) {
   if (!applet || applet_w <= 0 || applet_h <= 0) return;
-  char text[32];
+  char text[32], day[64];
+  static int told = -1;
   words(t, seconds, twelve, text, sizeof text);
+  /* (The bar has the time; the line above it has the date.) */
+  if (told != t->tm_yday && strftime(day, sizeof day, "%A %e %B %Y", t)) { told = t->tm_yday; ossys_desktop_icon_set_status(applet, day); }
   begin();
   if (analogue) {
     double r = (width_set - 8) / 2.0;
