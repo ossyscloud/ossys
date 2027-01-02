@@ -8,6 +8,10 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+## 1.7 (2 January 2027)
+
+### 1.7.0 (2 January 2027)
+
 #### OSSys Helper, an app for Windows 11
 
 - OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair the app once, in Configure ▸ OSSys Helper, which lists what it provides; its window opens by saying what to do first. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
