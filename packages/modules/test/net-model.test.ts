@@ -156,7 +156,7 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect((await m.it.setChoice("constructor", true)).ok).toBe(false);
   // When each kind of action asks: always where what is kept cannot be read, whatever was shipped.
   const asks = async (when: string) => (await m.again().rules()).filter((r) => r.asking === when).map((r) => r.name);
-  const never = ["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"], always = ["ask-close", "ask-write", "ask-open-addresses"];
+  const never = ["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"], always = ["ask-close", "ask-write", "ask-open-addresses", "ask-try"];
   m.kept.choices = undefined;
   expect([await asks("never"), await asks("always"), (await asks("once")).length]).toEqual([never, always, 6]);
   m.kept.choices = { "ask-look": 0, "ask-read": "off" };
@@ -165,7 +165,7 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect([await asks("never"), await asks("once")]).toEqual([[], []]);
   // Ticks from before ADR 0179: one taken away is Don't ask, one that was set is as shipped now; and the old call still sets them.
   m.kept.choices = { "ask-read": false, "ask-write": false, "ask-close": true, "ask-look": true };
-  expect([await asks("never"), await asks("always")]).toEqual([["ask-look", "ask-arrange", "ask-read", "ask-write", "ask-open-reviewed", "ask-open-documents"], ["ask-close", "ask-open-addresses"]]);
+  expect([await asks("never"), await asks("always")]).toEqual([["ask-look", "ask-arrange", "ask-read", "ask-write", "ask-open-reviewed", "ask-open-documents"], ["ask-close", "ask-open-addresses", "ask-try"]]);
   expect((await m.it.setRule("ask-read", "always")).ok && (await m.it.setRule("ask-close", "once")).ok && (await m.it.setRule("ask-write", "always")).ok).toBe(true);
   expect(m.kept.choices).toEqual({ "ask-close": "once", "ask-read": "always" });
   await m.it.setChoice("ask-read", false);
