@@ -55,6 +55,9 @@ func quiet(have []string, home, models string, more ...string) (out []string) {
 		"OLLAMA_DEBUG=0", "OLLAMA_DEBUG_LOG_REQUESTS=0", "OLLAMA_NOHISTORY=1",
 		"LLAMA_ARG_ENDPOINT_SLOTS=0",                                                                                             // (where the part that holds the model would show what it is answering)
 		"OLLAMA_NOPRUNE=1", "OLLAMA_NUM_PARALLEL=1", "OLLAMA_MAX_LOADED_MODELS=1", "OLLAMA_MAX_QUEUE=4", "OLLAMA_KEEP_ALIVE=15m", // (what it has read of a conversation goes with it)
+		// Words that were seen before are guessed from the text itself, and checked: a program given again with a change is written about twice
+		// as fast, and nothing else slower (measured: ADR 0201). A model's own draft goes on beside it.
+		"LLAMA_ARG_SPEC_TYPE=ngram-mod",
 		// How long a model may be read from the disc without a sign of getting on (5 minutes, if not said): the largest, from a slow disc.
 		"OLLAMA_LOAD_TIMEOUT=30m")
 }

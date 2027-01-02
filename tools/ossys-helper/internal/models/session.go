@@ -345,6 +345,9 @@ func sayable(body []byte, context func(*model) int) (*model, map[string]any, err
 	if m.draft > 0 {
 		ask["options"].(map[string]any)["draft_num_predict"] = m.draft
 	}
+	if m.batch > 0 { // (only here: Ollama passes over the setting of llama-server's own)
+		ask["options"].(map[string]any)["num_batch"] = m.batch
+	}
 	if len(q.Tools) > 0 {
 		tools := []any{}
 		for _, t := range q.Tools {

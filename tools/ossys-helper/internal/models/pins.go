@@ -52,6 +52,7 @@ type model struct {
 	Thinks   bool   `json:"thinks"` // it can think before it answers, when it is asked to
 	think    any    // what Ollama is told of thinking first; nil: not to
 	draft    int    // words ahead that its own draft layer guesses, to be checked together; 0: none, or left to Ollama (measured: ADR 0201)
+	batch    int    // tokens read at a time; 0: as Ollama has it, 512 (measured where most of it is in main memory: ADR 0201)
 	digest   string // SHA-256 of the manifest
 	manifest []byte
 	words    []byte // the same without the part that looks at pictures, nil if it has none: see wordsAt
@@ -74,10 +75,10 @@ var offered = read([]model{
 	{Name: "qwen3.5:9b", Title: "Qwen3.5 9B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 12, Card: 8, Alone: true,
 		Good:  "Quick on a card of 8 GB, which holds all of it.",
 		Needs: "a graphics card of 8 GB, or 12 GB of free main memory and patience", digest: "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"},
-	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
+	{Name: "qwen4:35b-a3b", Title: "Qwen4 35B-A3B", Thinks: true, draft: 2, batch: 2048, Maker: "Alibaba's Qwen team", Licence: apache, Context: 32768, Tools: true, Pictures: true, Main: 48, Card: 8, Sparse: true,
 		Good:  "The best answers of these. Most of it stays in main memory, and a small part at a time is at work.",
 		Needs: "a graphics card of 8 GB and 48 GB of main memory or more", digest: "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"},
-	{Name: "flint-1.1:latest", Title: "Flint 1.1", Thinks: true, Maker: "Recursive", Licence: apache, Context: 65536, Tools: true, Main: 32, Card: 8, Sparse: true,
+	{Name: "flint-1.1:latest", Title: "Flint 1.1", Thinks: true, batch: 2048, Maker: "Recursive", Licence: apache, Context: 65536, Tools: true, Main: 32, Card: 8, Sparse: true,
 		Good:  "For programming: in our trial it wrote more programs that worked at once than Qwen4, when it thought first. Most of it stays in main memory. It takes no pictures.",
 		Needs: "a graphics card of 8 GB and 32 GB of main memory or more", digest: "30fdf40783d20f2dff249039dc7e55afa3121e68d82285824b8224b44460de28"},
 	{Name: "qwen3.5:4b", Title: "Qwen3.5 4B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 8, Card: 6, Alone: true,
@@ -86,7 +87,7 @@ var offered = read([]model{
 	{Name: "qwen3.5:2b", Title: "Qwen3.5 2B", Maker: "Alibaba's Qwen team", Licence: apache, Context: 16384, Tools: true, Pictures: true, Main: 6, Card: 4, Alone: true,
 		Good:  "The smallest, and quick: a card of 4 GB holds all of it. It knows less, and makes more mistakes.",
 		Needs: "a graphics card of 4 GB, or 6 GB of free main memory", digest: "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a"},
-	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
+	{Name: "gpt-oss:120b", Title: "gpt-oss 120B", batch: 2048, Maker: "OpenAI", Licence: "Apache 2.0, with a usage policy beside it that asks you to keep to the law", Context: 32768, Tools: true, Main: 128, Card: 8, Sparse: true,
 		Good:  "The largest, for a computer with a great deal of memory. It always thinks before it answers, so its first words take longer. It takes no pictures.",
 		Needs: "128 GB of main memory and a graphics card of 8 GB", think: "low", digest: "714d86958b6e870a9320e78126ac1ce3477727a1cd9bf7194b8ace0d84c62fd8"},
 })

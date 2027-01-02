@@ -283,7 +283,7 @@ func TestRefused(t *testing.T) {
 	}
 	// One that can is told to think when the question asks for it, with room for that; one that cannot is not asked.
 	_, asked, err = sayable([]byte(`{"model":"qwen4:35b-a3b","think":true,"most":100,"messages":[{"role":"user","text":"x"}]}`), New("", "").context)
-	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) || !strings.Contains(string(text), `"draft_num_predict":2`) {
+	if text, _ := json.Marshal(asked); err != nil || !strings.Contains(string(text), `"think":true`) || !strings.Contains(string(text), `"num_predict":16384`) || !strings.Contains(string(text), `"draft_num_predict":2`) || !strings.Contains(string(text), `"num_batch":2048`) {
 		t.Errorf("%v %s", err, text)
 	}
 	if ask(`{"model":"qwen3.5:4b","think":true,"messages":[{"role":"user","text":"x"}]}`) == nil {
@@ -313,7 +313,7 @@ func TestRefused(t *testing.T) {
 			t.Errorf("%s goes to Ollama", gone)
 		}
 	}
-	if !strings.Contains(env, "PATH=/bin\n") || !strings.Contains(env, "OLLAMA_NO_CLOUD=1\n") {
+	if !strings.Contains(env, "PATH=/bin\n") || !strings.Contains(env, "OLLAMA_NO_CLOUD=1\n") || !strings.Contains(env, "LLAMA_ARG_SPEC_TYPE=ngram-mod\n") {
 		t.Error("the environment")
 	}
 }
