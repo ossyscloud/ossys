@@ -11,7 +11,7 @@ Not yet released. This section is not shown on the public page.
 #### OSSys Helper, an app for Windows 11
 
 - OSSys's programs reach the internet from your own computer, with nothing else to install and no token to copy. Pair the app in Configure ▸ Network; its window opens by saying what to do first. It can be told to allow only the addresses on a list of yours. It is new and has had little use.
-- Language models on your own graphics card, for Angus and `ask`, from a small one for a 4 GB card to gpt-oss 120B. Nothing you write leaves your computer. Turn on Models in the app, then choose one in Configure ▸ Angus.
+- Language models on your own graphics card, for Angus and `ask`, from a small one for a 4 GB card to gpt-oss 120B, with Flint 1.1 for programming. Nothing you write leaves your computer. Turn on Models in the app, then choose one in Configure ▸ Angus.
 - The app marks each model suitable or unsuitable for your computer and says why, lets you choose how long a conversation each can hold, and shows how busy the processor and an NVIDIA card are while one works.
 - CPU, the graph on the icon bar, is now called Usage. With OSSys Helper it shows your whole computer: the processor, an NVIDIA graphics card and the memory, drawn over each other in colours you choose. Pair it in Configure ▸ Usage.
 
@@ -19,7 +19,7 @@ Not yet released. This section is not shown on the public page.
 
 - Angus tests the programs it writes: it asks to build and run one on a small case, shows you what happened, and if it failed offers to correct it and try again. Choose Don't ask in Configure ▸ Angus and it does this by itself. Your files and the network are out of the program's reach.
 - A model for programming: choose one in Configure ▸ Angus, and Angus asks it when your question is about code, and says so.
-- Think first: with Qwen4 in OSSys Helper, tick it in Angus's window for harder questions. The answer is better and comes later. Questions about programming are thought about first without the tick.
+- Think first: with Qwen4 or Flint 1.1 in OSSys Helper, tick it in Angus's window for harder questions. The answer is better and comes later. Questions about programming are thought about first without the tick.
 - Ask again with another model: below Angus's answer are the other models that could answer the same question, only ones of the same company, or on your own computer as the first was.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need a model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
 - Show Angus a window that has no text of its own, such as a web page in WebDog, a drawing or a game: point at it, and OSSys shows you the picture before it is sent. It needs an online model that takes pictures.
