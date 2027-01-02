@@ -47,6 +47,10 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, `level=INFO msg="llama-server started in 0.50 seconds"`)
 			time.Sleep(500 * time.Millisecond)
 			say(`{"message":{"content":"yes"},"done":true,"done_reason":"stop"}`)
+		case bytes.Contains(body, []byte("a full card")): // (as Ollama 0.40 does: the reason is in its log alone)
+			say(`{"message":{"content":"well"}}`)
+			fmt.Fprintln(os.Stderr, "CUDA error: out of memory\n  current device: 0, in function f at c.cu:1\n  g(x)\nc.cu:2: CUDA error")
+			say(`{"error":"an error was encountered while running the model: CUDA error"}`)
 		case bytes.Contains(body, []byte("for ever")):
 			say(`{"message":{"content":"on"}}`)
 			<-r.Context().Done()
@@ -256,6 +260,22 @@ func TestAnswers(t *testing.T) {
 			t.Fatal("not deleted")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The graphics card's own reason is given with what to do, and is not kept for the next question.
+func TestCard(t *testing.T) {
+	j, _ := here(t)
+	defer j.engine.down()
+	ask := func(text string) error {
+		_, err := j.answer(context.Background(), []byte(`{"model":"qwen3.5:4b","messages":[{"role":"user","text":"`+text+`"}]}`), func(any) bool { return true })
+		return err
+	}
+	if err := ask("a full card"); err == nil || !strings.Contains(err.Error(), "memory ran out") || !strings.Contains(err.Error(), "said: out of memory.") {
+		t.Errorf("%v", err)
+	}
+	if err := ask("well"); err != nil || j.engine.cards(false) != "" {
+		t.Errorf("%v", err)
 	}
 }
 

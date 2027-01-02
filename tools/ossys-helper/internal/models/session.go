@@ -422,6 +422,7 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 	if err != nil {
 		return nil, err
 	}
+	j.engine.cards(true)
 	text, _ := json.Marshal(ask)
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, at+"/api/chat", bytes.NewReader(text))
 	if err != nil {
@@ -430,7 +431,7 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 	r.Header.Set("Content-Type", "application/json")
 	a, err := local.Do(r)
 	if err != nil {
-		return nil, errors.New("Ollama ended before it answered")
+		return nil, j.broke(ctx, m, "Ollama ended before it answered")
 	}
 	defer a.Body.Close()
 	began()
@@ -464,6 +465,9 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 			return nil, errors.New("Ollama answered something else than was expected")
 		}
 		if x.Error != "" || (a.StatusCode != http.StatusOK && len(line) > 0) {
+			if strings.Contains(x.Error, "CUDA error") {
+				return nil, j.broke(ctx, m, x.Error)
+			}
 			return nil, trouble(m, x.Error)
 		}
 		if x.Message.Thinking != "" { // (never as the answer: a word of its own)
@@ -508,10 +512,10 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 			return end, nil
 		}
 		if err == io.EOF {
-			return nil, errors.New("Ollama broke off before the end of the answer")
+			return nil, j.broke(ctx, m, "Ollama broke off before the end of the answer")
 		}
 		if err != nil {
-			return nil, errors.New("Ollama ended in the middle of the answer")
+			return nil, j.broke(ctx, m, "Ollama ended in the middle of the answer")
 		}
 	}
 }
@@ -560,6 +564,35 @@ func (j *Job) begins(ctx context.Context, m *model, as string, holds int, piece 
 		}
 	}()
 	return func() { stop(); <-over }
+}
+
+// broke is why an answer broke off: the graphics card's error, if it had one (its line may come a moment after), or else `said`.
+func (j *Job) broke(ctx context.Context, m *model, said string) error {
+	for range 10 {
+		if why := j.engine.cards(false); why != "" {
+			return refusal{failed, carding(m, why)}
+		}
+		select {
+		case <-ctx.Done():
+			return errStopped
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return errors.New(said)
+}
+
+// carding puts an error of an NVIDIA card's driver in plain words, with the driver's own.
+func carding(m *model, why string) string {
+	low, then := strings.ToLower(why), "ask again, which loads the model anew; if it comes back, restart the computer or bring the card's driver up to date"
+	what := "the graphics card failed while " + m.Title + " was at work"
+	switch {
+	case strings.Contains(low, "out of memory"):
+		what = "the graphics card's memory ran out while " + m.Title + " was at work"
+		then = "close other programs that use the card (games, video, other browser windows), or choose a smaller \"How much it can hold\" for this model in Configure, under Angus"
+	case strings.Contains(low, "launch failure"), strings.Contains(low, "illegal"), strings.Contains(low, "launch timed out"), strings.Contains(low, "unknown error"), strings.Contains(low, "device"):
+		what = "the graphics card stopped, or its driver started again, while " + m.Title + " was at work"
+	}
+	return what + ". CUDA, NVIDIA's part of the driver, said: " + strings.TrimRight(why, ". ") + ". What to do: " + then
 }
 
 // trouble puts Ollama's error in words of this app's, with its own where they may help. (They are of the model and the computer: it

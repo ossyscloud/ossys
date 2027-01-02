@@ -3590,7 +3590,7 @@ static inline int ossys_helper_usage_latest(ossys_handle self, bool cards, ossys
 
 /* ---- ossys:helper/about@0.4.0 -------------------------------------------------------- */
 
-/* Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks alone. */
+/* Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks and /apps/!Configure alone. */
 #define OSSYS_HELPER_ABOUT "ossys:helper/about@0.4"
 
 /* The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody. */

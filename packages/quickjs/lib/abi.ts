@@ -1083,7 +1083,7 @@ export interface HelperUsage extends Handle {
 
 // ---- ossys:helper/about@0.4.0 --------------------------------------------------------
 
-/** Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks alone. */
+/** Which OSSys Helper this browser is paired with (0.4), for System info. Privileged: granted to /apps/Utilities/!Tasks and /apps/!Configure alone. */
 export interface HelperAbout extends Handle {
   /** The app's version as it last said, "" where there is no pairing (or that is not known). Asks nobody. */
   version(): string;

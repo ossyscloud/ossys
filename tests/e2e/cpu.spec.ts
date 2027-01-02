@@ -177,7 +177,7 @@ async function standIn(asked: string[]): Promise<{ stop(): Promise<void>; start(
     const heard = (m: Buffer) => {
       if (path === "/ossys-helper") {
         const said = JSON.parse(m.toString()) as { type: string };
-        if (said.type === "hello") say({ type: "hello", name: "OSSys Helper", version: "0.2.10", protocols: [1], jobs: { usage: { path: "/ossys-usage/1", protocols: [1] } }, nonce: "AAAA" });
+        if (said.type === "hello") say({ type: "hello", name: "OSSys Helper", version: "0.2.11", protocols: [1], jobs: { usage: { path: "/ossys-usage/1", protocols: [1] } }, nonce: "AAAA" });
         else if (said.type === "services") say({ type: "services", services: [{ name: "network", title: "Network", on: false }, { name: "usage", title: "Usage", on: true }] });
         else if (said.type === "pair") { say({ type: "number", number: "123 456", seconds: 120 }); setTimeout(() => say({ type: "paired", id, token }), 2500); }
       } else if (m[0] === 0x0c) op(0x8c, createHmac("sha256", key).update("OSSys Helper proof 1\0").update(m.subarray(5, 37)).digest());
@@ -243,14 +243,14 @@ test("Usage shows the whole computer while OSSys Helper tells it, the card over 
     await expect(own).toContainText("Usage: on (", { timeout: 20_000 });
     await expect(own).toContainText("Network: off (");
     await own.screenshot({ path: "test-results/helper-configure.png" });
-    await expect(own).toContainText("paired with OSSys Helper 0.2.10.");
+    await expect(own).toContainText("paired with OSSys Helper 0.2.11.");
     await expect(pane).toContainText("OSSys Helper provides this.", { timeout: 20_000 });
     // (System info names it as the menu is next made: once a second, or as it is opened.)
     await expect(async () => {
       await page.locator("#iconbar-system .icon").click({ button: "right" });
       const entry = page.locator('.menu .entry[data-text="System info"]');
       await entry.hover();
-      await expect(entry.locator(".menu-info")).toContainText("OSSys Helper: 0.2.10, paired with this browser", { timeout: 1000 });
+      await expect(entry.locator(".menu-info")).toContainText("OSSys Helper: 0.2.11, paired with this browser", { timeout: 1000 });
     }).toPass({ timeout: 20_000 });
     await page.keyboard.press("Escape");
     await expect(said).toHaveText(/^Processor \d+%, Graphics card \d+%$/, { timeout: 20_000 });

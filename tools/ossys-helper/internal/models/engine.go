@@ -28,8 +28,9 @@ type engine struct {
 	child  *child
 	set    string // what it was started with beside what it always is
 	port   int
-	runner int // the port of the part of it that holds the model, another program of Ollama's
-	loads  int // how many times that part has said that a model is loaded
+	runner int    // the port of the part of it that holds the model, another program of Ollama's
+	loads  int    // how many times that part has said that a model is loaded
+	card   string // the graphics card's last error since a question began, in its driver's words: "out of memory"
 }
 
 // quiet is the environment it gets: this app's, without what would set Ollama otherwise, and with what shuts it in.
@@ -66,6 +67,8 @@ var (
 	listens = regexp.MustCompile(`Listening on 127\.0\.0\.1:(\d+) `)
 	holds   = regexp.MustCompile(`starting llama-server.* --port (\d+)`)
 	started = []byte("llama-server started in ")
+	// (What failed is said on a line of its own, before the one it ends with, "CUDA error" alone, which is what Ollama gives back.)
+	carded = regexp.MustCompile(`CUDA error: ([ -~]{1,160})`)
 )
 
 // up starts it if it does not run, or runs set otherwise, and gives the address it answers at.
@@ -142,7 +145,7 @@ func (e *engine) at() string {
 }
 
 // listen reads what it logs, for two numbers and for when a model is loaded. Up to where it listens (so before any question) its last words are held, to say why it
-// did not start; after that nothing is kept.
+// did not start; after that nothing is kept but the graphics card's last error.
 func (e *engine) listen(r *os.File, c *child, found chan<- int, last *bytes.Buffer) {
 	defer r.Close()
 	in, up := bufio.NewReaderSize(r, 65536), false
@@ -167,6 +170,12 @@ func (e *engine) listen(r *os.File, c *child, found chan<- int, last *bytes.Buff
 				e.runner = port
 			}
 			e.mu.Unlock()
+		} else if m := carded.FindSubmatch(line); m != nil {
+			e.mu.Lock()
+			if e.child == c {
+				e.card = strings.TrimSpace(string(m[1]))
+			}
+			e.mu.Unlock()
 		} else if bytes.Contains(line, started) {
 			e.mu.Lock()
 			e.loads++
@@ -188,6 +197,17 @@ func (e *engine) ports() (int, int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.port, e.runner
+}
+
+// cards is the graphics card's error since it was last asked with `anew`, "" for none.
+func (e *engine) cards(anew bool) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	said := e.card
+	if anew {
+		e.card = ""
+	}
+	return said
 }
 
 func (e *engine) loadings() int {

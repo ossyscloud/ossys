@@ -56,7 +56,7 @@ test("Find: by name with a wildcard from the Filer's menu, by contents with the 
   await go(find).click();
   await expect(go(find)).toHaveText("Stop");
   await go(find).click();
-  await expect(status(find)).toHaveText(/^Stopped: [\d,]+ found in [\d,]+ files/);
+  await expect(status(find)).toHaveText(/^Stopped: [\d,]+ found in [\d,]+ files?/);
   await expect(go(find)).toHaveText("Search");
 
   // Mounted folders (/var/tmp, and /var/cache/models of the language models) are not entered, and are offered: what is found there joins what is listed.
