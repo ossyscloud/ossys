@@ -1135,6 +1135,7 @@ def converse(model, messages, say, stop, actions=None, budget=None):
     with this answer (the last request's, as counted where the model answers), or 0. `cost`: what all its requests took together (COST), without what one of them did not say."""
     text, most, tries, left_out, used, sent, steps, unable, start, context = [], SENT_MOST, 0, 0, 0, [], [], False, 0, 0
     cost = dict.fromkeys(COST, 0)
+    model.took = {}
 
     def take(words):
         # (What is said after an action stands apart from what was said before it.)
@@ -1163,6 +1164,7 @@ def converse(model, messages, say, stop, actions=None, budget=None):
             used, context = used + last, model.spent if isinstance(model, Inside) else last
             of = done.get("cost") or {}
             cost = {k: None if v is None or k not in of and k != "kept" else v + of.get(k, 0) for k, v in cost.items()}
+            model.took = {k: v for k, v in cost.items() if v}      # (for an answer that is stopped: what it took until then)
             if done["end"] != "tools":
                 return result(done["end"])
             results, pictures = [], []

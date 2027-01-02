@@ -41,7 +41,7 @@ def look(folder):
     """How many files are in a folder and below it, and their bytes. Raises Refused if a command may not be given it."""
     x.plain(folder)
     if not folder.startswith("/home/"):
-        raise x.Refused("Angus gives a command one folder inside your home folder, and no other.")
+        raise x.Refused("Angus gives a command one folder inside your home folder, and never the home folder itself. To run a file that is in it, try_program does, with the file's whole path in `files` and the command in `run`.")
     if not os.path.isdir(folder):
         raise x.Refused("It is not a folder.")
     names = files = size = 0

@@ -450,7 +450,7 @@ class Talker:
             # (A provider that has not begun to answer cannot be hurried: its thread is left to end by itself.)
             # (Nor one whose command is ended now: what that changed is looked at first, and then said.)
             if isinstance(work.model, a.Provider) and not work.actions.running:
-                self.finish(work, {"text": work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None})
+                self.finish(work, {"text": work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None, "cost": dict(getattr(work.model, "took", {}))})
             else:
                 self.status()
 
