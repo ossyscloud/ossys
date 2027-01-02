@@ -349,6 +349,26 @@ def folder(where):
         os.chmod(where, 0o700)
 
 
+COST = ("read", "kept", "wrote", "reading", "writing")     # of an answer: tokens, those of the first still there from before; seconds of reading the rest, and of writing
+
+
+def cost_words(cost):
+    """What an answer took, as the line below it says: the time, and the tokens in and out with how fast each went, where that is known. "" if nothing is."""
+    if not isinstance(cost, dict):
+        return ""
+    n = {k: v if type(v := cost.get(k)) in (int, float) and 0 < v < 1e12 else 0 for k in (*COST, "took")}
+
+    def fast(tokens, seconds):
+        return f" ({tokens / seconds:,.{0 if tokens >= 100 * seconds else 1}f} tokens/s)" if tokens >= 20 and seconds else ""
+    t, read, kept, wrote = int(n["took"]), int(n["read"]), int(min(n["kept"], n["read"])), int(n["wrote"])
+    out = [f"{t // 60} min {t % 60} s" if t >= 60 else f"{t or 'under 1'} s"]
+    if read:
+        out.append(f"{read:,} tokens in{f', {kept:,} of them kept from before' if kept else ''}{fast(read - kept, n['reading'])}")
+    if wrote:
+        out.append(f"{wrote:,} tokens out{fast(wrote, n['writing'])}")
+    return "; ".join(out)
+
+
 class Used:
     """The tokens used today (the computer's day), as the provider counted them, in `used.json` beside the conversations."""
 
@@ -810,10 +830,11 @@ class Provider:
 
     def read_openai(self, stream, say):
         end = used = None
-        words, calls, reasoning, thought, noted = [], {}, [], [], ""
+        words, calls, reasoning, thought, noted, cost, took = [], {}, [], [], "", {}, {}
         for e in stream:
             if e.get("error"):
                 raise self.broken(e)
+            took = e.get("ossys_helper") or took
             note = DOING.get((e.get("ossys_helper") or {}).get("doing"), "")
             for c in e.get("choices") or ():
                 d = c.get("delta") or {}
@@ -841,9 +862,13 @@ class Provider:
                 self.tell(note)
             if u := e.get("usage"):
                 used = u.get("total_tokens") or (u.get("prompt_tokens") or 0) + (u.get("completion_tokens") or 0)
+                cost = {"read": u.get("prompt_tokens") or 0, "kept": (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0, "wrote": u.get("completion_tokens") or 0}
         if end is None:
             raise Failure(f"{self.who} broke off before the end of the answer.", again=True)
-        done = {"end": {"length": "length", "content_filter": "refused"}.get(end, "stop"), "used": used}
+        done = {"end": {"length": "length", "content_filter": "refused"}.get(end, "stop"), "used": used, "cost": cost}
+        # (Only the app on this computer says how long each took: a company's time has its queue and the way there in it.)
+        if cost and self.free and took.get("wrote_ms"):
+            cost.update(reading=(took.get("read_ms") or 0) / 1000, writing=took["wrote_ms"] / 1000)
         # (A call cut short is not one: only an answer that ended properly may ask for something.)
         if calls and done["end"] == "stop":
             calls = whole(calls.values())
@@ -878,6 +903,8 @@ class Provider:
         if end is None:
             raise Failure(f"{self.who} broke off before the end of the answer.", again=True)
         done = {"end": {"max_tokens": "length", "model_context_window_exceeded": "length", "refusal": "refused"}.get(end, "stop"), "used": sum(used.values()) or None}
+        kept, out = used.get("cache_read_input_tokens", 0), used.get("output_tokens", 0)
+        done["cost"] = {"read": sum(v for k, v in used.items() if k.endswith("input_tokens")), "kept": kept, "wrote": out}
         if end == "tool_use":
             asked = [b for b in blocks.values() if b.get("type") == "tool_use"]
             calls = whole([b.get("id"), b.get("name"), b["input"]] for b in asked)
@@ -1045,24 +1072,28 @@ class Inside:
             self.talk.write({"messages": self.said(messages, steps, tools), **({"begun": begun} if begun else {}), **({"tools": [{"name": n, "description": d, "parameters": p} for n, d, p in tools]} if tools else {})})
             if stop.is_set():
                 self.talk.write({})
-        words = []
+        words, first = [], 0
+
+        def cost():
+            return {"read": said.get("in", 0), "wrote": said.get("out", 0), **({"writing": time.monotonic() - first} if first else {})}
         try:
             while True:
                 said = self.talk.line()
                 self.spent = said.get("in", 0) + said.get("out", 0)
                 if "text" in said:
+                    first = first or time.monotonic()
                     words.append(said["text"])
                     say(said["text"])
                 elif said.get("done") == "calls":
                     # (Ids of nine letters and digits, the only kind that every template takes.)
                     calls = [(f"call{len(steps):02d}{n:03d}", str(c["name"]), str(c["arguments"])) for n, c in enumerate(said["calls"])]
-                    return {"end": "tools", "used": 0, "calls": calls, "said": begun + "".join(words)}
+                    return {"end": "tools", "used": 0, "calls": calls, "said": begun + "".join(words), "cost": cost()}
                 elif said.get("done") == "unread":
                     raise Failure("The model asked for something in a way that could not be read. Try again, or ask in other words.")
                 elif said.get("done") == "stopped":
                     raise Stopped
                 elif "done" in said:
-                    return {"end": said["done"], "used": 0}
+                    return {"end": said["done"], "used": 0, "cost": cost()}
                 else:
                     raise Failure("That is too long for the model inside OSSys, which holds about {:,} words at a time.".format(self.talk.holds * 5 // 8 // 500 * 500), long=True)
         finally:
@@ -1096,13 +1127,14 @@ class Off:
 
 
 def converse(model, messages, say, stop, actions=None, budget=None):
-    """Answers the last of `messages`. Returns {"text", "end", "left_out", "used", "why", "unable", "context"}: `end` is "stop", "length",
+    """Answers the last of `messages`. Returns {"text", "end", "left_out", "used", "why", "unable", "context", "cost"}: `end` is "stop", "length",
     "refused", "stopped" (by the user), "failed" (`why` is then the Failure), "actions" (as many as may be done, and the user has not said to go on),
     "refusals" (the user said no twice), "budget", or one of within.py's; `text` is what came, all the same. `actions` (actions.Actions; None: talk alone): the tools the model is
     offered; what it asks for is done, or refused, there, and it is asked again with what came of it. `budget`: the tokens
     left today, looked at before each request after the first. `unable`: it was found not to take tools. `context`: the tokens of the conversation now,
-    with this answer (the last request's, as counted where the model answers), or 0."""
+    with this answer (the last request's, as counted where the model answers), or 0. `cost`: what all its requests took together (COST), without what one of them did not say."""
     text, most, tries, left_out, used, sent, steps, unable, start, context = [], SENT_MOST, 0, 0, 0, [], [], False, 0, 0
+    cost = dict.fromkeys(COST, 0)
 
     def take(words):
         # (What is said after an action stands apart from what was said before it.)
@@ -1120,7 +1152,7 @@ def converse(model, messages, say, stop, actions=None, budget=None):
 
     def result(end, why=None):
         cut = guess() if end in ("stopped", "failed") and len(text) > start else 0
-        return {"text": "".join(text), "end": end, "left_out": left_out, "used": used + cut, "why": why, "unable": unable, "context": context}
+        return {"text": "".join(text), "end": end, "left_out": left_out, "used": used + cut, "why": why, "unable": unable, "context": context, "cost": {k: v for k, v in cost.items() if v}}
 
     while True:
         tools = actions.tools() if actions and model.acts() else ()
@@ -1129,6 +1161,8 @@ def converse(model, messages, say, stop, actions=None, budget=None):
             done = model.ask(sent, take, stop, steps, tools)
             last = done["used"] if done["used"] is not None else guess()
             used, context = used + last, model.spent if isinstance(model, Inside) else last
+            of = done.get("cost") or {}
+            cost = {k: None if v is None or k not in of and k != "kept" else v + of.get(k, 0) for k, v in cost.items()}
             if done["end"] != "tools":
                 return result(done["end"])
             results, pictures = [], []

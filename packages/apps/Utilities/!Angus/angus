@@ -100,6 +100,8 @@ class Angus(talking.Talker):
             out.append(talking.within.NOTHING)
         if isinstance(result.get("note"), str):
             out.append(result["note"])
+        if cost := a.cost_words(result.get("cost")):
+            out.append(cost)
         if result["end"] in talking.ENDS:
             out.append(talking.ENDS[result["end"]])
         if result["end"] == "failed":

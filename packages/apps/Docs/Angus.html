@@ -291,6 +291,9 @@ confined cannot see them; other programs of yours can, as they can the rest of y
 answered, and a line for each thing it read or did. What was in the files it read is not put in.</p>
 <p>At the right of the line along the bottom is how long the conversation is, in tokens (about three quarters of a word each), and how many the model can hold,
 where its provider says. Each question sends the whole conversation again, so a long one is slower, and with an online model costs more.</p>
+<p>Below each answer is what it took: the time, without the time OSSys waited for your yes; the tokens in, which are what the model was given; and the tokens out, which are
+what it wrote, its thinking included. With OSSys Helper the speed of each is in brackets. "Kept from before" is what the model still had from your last question and did not read again. An
+answer with several actions asks the model several times, and these are the sums. An online company gives no speeds, only the count.</p>
 <p>When a conversation is too long for the model, its oldest messages are left out of what is sent, and the window says so.</p>
 
 <h2 id="terminal">In the Terminal</h2>

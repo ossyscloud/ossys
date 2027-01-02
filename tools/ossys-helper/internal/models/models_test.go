@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 			text, _ := json.Marshal(string(body))
 			say(`{"message":{"content":` + string(text) + `}}`)
 			say(`{"message":{"tool_calls":[{"id":"c","function":{"name":"look","arguments":{"at":"x"}}}]}}`)
-			say(`{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":7,"eval_count":5,"eval_duration":1000000000}`)
+			say(`{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":7,"prompt_eval_cached_count":3,"prompt_eval_duration":20000000,"eval_count":5,"eval_duration":1000000000}`)
 		}
 	}))
 }
@@ -176,7 +176,7 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 	hear(opPiece, 2, `{"calls":[{"id":"c","name":"look","arguments":{"at":"x"}}]}`)
-	hear(opDone, 2, `{"end":"calls","read":7,"wrote":5}`)
+	hear(opDone, 2, `{"end":"calls","read":7,"wrote":5,"kept":3,"read_ms":20,"wrote_ms":1000}`)
 	// The context the user chose is what the model is loaded with, and half of it the most of an answer; the page is told of it.
 	if j.SetSize("qwen3.5:4b", 5) == nil || j.SetSize("none", 65536) == nil || j.SetSize("qwen3.5:4b", 65536) != nil {
 		t.Error("a size that is none was taken, or one that is was not")

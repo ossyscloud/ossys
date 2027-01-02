@@ -163,6 +163,8 @@ def export(talk):
         out += ["\n".join("    " + line for line in a.show(d["printed"]).split("\n")) for d in m.get("did") or () if isinstance(d.get("printed"), str) and d["printed"]]
         if m["text"].strip():
             out.append(m["text"].strip("\n"))
+        if not user and (cost := a.cost_words(m.get("cost"))):
+            out.append(f"*{cost}*")
         if lines and user:
             out.append("\n".join(f"- {a.one_line(x, 1000)}" for x in lines))
     return "\n\n".join(out)

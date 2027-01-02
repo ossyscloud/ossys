@@ -112,7 +112,7 @@ const failed = (code: string, message: string) => ({ error: { type: "ossys_helpe
 
 /** What comes of a question, in OpenAI's format: each event of a stream as it comes. The last has a `finish_reason`, or is an error. What the
  *  model thinks is DeepSeek's `reasoning_content`, never `content`; `ossys_helper` says what is done meanwhile ("loading" the model, "reading" the question). */
-async function* events(l: Line<Frame>): AsyncGenerator<{ choices?: { delta: { content?: string; reasoning_content?: string; tool_calls?: (Call & { index: number })[] }; finish_reason: string | null }[]; usage?: object; error?: object; ossys_helper?: { doing: string } }> {
+async function* events(l: Line<Frame>): AsyncGenerator<{ choices?: { delta: { content?: string; reasoning_content?: string; tool_calls?: (Call & { index: number })[] }; finish_reason: string | null }[]; usage?: object; error?: object; ossys_helper?: { doing?: string; read_ms?: number; wrote_ms?: number } }> {
   let calls = 0;
   for (;;) {
     const f = await l.next();
@@ -123,8 +123,9 @@ async function* events(l: Line<Frame>): AsyncGenerator<{ choices?: { delta: { co
       if (p.doing) { yield { choices: [], ossys_helper: { doing: p.doing } }; continue; }
       yield { choices: [{ delta: { ...(p.thought ? { reasoning_content: p.thought } : {}), ...(p.text ? { content: p.text } : {}), ...(tools.length ? { tool_calls: tools } : {}) }, finish_reason: null }] };
     } else if (f.op === ASK.DONE) {
-      const d = json(f) as { end?: string; read?: number; wrote?: number }, read = Number(d.read) || 0, wrote = Number(d.wrote) || 0;
-      yield { choices: [{ delta: {}, finish_reason: d.end === "calls" ? "tool_calls" : d.end === "length" ? "length" : "stop" }], usage: { prompt_tokens: read, completion_tokens: wrote, total_tokens: read + wrote } };
+      const d = json(f) as { end?: string } & Record<"read" | "wrote" | "kept" | "read_ms" | "wrote_ms", number | undefined>, read = Number(d.read) || 0, wrote = Number(d.wrote) || 0;
+      yield { choices: [{ delta: {}, finish_reason: d.end === "calls" ? "tool_calls" : d.end === "length" ? "length" : "stop" }], usage: { prompt_tokens: read, completion_tokens: wrote, total_tokens: read + wrote, prompt_tokens_details: { cached_tokens: Number(d.kept) || 0 } },
+        ossys_helper: { read_ms: Number(d.read_ms) || 0, wrote_ms: Number(d.wrote_ms) || 0 } };
       return;
     } else if (f.op === ASK.FAILED || f.op === OP.ERROR) {
       const code = f.op === OP.ERROR ? "lost" : CODES[f.payload[0]! | (f.payload[1]! << 8)] ?? "failed";

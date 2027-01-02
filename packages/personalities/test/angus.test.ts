@@ -248,6 +248,22 @@ class Acts:
 p = a.Provider(asker, asker.status()); p.think = True
 print(a.converse(p, [{"role": "user", "text": "Write it"}], lambda t: None, stop, Acts())["text"])`)).toBe("It is blue.\n");
     expect(app.asked.slice(-2).map((q) => q.think)).toEqual([true, undefined]);
+    // What an answer took, its actions' requests with it, in the line below it; an older app, which says no times, gives no speeds.
+    const took = async (more: object) => {
+      app.answer = (q) => [...((q.messages as { role: string }[]).at(-1)!.role === "user" ? [[0x91, { calls: [{ id: "c1", name: "look", arguments: {} }] }]] : [[0x91, { text: "Blue." }]]) as [number, object][],
+        [0x92, { end: (q.messages as { role: string }[]).at(-1)!.role === "user" ? "calls" : "stop", read: 3000, wrote: 400, ...more }]];
+      return python(ANGUS, `${ask}
+class Acts:
+    pictures = []
+    def tools(self): return [("look", "Looks", {"type": "object"})]
+    def together(self, c): pass
+    def do(self, n, g): return "a cat", False
+    def over(self): return ""
+    def sending(self, who): pass
+print(a.cost_words({**a.converse(a.Provider(asker, asker.status()), [{"role": "user", "text": "Look"}], lambda t: None, stop, Acts())["cost"], "took": 75.4}))`);
+    };
+    expect(await took({ kept: 1000, read_ms: 5000, wrote_ms: 10_000 })).toBe("1 min 15 s; 6,000 tokens in, 2,000 of them kept from before (400 tokens/s); 800 tokens out (40.0 tokens/s)\n");
+    expect(await took({})).toBe("1 min 15 s; 6,000 tokens in; 800 tokens out\n");
     app.answer = before2;
     // Stopped: the connection is closed, which ends the answer.
     app.answer = () => [[0x91, { text: "On and on" }]];

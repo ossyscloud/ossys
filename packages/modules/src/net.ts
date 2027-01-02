@@ -1182,7 +1182,7 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
-    title: "Net", version: "0.21.1", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.21.2", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0", "ossys:model/local@0.6.0", "ossys:helper/pairing@0.3.0", "ossys:helper/usage@0.3.0"], grantOnly: ["ossys:model/local@0.6.0", "ossys:helper/pairing@0.3.0", "ossys:helper/usage@0.3.0", "ossys:tunnel/tunnel@0.4.0", "ossys:tunnel/tunnels@0.4.0", "ossys:model/keeper@0.6.0", "ossys:model/asker@0.6.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },

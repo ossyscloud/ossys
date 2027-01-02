@@ -690,6 +690,7 @@ class Actions:
         self.kept, self.session, self.private, self.seen = kept or changes.Kept(), session or Session(), private, dict(seen or {})
         self.room, self.question, self.refused, self.noes = SHOWN_MOST, None, set(), 0
         self.changed, self.waiting, self.point, self.several = changed, waiting, point, several
+        self.waited = 0.0       # (seconds the user was waited for, which are not the answer's)
         self.listed, self.known = {}, set(self.seen)     # (what one question for several was answered; the files the user showed, let be read, or had made)
         self.model, self.left, self.picture, self.pictures = model or a.Inside, left, picture, []
         # (Of programs tried: those that failed, the files Angus wrote here, those it may change unasked to correct one, whether the last failed, whether the user wants none tried, or has said yes to the next, what goes on now.)
@@ -1001,6 +1002,7 @@ class Actions:
 
     def put(self, question):
         """Puts a question of the page's, and waits for its answer. Raises Refused where it could not be asked."""
+        since = time.monotonic()
         try:
             self.waiting()
             self.question = question()
@@ -1011,6 +1013,7 @@ class Actions:
             raise Refused(f"You could not be asked ({getattr(e, 'code', None) or type(e).__name__}), so it was not done.") from None
         finally:
             self.question = None
+            self.waited += time.monotonic() - since
 
     def pointed(self, step):
         """Has the user point at a window, and puts what they let be given in `step`: what is written in the record. Raises Refused."""

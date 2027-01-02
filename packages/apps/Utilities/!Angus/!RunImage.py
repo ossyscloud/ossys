@@ -291,6 +291,8 @@ class Main(Window):
             out.append(f"<p><small><i>{esc(m['note'])}</i></small></p>")
         if m.get("end") in talking.ENDS:
             out.append(f"<p><small><i>{talking.ENDS[m['end']]}</i></small></p>")
+        if cost := a.cost_words(m.get("cost")):
+            out.append(f"<p><small>{esc(cost)}</small></p>")
         if m is self.app.talk.messages[-1] and m["role"] == "assistant" and not self.app.work:
             out.append(self.again_with())
         return "".join(out)

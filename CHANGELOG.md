@@ -30,6 +30,7 @@ Not yet released. This section is not shown on the public page.
 - OSSys's questions for Angus have Yes and No at the top, and a change to a file no longer makes you scroll to its end first. Several changes come as one question, and you can take any out before Yes.
 - Don't ask, for making and changing files, now covers programs and scripts too. What runs by itself, such as `.bashrc`, is still always asked about.
 - Angus shows that it is working, at what and for how long, and how long the conversation is out of how much the model can hold.
+- Below each answer is what it took: the time, and the tokens in and out, with their speeds for a model on your computer.
 - If Angus speaks of a file but read, made or changed none for that answer, OSSys says so above it: models sometimes say that they saved a file when they did not.
 
 #### Models inside OSSys

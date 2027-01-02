@@ -467,8 +467,11 @@ class Talker:
         if said := within.nothing(result, work):
             result["nothing"] = said
         self.ended(work, result, steps)
+        cost = result.get("cost")
+        if cost is not None:
+            cost["took"] = round(max(0, time.monotonic() - work.begun - getattr(work.actions, "waited", 0)), 1)
         if result["text"].strip() or did or steps or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("code", work.code), ("program", work.program), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note")), ("nothing", result.get("nothing")), ("context", result.get("context")), ("cost", cost), ("code", work.code), ("program", work.program), ("again", work.again), ("think", getattr(work.model, "think", False) and work.model.thinks())) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(work.model.model or work.model.who, 80), **more)
                 if work.actions and work.actions.before:

@@ -259,6 +259,10 @@ type ending struct {
 	End   string `json:"end"` // stop, length, calls, stopped
 	Read  int    `json:"read"`
 	Wrote int    `json:"wrote"`
+	// Of what was read, how much was still there from before; and how long the rest and the writing took, in milliseconds (0.2.9).
+	Kept    int   `json:"kept"`
+	ReadMs  int64 `json:"read_ms"`
+	WroteMs int64 `json:"wrote_ms"`
 }
 
 // sayable makes of a question what Ollama is asked: every field of it is made here. `context` is how much a model is to hold.
@@ -467,7 +471,7 @@ func (j *Job) answer(ctx context.Context, body []byte, piece func(any) bool) (*e
 			}
 		}
 		if x.Done {
-			end := &ending{End: "stop", Read: x.Read, Wrote: x.Wrote}
+			end := &ending{End: "stop", Read: x.Read, Wrote: x.Wrote, Kept: x.Kept, ReadMs: x.ReadIn / 1e6, WroteMs: x.WrotIn / 1e6}
 			if x.Reason == "length" {
 				end.End = "length"
 			} else if called {

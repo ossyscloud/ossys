@@ -23,6 +23,7 @@ question (4 bytes, little-endian), a payload of at most 65,536 bytes. Where a pa
   answers; `thought` is what an assistant message came with, sent back only if the app gave it. A tool: `{"name","description","parameters"}`. `most`: tokens of the answer. A word that is not among these is refused.
 - **PIECE**: `{"text"}` or `{"calls"}`; since 0.2.1 also `{"thought"}`, what the model thinks before it answers, never part of the answer, and `{"doing"}`, what is
   done meanwhile: `waiting` (for another question), `starting` (Ollama), `loading` (the model), `reading` (the question). A page passes over a word it does not know. **DONE**: `{"end","read","wrote"}`; `end` is `stop`, `length`, `calls` or `stopped`; the others are tokens.
+  Since 0.2.9 also `kept`, how many of those read were still there from the question before, and `read_ms` and `wrote_ms`, how long reading the rest and writing took.
 - **FAILED**'s codes: 1 the model (or Ollama) is not here, 2 too many questions at once, 3 too long for the model, 4 not a question, 5 it failed.
 
 Limits: a question of 8 MB, 2,000 messages, 100 tools and 20 pictures; four questions at once from a connection and six from all, answered one at a time in the order they come to it.

@@ -31,7 +31,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
     if (!q.postData()?.includes('"stream"')) return route.fulfill({ headers, json: { choices: [{ message: { content: "OK" } }] } });
     const say = (content: string, finish_reason: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`;
     await new Promise((r) => setTimeout(r, 3_000)); // (for the line that says that it works)
-    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: `${say("A **Samoyed** is a dog. <img src=x onerror=\"parent.CANARY=1\"> ")}${say(`[more](https://dogs.example/) ${KEY}`, "stop")}data: {"choices":[],"usage":{"total_tokens":1234}}\n\ndata: [DONE]\n\n` });
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: `${say("A **Samoyed** is a dog. <img src=x onerror=\"parent.CANARY=1\"> ")}${say(`[more](https://dogs.example/) ${KEY}`, "stop")}data: {"choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":34,"total_tokens":1234}}\n\ndata: [DONE]\n\n` });
   });
 
   // (Behind a gate, as the development page is told to be, for Log out at the end.)
@@ -73,6 +73,7 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await field.press("Enter");
   await expect(reader(main)).toContainText(/[◐◓◑◒] Thinking\.\.\. [1-9] s/, { timeout: 20_000 });
   await expect(reader(main)).toContainText('A Samoyed is a dog. <img src=x onerror="parent.CANARY=1"> more (dogs.example) [key]', { timeout: 60_000 });
+  await expect(reader(main)).toContainText(/\d+ s; 1,200 tokens in; 34 tokens out/);
   await expect(main.locator(":scope > .status")).toContainText("is sent to OpenAI (small-dog). Used today: 1,234 of 200,000 tokens.");
   await expect(main.locator(":scope > .status.split > span").last()).toHaveText("1,234 tokens");
   await expect(field).toHaveValue("");
@@ -773,7 +774,7 @@ test("In the Terminal: what the user types goes, what a program types there does
   await type("Slowly, a question that is longer than the window is wide");
   const screen = () => term.locator(".window-text").textContent();
   // (The field in rows of its own at the new width, and once: nothing is left of it as it was drawn before.)
-  await expect.poll(screen).toMatch(/Answer 5\.\n\n> Slowly, a question [^\n]*\n {2}[^\n]*window is wide *$/);
+  await expect.poll(screen).toMatch(/Answer 5\.\n[\w ]+ s\n\n> Slowly, a question [^\n]*\n {2}[^\n]*window is wide *$/);
   await shot("terminal-narrow");
   await type("\n");
   await expect(term).toContainText("Ctrl-C stops", { timeout: 30_000 });
